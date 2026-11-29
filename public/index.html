@@ -84,6 +84,7 @@
         <button data-tab="t-key" class="on">Khóa & cài đặt</button>
         <button data-tab="t-users">Tài khoản</button>
         <button data-tab="t-usage">Chi phí</button>
+        <button data-tab="t-sys">Hệ thống</button>
       </div>
     </header>
     <div class="admin-body">
@@ -120,6 +121,14 @@
         </form>
         <h2>Danh sách</h2>
         <table class="tbl" id="tbl-users"></table>
+      </div>
+      <div id="t-sys" class="tab card hidden">
+        <h2>Tình trạng máy chủ</h2>
+        <p id="sys-state" class="muted"></p>
+        <div class="row"><button class="btn" id="btn-diag">Làm mới</button><button class="btn primary" id="btn-update">Cập nhật bản mới từ GitHub</button></div>
+        <p class="muted" id="update-out"></p>
+        <h2>Nhật ký lỗi (120 dòng cuối)</h2>
+        <pre id="sys-log" class="log"></pre>
       </div>
       <div id="t-usage" class="tab card hidden">
         <h2>Chi phí</h2>

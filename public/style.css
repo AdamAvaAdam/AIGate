@@ -145,3 +145,4 @@ dialog .card{padding:22px;width:min(360px,92vw);display:flex;flex-direction:colu
 dialog h2{margin:0;font-size:16px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(30px);opacity:0;background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:10px;font-size:14px;transition:.2s;pointer-events:none;z-index:50;max-width:90vw}
 .toast.on{opacity:1;transform:translateX(-50%)}
+.log{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word}

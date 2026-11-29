@@ -291,6 +291,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
   if (b.dataset.tab === 't-users') loadUsers();
   if (b.dataset.tab === 't-usage') loadUsageAdmin();
+  if (b.dataset.tab === 't-sys') loadDiag();
 }));
 
 async function loadAdmin() {
@@ -384,6 +385,25 @@ async function loadUsageAdmin() {
   $('#tbl-recent').innerHTML = '<tr><th>Lúc</th><th>Người</th><th>Mô hình</th><th>Token vào/ra</th><th>Chi phí</th></tr>' +
     r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}</td><td>${esc(x.model || '')}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
 }
+
+async function loadDiag() {
+  try {
+    const d = await api('/api/admin/diag');
+    $('#sys-state').textContent = `Phiên bản ${d.version} · Node ${d.node} · chạy liên tục ${Math.round(d.uptimeSec / 60)} phút · dùng ${d.rssMB} MB RAM · ${d.mem}`;
+    $('#sys-log').textContent = d.log || '(trống)';
+    $('#sys-log').scrollTop = 1e9;
+  } catch (err) { $('#sys-state').textContent = err.message; }
+}
+$('#btn-diag').onclick = loadDiag;
+$('#btn-update').onclick = async () => {
+  if (!confirm('Tải bản mới và khởi động lại cổng? Người đang hỏi dở có thể bị gián đoạn vài giây.')) return;
+  $('#update-out').textContent = 'Đang cập nhật…';
+  try {
+    const r = await api('/api/admin/update', { body: {} });
+    $('#update-out').textContent = 'Đã cập nhật: ' + r.head + '. Đang khởi động lại…';
+    setTimeout(() => location.reload(), 4000);
+  } catch (err) { $('#update-out').textContent = '✗ ' + err.message; }
+};
 
 bindChips();
 boot();

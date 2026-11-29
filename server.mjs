@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -17,6 +17,15 @@ const MAX_TEXT_CHARS = 180000; // giới hạn chữ trích từ 1 file gửi ch
 const HISTORY_MSGS = 24;
 
 for (const d of ['', 'convs', 'files', 'out']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
+const STARTED = Date.now();
+function logErr(where, e) {
+  const line = `${new Date().toISOString()} [${where}] ${e && e.stack ? e.stack : e}\n`;
+  console.error(line.trim());
+  try { fs.appendFileSync(path.join(DATA, 'error.log'), line); } catch {}
+}
+process.on('uncaughtException', (e) => logErr('uncaught', e));
+process.on('unhandledRejection', (e) => logErr('unhandledRejection', e));
+logErr('start', 'AIGate khởi động, pid ' + process.pid);
 
 // ---------- Lưu trữ JSON ----------
 const P = (...a) => path.join(DATA, ...a);
@@ -396,7 +405,7 @@ async function route(req, res) {
   if (m === 'GET' && (p === '/' || p === '/index.html')) return send(res, 200, page('index.html'), { 'Cache-Control': 'no-store' });
   if (m === 'GET' && p === '/app.js') return send(res, 200, page('app.js'), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
   if (m === 'GET' && p === '/style.css') return send(res, 200, page('style.css'), { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
-  if (m === 'GET' && p === '/healthz') return send(res, 200, { ok: true, version: VERSION });
+  if (m === 'GET' && p === '/healthz') return send(res, 200, { ok: true, version: VERSION, uptimeSec: Math.round((Date.now() - STARTED) / 1000), rssMB: Math.round(process.memoryUsage().rss / 1048576) });
 
   if (!p.startsWith('/api/')) return send(res, 404, { error: 'Không tìm thấy' });
   // Chống gửi lệnh từ trang khác
@@ -478,6 +487,7 @@ async function route(req, res) {
     fs.mkdirSync(dir, { recursive: true });
     if (info.kind === 'image' || info.kind === 'pdf') {
       if (info.kind === 'image' && buf.length > 5 * 1024 * 1024) return send(res, 400, { error: 'Ảnh quá lớn (tối đa 5 MB). Chụp lại nhỏ hơn.' });
+      if (info.kind === 'pdf' && buf.length > 10 * 1024 * 1024) return send(res, 400, { error: 'PDF quá lớn (tối đa 10 MB).' });
       fs.writeFileSync(path.join(dir, id + '.bin'), buf);
     } else {
       if (!info.text.trim()) return send(res, 400, { error: 'Không đọc được chữ/số nào trong file này' });
@@ -572,6 +582,26 @@ async function route(req, res) {
       if (x.active === false || b.pw) { for (const [k, v] of sessions) if (v.u === x.u && x.u !== u.u) sessions.delete(k); saveSessions(); }
       return send(res, 200, { ok: true, user: publicUser(x) });
     }
+    if (p === '/api/admin/diag' && m === 'GET') {
+      let log = '';
+      try { log = fs.readFileSync(P('error.log'), 'utf8').split('\n').slice(-120).join('\n'); } catch {}
+      let free = '';
+      try { free = fs.readFileSync('/proc/meminfo', 'utf8').split('\n').filter((l) => /^(MemTotal|MemAvailable|SwapTotal|SwapFree)/.test(l)).join(' | '); } catch {}
+      return send(res, 200, { version: VERSION, node: process.version, uptimeSec: Math.round((Date.now() - STARTED) / 1000), rssMB: Math.round(process.memoryUsage().rss / 1048576), mem: free, log });
+    }
+    if (p === '/api/admin/update' && m === 'POST') {
+      const { execFile } = await import('node:child_process');
+      const run = (args) => new Promise((resolve) => execFile('git', ['-C', ROOT, ...args], { timeout: 60000 }, (err, out, errOut) => resolve({ ok: !err, out: (out || '') + (errOut || '') })));
+      const f = await run(['fetch', '-q', 'origin']);
+      if (!f.ok) return send(res, 500, { error: 'Không tải được bản mới: ' + f.out.slice(0, 500) });
+      const r = await run(['reset', '-q', '--hard', 'origin/HEAD']);
+      if (!r.ok) return send(res, 500, { error: 'Không cập nhật được: ' + r.out.slice(0, 500) });
+      const v = await run(['log', '-1', '--format=%h %s']);
+      send(res, 200, { ok: true, head: v.out.trim() });
+      logErr('update', 'Cập nhật lên ' + v.out.trim() + ', khởi động lại');
+      setTimeout(() => process.exit(0), 500);
+      return;
+    }
     if (p === '/api/admin/usage' && m === 'GET') {
       const lines = usageLines();
       const today = vnDate();
@@ -610,11 +640,14 @@ const server = http.createServer(async (req, res) => {
     await route(req, res);
   } catch (e) {
     const code = e.code && Number.isInteger(e.code) ? e.code : 500;
-    if (code === 500) console.error(new Date().toISOString(), e);
+    if (code >= 500) logErr(req.method + ' ' + req.url, e);
     if (!res.headersSent) send(res, code, { error: code === 500 ? 'Lỗi máy chủ: ' + (e.message || e) : e.message });
   }
 });
 server.requestTimeout = 300000;
+// Giữ kết nối lâu hơn Caddy (mặc định 2 phút) để tránh lỗi 502 khi Caddy dùng lại kết nối Node vừa đóng
+server.keepAliveTimeout = 130000;
+server.headersTimeout = 131000;
 server.listen(PORT, HOST, () => {
   console.log(`AIGate ${VERSION} chạy tại http://${HOST}:${PORT}  (dữ liệu: ${DATA})`);
   if (fs.existsSync(SETUP_FILE)) console.log('MÃ THIẾT LẬP LẦN ĐẦU:', fs.readFileSync(SETUP_FILE, 'utf8').trim());

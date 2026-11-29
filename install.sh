@@ -52,11 +52,12 @@ node -v
 [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || { echo "Cần Node.js 20 trở lên"; exit 1; }
 
 say "Tải mã AIGate"
+git config --system --get-all safe.directory 2>/dev/null | grep -qx "$APP" || git config --system --add safe.directory "$APP"
 if [ -d "$APP/.git" ]; then git -C "$APP" fetch -q origin && git -C "$APP" reset -q --hard origin/HEAD; else rm -rf "$APP"; git clone -q "$REPO" "$APP"; fi
 
 say "Tạo người dùng hệ thống và thư mục dữ liệu"
 id aigate >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /sbin/nologin aigate
-mkdir -p "$DATA"; chown -R aigate:aigate "$DATA"; chmod 700 "$DATA"
+mkdir -p "$DATA"; chown -R aigate:aigate "$DATA" "$APP"; chmod 700 "$DATA"
 
 say "Tạo dịch vụ chạy nền"
 cat >/etc/systemd/system/aigate.service <<EOF
@@ -71,6 +72,7 @@ Group=aigate
 Environment=PORT=$PORT
 Environment=HOST=127.0.0.1
 Environment=DATA_DIR=$DATA
+Environment=HOME=$DATA
 WorkingDirectory=$APP
 ExecStart=$(command -v node) $APP/server.mjs
 Restart=always
@@ -78,7 +80,7 @@ RestartSec=3
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=$DATA
+ReadWritePaths=$DATA $APP
 PrivateTmp=true
 
 [Install]
