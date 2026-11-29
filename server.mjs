@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -197,13 +197,22 @@ const KINDS = {
 const IMG_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 
 function rowsToText(rows) {
-  // bỏ dòng trống cuối, cắt cột trống
+  // Bỏ dòng trống và dòng mẫu chỉ có công thức (giữ 1 dòng mẫu đầu tiên để AI biết công thức)
   const lines = [];
+  let skipped = 0;
+  let keptTemplate = false;
   for (const r of rows) {
-    const line = r.map((v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim()).join('\t').replace(/\t+$/, '');
-    lines.push(line);
+    const cells = r.map((v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim());
+    const hasData = cells.some((v) => v && !v.startsWith('='));
+    const hasFormula = cells.some((v) => v.startsWith('='));
+    if (!hasData) {
+      if (hasFormula && !keptTemplate) { keptTemplate = true; lines.push('(dòng mẫu công thức) ' + cells.join('\t').replace(/\t+$/, '')); }
+      else if (hasFormula || lines.length) skipped++;
+      continue;
+    }
+    lines.push(cells.join('\t').replace(/\t+$/, ''));
   }
-  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  if (skipped) lines.push(`(Bỏ qua ${skipped} dòng trống/chưa nhập dữ liệu)`);
   return lines.join('\n');
 }
 
