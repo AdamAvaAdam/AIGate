@@ -9,7 +9,7 @@ import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -25,7 +25,8 @@ function logErr(where, e) {
   console.error(line.trim());
   try { fs.appendFileSync(path.join(DATA, 'error.log'), line); } catch {}
 }
-process.on('uncaughtException', (e) => logErr('uncaught', e));
+// Lỗi không lường trước: ghi nhật ký rồi thoát để systemd tự khởi động lại sạch sẽ
+process.on('uncaughtException', (e) => { logErr('uncaught', e); setTimeout(() => process.exit(1), 200); });
 process.on('unhandledRejection', (e) => logErr('unhandledRejection', e));
 logErr('start', 'AIGate khởi động, pid ' + process.pid);
 
@@ -879,6 +880,7 @@ server.requestTimeout = 300000;
 // Giữ kết nối lâu hơn Caddy (mặc định 2 phút) để tránh lỗi 502 khi Caddy dùng lại kết nối Node vừa đóng
 server.keepAliveTimeout = 130000;
 server.headersTimeout = 131000;
+server.on('error', (e) => { logErr('listen', e); setTimeout(() => process.exit(1), 200); });
 server.listen(PORT, HOST, () => {
   console.log(`AIGate ${VERSION} chạy tại http://${HOST}:${PORT}  (dữ liệu: ${DATA})`);
   if (fs.existsSync(SETUP_FILE)) console.log('MÃ THIẾT LẬP LẦN ĐẦU:', fs.readFileSync(SETUP_FILE, 'utf8').trim());

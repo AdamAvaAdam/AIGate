@@ -63,6 +63,7 @@ say "Tạo dịch vụ chạy nền"
 cat >/etc/systemd/system/aigate.service <<EOF
 [Unit]
 Description=AIGate - Cong AI Viet Tuan
+StartLimitIntervalSec=0
 After=network-online.target
 Wants=network-online.target
 
