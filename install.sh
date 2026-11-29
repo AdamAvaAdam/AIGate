@@ -11,16 +11,22 @@ DATA=/var/lib/aigate
 PORT=5200
 
 say() { echo -e "\n\033[1;32m==> $*\033[0m"; }
+trap 'echo -e "\n\033[1;31m!!! LOI o dong $LINENO: $BASH_COMMAND\033[0m\nChup man hinh nay gui Claude."' ERR
 [ "$(id -u)" = 0 ] || { echo "Cần chạy bằng root"; exit 1; }
 
 if command -v dnf >/dev/null; then PM=dnf; elif command -v apt-get >/dev/null; then PM=apt; else echo "Hệ điều hành chưa hỗ trợ"; exit 1; fi
 
-say "Cài git, Node.js"
+if [ ! -f /swapfile ] && [ "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -lt 2000000 ]; then
+  say "Tạo bộ nhớ phụ (swap) 1GB cho máy RAM nhỏ"
+  (fallocate -l 1G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=1024) && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile && echo '/swapfile none swap sw 0 0' >>/etc/fstab || true
+fi
+
+say "Cài git, Node.js (có thể mất vài phút)"
 if [ "$PM" = dnf ]; then
-  dnf install -y git curl tar >/dev/null
+  dnf install -y git curl tar
   if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
     dnf module reset -y nodejs >/dev/null 2>&1 || true
-    dnf module install -y nodejs:22/common >/dev/null 2>&1 || dnf module install -y nodejs:20/common >/dev/null 2>&1 || dnf install -y nodejs >/dev/null
+    dnf module install -y nodejs:22/common || dnf module install -y nodejs:20/common || dnf install -y nodejs
   fi
 else
   apt-get update -y >/dev/null
@@ -72,9 +78,9 @@ systemctl restart aigate
 say "Cài Caddy (HTTPS tự động)"
 if ! command -v caddy >/dev/null; then
   if [ "$PM" = dnf ]; then
-    dnf install -y 'dnf-command(copr)' >/dev/null
-    dnf copr enable -y @caddy/caddy >/dev/null
-    dnf install -y caddy >/dev/null
+    dnf install -y 'dnf-command(copr)'
+    dnf copr enable -y @caddy/caddy
+    dnf install -y caddy
   else
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' >/etc/apt/sources.list.d/caddy-stable.list
