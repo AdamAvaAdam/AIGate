@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Cài / cập nhật AIGate trên máy chủ Linux (CentOS/Rocky/Alma 9 hoặc Ubuntu/Debian).
+# Chạy bằng root:
+#   curl -fsSL https://raw.githubusercontent.com/AdamAvaAdam/AIGate/main/install.sh | bash
+# Tên miền riêng (không bắt buộc):  ... | DOMAIN=ai.viettuan.vn bash
+set -euo pipefail
+
+REPO="${REPO:-https://github.com/AdamAvaAdam/AIGate.git}"
+APP=/opt/aigate
+DATA=/var/lib/aigate
+PORT=5200
+
+say() { echo -e "\n\033[1;32m==> $*\033[0m"; }
+[ "$(id -u)" = 0 ] || { echo "Cần chạy bằng root"; exit 1; }
+
+if command -v dnf >/dev/null; then PM=dnf; elif command -v apt-get >/dev/null; then PM=apt; else echo "Hệ điều hành chưa hỗ trợ"; exit 1; fi
+
+say "Cài git, Node.js"
+if [ "$PM" = dnf ]; then
+  dnf install -y git curl tar >/dev/null
+  if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+    dnf module reset -y nodejs >/dev/null 2>&1 || true
+    dnf module install -y nodejs:22/common >/dev/null 2>&1 || dnf module install -y nodejs:20/common >/dev/null 2>&1 || dnf install -y nodejs >/dev/null
+  fi
+else
+  apt-get update -y >/dev/null
+  apt-get install -y git curl ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+  if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+    apt-get install -y nodejs >/dev/null
+  fi
+fi
+node -v
+[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || { echo "Cần Node.js 20 trở lên"; exit 1; }
+
+say "Tải mã AIGate"
+if [ -d "$APP/.git" ]; then git -C "$APP" fetch -q origin && git -C "$APP" reset -q --hard origin/HEAD; else rm -rf "$APP"; git clone -q "$REPO" "$APP"; fi
+
+say "Tạo người dùng hệ thống và thư mục dữ liệu"
+id aigate >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /sbin/nologin aigate
+mkdir -p "$DATA"; chown -R aigate:aigate "$DATA"; chmod 700 "$DATA"
+
+say "Tạo dịch vụ chạy nền"
+cat >/etc/systemd/system/aigate.service <<EOF
+[Unit]
+Description=AIGate - Cong AI Viet Tuan
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=aigate
+Group=aigate
+Environment=PORT=$PORT
+Environment=HOST=127.0.0.1
+Environment=DATA_DIR=$DATA
+WorkingDirectory=$APP
+ExecStart=$(command -v node) $APP/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$DATA
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable aigate >/dev/null 2>&1
+systemctl restart aigate
+
+say "Cài Caddy (HTTPS tự động)"
+if ! command -v caddy >/dev/null; then
+  if [ "$PM" = dnf ]; then
+    dnf install -y 'dnf-command(copr)' >/dev/null
+    dnf copr enable -y @caddy/caddy >/dev/null
+    dnf install -y caddy >/dev/null
+  else
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' >/etc/apt/sources.list.d/caddy-stable.list
+    apt-get update -y >/dev/null && apt-get install -y caddy >/dev/null
+  fi
+fi
+
+IP="$(curl -4fsS https://api.ipify.org || hostname -I | awk '{print $1}')"
+SITE="${DOMAIN:-${IP//./-}.sslip.io}"
+cat >/etc/caddy/Caddyfile <<EOF
+$SITE {
+	encode gzip
+	request_body {
+		max_size 20MB
+	}
+	reverse_proxy 127.0.0.1:$PORT {
+		transport http {
+			read_timeout 5m
+			write_timeout 5m
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+	}
+}
+EOF
+if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then setsebool -P httpd_can_network_connect 1 || true; fi
+systemctl enable caddy >/dev/null 2>&1
+systemctl restart caddy
+
+say "Mở cổng tường lửa 80/443"
+if command -v firewall-cmd >/dev/null && systemctl is-active --quiet firewalld; then
+  firewall-cmd -q --permanent --add-service=http --add-service=https && firewall-cmd -q --reload
+elif command -v ufw >/dev/null && ufw status | grep -q active; then
+  ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null
+fi
+
+sleep 3
+systemctl is-active --quiet aigate || { journalctl -u aigate -n 30 --no-pager; echo "AIGate chưa chạy được"; exit 1; }
+curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null && echo "AIGate đang chạy."
+
+echo
+echo "============================================================"
+echo " Địa chỉ cổng:  https://$SITE"
+if [ -f "$DATA/setup-code.txt" ]; then
+echo " MÃ THIẾT LẬP:  $(cat "$DATA/setup-code.txt")   (dùng 1 lần khi tạo tài khoản quản trị)"
+fi
+echo " Lần sau cập nhật: chạy lại đúng lệnh cài này."
+echo "============================================================"

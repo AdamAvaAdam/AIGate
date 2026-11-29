@@ -1,0 +1,621 @@
+// AIGate — Cổng AI dùng chung cho thủ kho Việt Tuấn
+// Chạy: node server.mjs   (biến môi trường: PORT, DATA_DIR)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
+
+const VERSION = '0.1.0';
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PORT = +process.env.PORT || 5200;
+const HOST = process.env.HOST || '127.0.0.1';
+const DATA = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
+const MAX_UPLOAD = 15 * 1024 * 1024;
+const MAX_TEXT_CHARS = 180000; // giới hạn chữ trích từ 1 file gửi cho AI
+const HISTORY_MSGS = 24;
+
+for (const d of ['', 'convs', 'files', 'out']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
+
+// ---------- Lưu trữ JSON ----------
+const P = (...a) => path.join(DATA, ...a);
+function readJson(file, def) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; }
+}
+function writeJson(file, obj) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 1), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+// Khóa bí mật của máy (mã hóa khóa API)
+const SECRET_FILE = P('secret.key');
+if (!fs.existsSync(SECRET_FILE)) fs.writeFileSync(SECRET_FILE, crypto.randomBytes(32), { mode: 0o600 });
+const SECRET = fs.readFileSync(SECRET_FILE);
+function enc(text) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', SECRET, iv);
+  const data = Buffer.concat([c.update(text, 'utf8'), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), data]).toString('base64');
+}
+function dec(b64) {
+  const b = Buffer.from(b64, 'base64');
+  const d = crypto.createDecipheriv('aes-256-gcm', SECRET, b.subarray(0, 12));
+  d.setAuthTag(b.subarray(12, 28));
+  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
+}
+
+// Mã thiết lập lần đầu (chỉ người cài máy chủ biết)
+const SETUP_FILE = P('setup-code.txt');
+
+const DEFAULT_SETTINGS = {
+  apiKeyEnc: '',
+  modelFast: 'claude-haiku-5-5',
+  modelDeep: 'claude-sonnet-5-5',
+  // Giá USD / 1 triệu token. Haiku 5.5 có 2 bậc: prompt ≤ 100k token và > 100k token.
+  prices: {
+    'claude-haiku-5-5': { in: 0.10, out: 0.50, inLong: 0.50, outLong: 2.50, longFrom: 100000 },
+    'claude-sonnet-5-5': { in: 2, out: 10 },
+  },
+  usdVnd: 26500,
+  defaultDailyVnd: 20000,
+  monthlyVnd: 1000000,
+  extraPrompt: '',
+  orgName: 'Việt Tuấn',
+};
+const settings = () => {
+  const s = { ...DEFAULT_SETTINGS, ...readJson(P('settings.json'), {}) };
+  s.prices = { ...DEFAULT_SETTINGS.prices, ...(s.prices || {}) };
+  return s;
+};
+const saveSettings = (s) => writeJson(P('settings.json'), s);
+const users = () => readJson(P('users.json'), []);
+const saveUsers = (u) => writeJson(P('users.json'), u);
+
+if (!users().length && !fs.existsSync(SETUP_FILE)) {
+  fs.writeFileSync(SETUP_FILE, crypto.randomBytes(4).toString('hex').toUpperCase() + '\n', { mode: 0o600 });
+}
+
+// ---------- Mật khẩu & phiên ----------
+function hashPw(pw, salt = crypto.randomBytes(16).toString('hex')) {
+  return { salt, hash: crypto.scryptSync(pw, salt, 32).toString('hex') };
+}
+function checkPw(user, pw) {
+  const h = crypto.scryptSync(pw, user.salt, 32);
+  return crypto.timingSafeEqual(h, Buffer.from(user.hash, 'hex'));
+}
+const SESS_FILE = P('sessions.json');
+const sessions = new Map(Object.entries(readJson(SESS_FILE, {})));
+const SESSION_DAYS = 14;
+function saveSessions() {
+  const now = Date.now();
+  for (const [k, v] of sessions) if (v.exp < now) sessions.delete(k);
+  writeJson(SESS_FILE, Object.fromEntries(sessions));
+}
+const fails = new Map(); // key -> {n, until}
+function lockedFor(key) {
+  const f = fails.get(key);
+  return f && f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 60000) : 0;
+}
+function noteFail(key, limit = 5) {
+  const f = fails.get(key) || { n: 0, until: 0 };
+  f.n += 1;
+  if (f.n >= limit) { f.until = Date.now() + 5 * 60000; f.n = 0; }
+  fails.set(key, f);
+}
+
+// ---------- Tiện ích HTTP ----------
+function send(res, code, body, headers = {}) {
+  const isBuf = Buffer.isBuffer(body);
+  const data = isBuf || typeof body === 'string' ? body : JSON.stringify(body);
+  res.writeHead(code, {
+    'Content-Type': isBuf ? 'application/octet-stream' : typeof body === 'string' ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    'X-Frame-Options': 'DENY',
+    ...headers,
+  });
+  res.end(data);
+}
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(Object.assign(new Error('File quá lớn (tối đa 15 MB)'), { code: 413 })); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJsonBody(req) {
+  const b = await readBody(req, 2 * 1024 * 1024);
+  try { return JSON.parse(b.toString('utf8') || '{}'); } catch { return {}; }
+}
+function cookies(req) {
+  const o = {};
+  for (const part of (req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) o[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return o;
+}
+function currentUser(req) {
+  const t = cookies(req).aig;
+  if (!t) return null;
+  const s = sessions.get(t);
+  if (!s || s.exp < Date.now()) return null;
+  const u = users().find((x) => x.u === s.u && x.active !== false);
+  return u || null;
+}
+const isHttps = (req) => req.headers['x-forwarded-proto'] === 'https';
+const clientIp = (req) => (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+const newId = () => Date.now().toString(36) + crypto.randomBytes(5).toString('hex');
+const safeId = (s) => /^[a-z0-9]{6,40}$/i.test(s || '');
+const vnDate = (d = new Date()) => new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+const publicUser = (u) => ({ u: u.u, name: u.name, role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, allowDeep: !!u.allowDeep });
+
+// ---------- Chi phí ----------
+function costUsd(model, usage) {
+  const p = settings().prices[model] || { in: 3, out: 15 };
+  const inTok = (usage.input_tokens || 0);
+  const cw = (usage.cache_creation_input_tokens || 0);
+  const cr = (usage.cache_read_input_tokens || 0);
+  const out = (usage.output_tokens || 0);
+  const promptTotal = inTok + cw + cr;
+  const long = p.longFrom && promptTotal > p.longFrom;
+  const pin = long ? p.inLong ?? p.in : p.in;
+  const pout = long ? p.outLong ?? p.out : p.out;
+  return (inTok * pin + cw * pin * 1.25 + cr * pin * 0.1 + out * pout) / 1e6;
+}
+function usageLines() {
+  try {
+    return fs.readFileSync(P('usage.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  } catch { return []; }
+}
+function spentVnd(filter) {
+  return usageLines().filter(filter).reduce((s, x) => s + (x.vnd || 0), 0);
+}
+
+// ---------- File tải lên ----------
+const KINDS = {
+  xlsx: 'excel', xlsm: 'excel', csv: 'csv', txt: 'text', md: 'text', json: 'text', tsv: 'csv',
+  docx: 'word', pdf: 'pdf', png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image',
+};
+const IMG_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+
+function rowsToText(rows) {
+  // bỏ dòng trống cuối, cắt cột trống
+  const lines = [];
+  for (const r of rows) {
+    const line = r.map((v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim()).join('\t').replace(/\t+$/, '');
+    lines.push(line);
+  }
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  return lines.join('\n');
+}
+
+function extractFile(name, buf) {
+  const ext = (path.extname(name).slice(1) || '').toLowerCase();
+  const kind = KINDS[ext];
+  if (ext === 'xls') throw Object.assign(new Error('File .xls kiểu cũ: mở bằng Excel → Lưu thành (Save As) → chọn .xlsx rồi gửi lại.'), { code: 400 });
+  if (ext === 'doc') throw Object.assign(new Error('File .doc kiểu cũ: mở bằng Word → Lưu thành .docx rồi gửi lại.'), { code: 400 });
+  if (!kind) throw Object.assign(new Error(`Chưa hỗ trợ loại file .${ext}. Dùng Excel (.xlsx), CSV, Word (.docx), PDF hoặc ảnh.`), { code: 400 });
+  let text = '';
+  let note = '';
+  if (kind === 'excel') {
+    const sheets = readXlsx(buf);
+    const parts = sheets.map((s) => {
+      const t = rowsToText(s.rows);
+      return t ? `### Sheet "${s.name}" (${s.rows.length} dòng)\n${t}` : '';
+    }).filter(Boolean);
+    text = parts.join('\n\n');
+    note = `${sheets.length} sheet`;
+  } else if (kind === 'csv') {
+    const rows = parseCsv(buf.toString('utf8'));
+    text = rowsToText(rows);
+    note = `${rows.length} dòng`;
+  } else if (kind === 'text') {
+    text = buf.toString('utf8');
+  } else if (kind === 'word') {
+    text = readDocx(buf);
+  }
+  let truncated = false;
+  if (text.length > MAX_TEXT_CHARS) { text = text.slice(0, MAX_TEXT_CHARS); truncated = true; }
+  return { ext, kind, text, note, truncated };
+}
+
+function fileBlocks(owner, fileIds) {
+  const blocks = [];
+  for (const id of fileIds || []) {
+    if (!safeId(id)) continue;
+    const meta = readJson(P('files', owner, id + '.json'), null);
+    if (!meta) continue;
+    if (meta.kind === 'image' || meta.kind === 'pdf') {
+      const data = fs.readFileSync(P('files', owner, id + '.bin')).toString('base64');
+      if (meta.kind === 'image') blocks.push({ type: 'image', source: { type: 'base64', media_type: IMG_TYPES[meta.ext], data } });
+      else blocks.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data }, title: meta.name });
+      blocks.push({ type: 'text', text: `(File đính kèm phía trên: ${meta.name})` });
+    } else {
+      const text = fs.readFileSync(P('files', owner, id + '.txt'), 'utf8');
+      blocks.push({ type: 'text', text: `<file ten="${meta.name}"${meta.truncated ? ' bi_cat="co"' : ''}>\n${text}\n</file>` +
+        (meta.truncated ? '\n(Lưu ý: file quá dài, chỉ gửi được phần đầu. Hãy nói rõ với người dùng nếu câu trả lời cần phần bị cắt.)' : '') });
+    }
+  }
+  return blocks;
+}
+
+// ---------- Gọi Claude ----------
+function systemPrompt(u) {
+  const s = settings();
+  const today = new Date(Date.now() + 7 * 3600000);
+  const d = `${String(today.getUTCDate()).padStart(2, '0')}/${String(today.getUTCMonth() + 1).padStart(2, '0')}/${today.getUTCFullYear()}`;
+  return `Bạn là trợ lý AI nội bộ của Công ty ${s.orgName}, giúp thủ kho làm báo cáo gửi sếp, đọc file Excel/Word/PDF/ảnh và trả lời câu hỏi.
+Người đang hỏi: ${u.name} (thủ kho). Hôm nay: ${d} (giờ Việt Nam).
+
+Cách trả lời:
+- Viết tiếng Việt, ngắn gọn, dễ hiểu, xưng "em", gọi người hỏi là "anh/chị".
+- Số liệu phải lấy đúng từ file người dùng gửi. Không bịa số. Chỗ nào file không có hoặc không chắc thì nói rõ "file không có dữ liệu này".
+- Khi cộng/tính, ghi rõ cách tính để người đọc tự kiểm. Tiền viết dạng 1.250.000đ; ngày dạng dd/mm/yyyy.
+- Bảng ngắn thì trình bày bằng bảng Markdown.
+- Khi người dùng cần file Excel (báo cáo, bảng tổng hợp, danh sách để gửi sếp), hãy kèm đúng một khối như sau ở cuối câu trả lời (JSON hợp lệ, số để dạng số, không có dấu chấm phân cách):
+\`\`\`excel
+{"tenFile": "Bao cao ton kho 29-11", "sheets": [{"ten": "Tong hop", "rows": [["Mã hàng", "Tên hàng", "Số lượng"], ["RT38", "Tủ lạnh ...", 12]]}]}
+\`\`\`
+  Hệ thống sẽ tự đổi khối này thành file Excel cho người dùng tải. Không giải thích về khối này.
+- Không có quyền truy cập Bravo, Warehouse hay mạng nội bộ; chỉ biết những gì người dùng gửi trong cuộc trò chuyện.
+- Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
+}
+
+async function callClaude({ model, system, messages, maxTokens }) {
+  const s = settings();
+  if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
+  const key = dec(s.apiKeyEnc);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 240000);
+  try {
+    const r = await fetch(process.env.ANTHROPIC_URL || 'https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = j?.error?.message || `HTTP ${r.status}`;
+      let vi = `Lỗi từ máy chủ AI: ${msg}`;
+      if (r.status === 401) vi = 'Khóa API sai hoặc đã bị thu hồi. Báo quản trị kiểm tra.';
+      else if (r.status === 429) vi = 'AI đang quá tải hoặc chạm hạn mức của workspace. Thử lại sau ít phút.';
+      else if (r.status === 400 && /credit|balance|billing/i.test(msg)) vi = 'Tài khoản Claude Console hết tiền/hạn mức. Báo quản trị nạp thêm.';
+      else if (r.status === 413 || /too long|too large|prompt is too long/i.test(msg)) vi = 'File/cuộc trò chuyện quá dài. Mở cuộc trò chuyện mới hoặc gửi file nhỏ hơn.';
+      throw Object.assign(new Error(vi), { code: 502 });
+    }
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw Object.assign(new Error('AI trả lời quá lâu, thử lại hoặc chia nhỏ file.'), { code: 504 });
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+// Đổi khối ```excel thành file tải về
+function materializeExcel(owner, text) {
+  const files = [];
+  const out = text.replace(/```excel\s*\n([\s\S]*?)```/g, (all, json) => {
+    try {
+      const spec = JSON.parse(json);
+      const sheets = (spec.sheets || []).map((s) => ({ name: s.ten || s.name, rows: s.rows || [] }));
+      if (!sheets.length) return all;
+      const id = newId();
+      const fname = (String(spec.tenFile || 'Bao cao').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'Bao cao') + '.xlsx';
+      fs.mkdirSync(P('out', owner), { recursive: true });
+      fs.writeFileSync(P('out', owner, id + '.xlsx'), writeXlsx(sheets));
+      writeJson(P('out', owner, id + '.json'), { name: fname, at: Date.now() });
+      files.push({ id, name: fname });
+      return `\n[[file:${id}:${fname}]]\n`;
+    } catch {
+      return '\n_(Không tạo được file Excel từ câu trả lời này. Hãy bảo AI "xuất lại file Excel".)_\n';
+    }
+  });
+  return { text: out.trim(), files };
+}
+
+// ---------- Cuộc trò chuyện ----------
+const convPath = (u, id) => P('convs', u, id + '.json');
+function listConvs(u) {
+  const dir = P('convs', u);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => {
+    const c = readJson(path.join(dir, f), null);
+    return c && { id: c.id, title: c.title, updated: c.updated };
+  }).filter(Boolean).sort((a, b) => b.updated - a.updated);
+}
+
+async function handleChat(u, body) {
+  const s = settings();
+  const text = String(body.text || '').trim().slice(0, 20000);
+  const fileIds = Array.isArray(body.fileIds) ? body.fileIds.filter(safeId).slice(0, 10) : [];
+  if (!text && !fileIds.length) throw Object.assign(new Error('Chưa có câu hỏi'), { code: 400 });
+  const deep = !!body.deep && (u.allowDeep || u.role === 'admin');
+  const model = deep ? s.modelDeep : s.modelFast;
+
+  // Hạn mức
+  const today = vnDate();
+  const dailyCap = u.dailyVnd ?? s.defaultDailyVnd;
+  const usedToday = spentVnd((x) => x.u === u.u && x.day === today);
+  if (dailyCap > 0 && usedToday >= dailyCap) throw Object.assign(new Error(`Hôm nay anh/chị đã dùng hết hạn mức (${Math.round(usedToday).toLocaleString('vi-VN')}đ / ${dailyCap.toLocaleString('vi-VN')}đ). Mai dùng tiếp hoặc nhờ quản trị nâng hạn mức.`), { code: 429 });
+  const month = today.slice(0, 7);
+  if (s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(month)) >= s.monthlyVnd) {
+    throw Object.assign(new Error('Cổng đã dùng hết ngân sách tháng này. Báo quản trị.'), { code: 429 });
+  }
+
+  let conv = body.convId && safeId(body.convId) ? readJson(convPath(u.u, body.convId), null) : null;
+  if (!conv) conv = { id: newId(), title: (text || 'File đính kèm').slice(0, 60), created: Date.now(), updated: Date.now(), msgs: [] };
+
+  const fileMetas = fileIds.map((id) => readJson(P('files', u.u, id + '.json'), null)).filter(Boolean).map((m) => ({ id: m.id, name: m.name }));
+  conv.msgs.push({ role: 'user', text, files: fileMetas, at: Date.now() });
+
+  // Dựng lịch sử gửi AI
+  const recent = conv.msgs.slice(-HISTORY_MSGS);
+  while (recent.length && recent[0].role !== 'user') recent.shift();
+  const messages = recent.map((m) => {
+    if (m.role === 'assistant') return { role: 'assistant', content: m.raw || m.text || '...' };
+    const content = [...fileBlocks(u.u, (m.files || []).map((f) => f.id))];
+    content.push({ type: 'text', text: m.text || '(Xem file đính kèm)' });
+    return { role: 'user', content };
+  });
+  // Đánh dấu cache cho lượt cuối để các lượt sau rẻ hơn
+  const last = messages[messages.length - 1];
+  if (last && Array.isArray(last.content)) last.content[last.content.length - 1].cache_control = { type: 'ephemeral' };
+
+  const j = await callClaude({ model, system: systemPrompt(u), messages, maxTokens: deep ? 16000 : 8000 });
+  const raw = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() || '(AI không trả lời)';
+  const { text: shown, files } = materializeExcel(u.u, raw);
+  const usd = costUsd(model, j.usage || {});
+  const vnd = usd * s.usdVnd;
+  conv.msgs.push({ role: 'assistant', text: shown, raw, files, model, vnd: Math.round(vnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
+  conv.updated = Date.now();
+  writeJson(convPath(u.u, conv.id), conv);
+  fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
+    at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...j.usage, usd: +usd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+  }) + '\n');
+  return { convId: conv.id, title: conv.title, message: conv.msgs[conv.msgs.length - 1], usedToday: Math.round(usedToday + vnd), dailyCap };
+}
+
+// ---------- Định tuyến ----------
+const PUB = path.join(ROOT, 'public');
+const page = (f) => fs.readFileSync(path.join(PUB, f), 'utf8');
+
+async function route(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  const m = req.method;
+
+  if (m === 'GET' && (p === '/' || p === '/index.html')) return send(res, 200, page('index.html'), { 'Cache-Control': 'no-store' });
+  if (m === 'GET' && p === '/app.js') return send(res, 200, page('app.js'), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+  if (m === 'GET' && p === '/style.css') return send(res, 200, page('style.css'), { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
+  if (m === 'GET' && p === '/healthz') return send(res, 200, { ok: true, version: VERSION });
+
+  if (!p.startsWith('/api/')) return send(res, 404, { error: 'Không tìm thấy' });
+  // Chống gửi lệnh từ trang khác
+  if (m !== 'GET' && req.headers['x-aig'] !== '1') return send(res, 403, { error: 'Yêu cầu không hợp lệ' });
+
+  // --- Thiết lập lần đầu ---
+  if (p === '/api/state' && m === 'GET') {
+    const u = currentUser(req);
+    return send(res, 200, { needSetup: !users().length, user: u && publicUser(u), version: VERSION });
+  }
+  if (p === '/api/setup' && m === 'POST') {
+    if (users().length) return send(res, 400, { error: 'Đã thiết lập rồi' });
+    const b = await readJsonBody(req);
+    const code = fs.existsSync(SETUP_FILE) ? fs.readFileSync(SETUP_FILE, 'utf8').trim() : '';
+    const key = 'setup:' + clientIp(req);
+    if (lockedFor(key)) return send(res, 429, { error: `Sai nhiều lần, thử lại sau ${lockedFor(key)} phút` });
+    if (!code || String(b.code || '').trim().toUpperCase() !== code) { noteFail(key); return send(res, 403, { error: 'Mã thiết lập không đúng' }); }
+    const uname = String(b.u || '').trim().toLowerCase();
+    if (!/^[a-z0-9._-]{3,30}$/.test(uname)) return send(res, 400, { error: 'Tên đăng nhập 3–30 ký tự, không dấu, không cách' });
+    if (String(b.pw || '').length < 8) return send(res, 400, { error: 'Mật khẩu tối thiểu 8 ký tự' });
+    saveUsers([{ u: uname, name: String(b.name || uname).slice(0, 60), role: 'admin', allowDeep: true, ...hashPw(b.pw), active: true, created: Date.now() }]);
+    fs.rmSync(SETUP_FILE, { force: true });
+    return send(res, 200, { ok: true });
+  }
+
+  // --- Đăng nhập ---
+  if (p === '/api/login' && m === 'POST') {
+    const b = await readJsonBody(req);
+    const uname = String(b.u || '').trim().toLowerCase();
+    const key = uname + '|' + clientIp(req);
+    const ipKey = 'ip|' + clientIp(req);
+    const wait = lockedFor(key) || lockedFor(ipKey);
+    if (wait) return send(res, 429, { error: `Sai mật khẩu nhiều lần. Thử lại sau ${wait} phút.` });
+    const u = users().find((x) => x.u === uname);
+    if (!u || u.active === false || !checkPw(u, String(b.pw || ''))) {
+      noteFail(key); noteFail(ipKey, 30);
+      return send(res, 401, { error: 'Sai tên đăng nhập hoặc mật khẩu' });
+    }
+    fails.delete(key);
+    const t = crypto.randomBytes(32).toString('hex');
+    sessions.set(t, { u: u.u, exp: Date.now() + SESSION_DAYS * 86400000 });
+    saveSessions();
+    return send(res, 200, { ok: true, user: publicUser(u) }, {
+      'Set-Cookie': `aig=${t}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`,
+    });
+  }
+  if (p === '/api/logout' && m === 'POST') {
+    const t = cookies(req).aig;
+    if (t) { sessions.delete(t); saveSessions(); }
+    return send(res, 200, { ok: true }, { 'Set-Cookie': 'aig=; Path=/; Max-Age=0' });
+  }
+
+  const u = currentUser(req);
+  if (!u) return send(res, 401, { error: 'Chưa đăng nhập' });
+
+  if (p === '/api/password' && m === 'POST') {
+    const b = await readJsonBody(req);
+    if (!checkPw(u, String(b.old || ''))) return send(res, 400, { error: 'Mật khẩu cũ không đúng' });
+    if (String(b.pw || '').length < 8) return send(res, 400, { error: 'Mật khẩu mới tối thiểu 8 ký tự' });
+    const all = users();
+    Object.assign(all.find((x) => x.u === u.u), hashPw(b.pw));
+    saveUsers(all);
+    return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/me/usage' && m === 'GET') {
+    const s = settings();
+    const today = vnDate();
+    return send(res, 200, { usedToday: Math.round(spentVnd((x) => x.u === u.u && x.day === today)), dailyCap: u.dailyVnd ?? s.defaultDailyVnd, allowDeep: !!u.allowDeep || u.role === 'admin' });
+  }
+
+  if (p === '/api/upload' && m === 'POST') {
+    const name = decodeURIComponent(String(req.headers['x-file-name'] || 'file')).replace(/[\\/]/g, '_').slice(0, 120);
+    const buf = await readBody(req, MAX_UPLOAD);
+    if (!buf.length) return send(res, 400, { error: 'File rỗng' });
+    const info = extractFile(name, buf);
+    const id = newId();
+    const dir = P('files', u.u);
+    fs.mkdirSync(dir, { recursive: true });
+    if (info.kind === 'image' || info.kind === 'pdf') {
+      if (info.kind === 'image' && buf.length > 5 * 1024 * 1024) return send(res, 400, { error: 'Ảnh quá lớn (tối đa 5 MB). Chụp lại nhỏ hơn.' });
+      fs.writeFileSync(path.join(dir, id + '.bin'), buf);
+    } else {
+      if (!info.text.trim()) return send(res, 400, { error: 'Không đọc được chữ/số nào trong file này' });
+      fs.writeFileSync(path.join(dir, id + '.txt'), info.text);
+    }
+    const meta = { id, name, ext: info.ext, kind: info.kind, size: buf.length, chars: info.text.length, truncated: info.truncated, note: info.note, at: Date.now() };
+    writeJson(path.join(dir, id + '.json'), meta);
+    return send(res, 200, meta);
+  }
+
+  if (p === '/api/convs' && m === 'GET') return send(res, 200, listConvs(u.u));
+  let mm;
+  if ((mm = /^\/api\/convs\/([a-z0-9]+)$/i.exec(p))) {
+    if (!safeId(mm[1])) return send(res, 404, { error: 'Không tìm thấy' });
+    if (m === 'GET') {
+      const c = readJson(convPath(u.u, mm[1]), null);
+      if (!c) return send(res, 404, { error: 'Không tìm thấy' });
+      return send(res, 200, { id: c.id, title: c.title, msgs: c.msgs.map(({ raw, ...x }) => x) });
+    }
+    if (m === 'DELETE') { fs.rmSync(convPath(u.u, mm[1]), { force: true }); return send(res, 200, { ok: true }); }
+  }
+  if (p === '/api/chat' && m === 'POST') {
+    const b = await readJsonBody(req);
+    return send(res, 200, await handleChat(u, b));
+  }
+  if ((mm = /^\/api\/out\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
+    const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
+    const meta = safeId(mm[1]) && readJson(P('out', owner, mm[1] + '.json'), null);
+    if (!meta) return send(res, 404, { error: 'File không còn' });
+    const buf = fs.readFileSync(P('out', owner, mm[1] + '.xlsx'));
+    return send(res, 200, buf, {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="bao-cao.xlsx"; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
+    });
+  }
+
+  // --- Quản trị ---
+  if (p.startsWith('/api/admin/')) {
+    if (u.role !== 'admin') return send(res, 403, { error: 'Chỉ quản trị' });
+    const s = settings();
+    if (p === '/api/admin/settings' && m === 'GET') {
+      let keyTail = '';
+      try { keyTail = s.apiKeyEnc ? dec(s.apiKeyEnc).slice(-4) : ''; } catch {}
+      const { apiKeyEnc, ...rest } = s;
+      return send(res, 200, { ...rest, keyTail });
+    }
+    if (p === '/api/admin/settings' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const next = { ...s };
+      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName']) if (typeof b[k] === 'string') next[k] = b[k].trim().slice(0, 4000);
+      for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd']) if (b[k] !== undefined && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
+      if (b.prices && typeof b.prices === 'object') next.prices = b.prices;
+      if (typeof b.apiKey === 'string' && b.apiKey.trim()) {
+        const key = b.apiKey.trim();
+        if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key)) return send(res, 400, { error: 'Khóa API không đúng dạng (bắt đầu bằng sk-ant-...)' });
+        next.apiKeyEnc = enc(key);
+      }
+      if (b.clearKey) next.apiKeyEnc = '';
+      saveSettings(next);
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/admin/test-key' && m === 'POST') {
+      const t0 = Date.now();
+      const j = await callClaude({ model: s.modelFast, system: 'Trả lời ngắn.', messages: [{ role: 'user', content: 'Chào, trả lời đúng 1 từ: OK' }], maxTokens: 20 });
+      const vnd = Math.round(costUsd(s.modelFast, j.usage || {}) * s.usdVnd);
+      fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: u.u, model: s.modelFast, test: true, ...j.usage, vnd }) + '\n');
+      return send(res, 200, { ok: true, reply: (j.content || []).map((x) => x.text).join(''), ms: Date.now() - t0, model: j.model });
+    }
+    if (p === '/api/admin/users' && m === 'GET') return send(res, 200, users().map(publicUser));
+    if (p === '/api/admin/users' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const all = users();
+      const uname = String(b.u || '').trim().toLowerCase();
+      if (!/^[a-z0-9._-]{3,30}$/.test(uname)) return send(res, 400, { error: 'Tên đăng nhập 3–30 ký tự, không dấu, không cách' });
+      let x = all.find((y) => y.u === uname);
+      if (!x) {
+        if (String(b.pw || '').length < 8) return send(res, 400, { error: 'Mật khẩu tối thiểu 8 ký tự' });
+        x = { u: uname, role: 'user', created: Date.now() };
+        all.push(x);
+      }
+      if (b.name !== undefined) x.name = String(b.name).slice(0, 60) || uname;
+      if (!x.name) x.name = uname;
+      if (b.pw) { if (String(b.pw).length < 8) return send(res, 400, { error: 'Mật khẩu tối thiểu 8 ký tự' }); Object.assign(x, hashPw(String(b.pw))); }
+      if (b.active !== undefined) {
+        if (x.u === u.u && !b.active) return send(res, 400, { error: 'Không tự khóa chính mình' });
+        x.active = !!b.active;
+      }
+      if (b.allowDeep !== undefined) x.allowDeep = !!b.allowDeep;
+      if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
+      if (b.role && ['admin', 'user'].includes(b.role) && x.u !== u.u) x.role = b.role;
+      saveUsers(all);
+      if (x.active === false || b.pw) { for (const [k, v] of sessions) if (v.u === x.u && x.u !== u.u) sessions.delete(k); saveSessions(); }
+      return send(res, 200, { ok: true, user: publicUser(x) });
+    }
+    if (p === '/api/admin/usage' && m === 'GET') {
+      const lines = usageLines();
+      const today = vnDate();
+      const month = today.slice(0, 7);
+      const byUser = {};
+      for (const x of lines) {
+        const r = byUser[x.u] || (byUser[x.u] = { u: x.u, today: 0, month: 0, all: 0, asks: 0, monthAsks: 0 });
+        r.all += x.vnd || 0;
+        if (x.day === today) r.today += x.vnd || 0;
+        if ((x.day || '').startsWith(month)) { r.month += x.vnd || 0; if (!x.test) r.monthAsks++; }
+        if (!x.test) r.asks++;
+      }
+      const days = {};
+      for (const x of lines) if ((x.day || '') >= vnDate(new Date(Date.now() - 29 * 86400000))) days[x.day] = (days[x.day] || 0) + (x.vnd || 0);
+      return send(res, 200, {
+        byUser: Object.values(byUser).map((r) => ({ ...r, today: Math.round(r.today), month: Math.round(r.month), all: Math.round(r.all) })),
+        days,
+        monthTotal: Math.round(lines.filter((x) => (x.day || '').startsWith(month)).reduce((a, x) => a + (x.vnd || 0), 0)),
+        recent: lines.slice(-50).reverse().map(({ at, u: who, model, vnd, input_tokens, output_tokens, files, test }) => ({ at, u: who, model, vnd, input_tokens, output_tokens, files, test })),
+      });
+    }
+    if ((mm = /^\/api\/admin\/convs\/([a-z0-9._-]+)$/i.exec(p)) && m === 'GET') {
+      return send(res, 200, listConvs(mm[1]));
+    }
+    if ((mm = /^\/api\/admin\/convs\/([a-z0-9._-]+)\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
+      const c = safeId(mm[2]) && readJson(convPath(mm[1], mm[2]), null);
+      if (!c) return send(res, 404, { error: 'Không tìm thấy' });
+      return send(res, 200, { id: c.id, title: c.title, msgs: c.msgs.map(({ raw, ...x }) => x) });
+    }
+  }
+  return send(res, 404, { error: 'Không tìm thấy' });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    await route(req, res);
+  } catch (e) {
+    const code = e.code && Number.isInteger(e.code) ? e.code : 500;
+    if (code === 500) console.error(new Date().toISOString(), e);
+    if (!res.headersSent) send(res, code, { error: code === 500 ? 'Lỗi máy chủ: ' + (e.message || e) : e.message });
+  }
+});
+server.requestTimeout = 300000;
+server.listen(PORT, HOST, () => {
+  console.log(`AIGate ${VERSION} chạy tại http://${HOST}:${PORT}  (dữ liệu: ${DATA})`);
+  if (fs.existsSync(SETUP_FILE)) console.log('MÃ THIẾT LẬP LẦN ĐẦU:', fs.readFileSync(SETUP_FILE, 'utf8').trim());
+});

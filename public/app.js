@@ -1,0 +1,389 @@
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const fmtVnd = (n) => Math.round(n || 0).toLocaleString('vi-VN') + 'đ';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let me = null;
+let convId = null;
+let pending = []; // file đã tải lên, chờ gửi
+let busy = false;
+
+function toast(t) {
+  const el = $('#toast');
+  el.textContent = t;
+  el.classList.add('on');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('on'), 3500);
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    method: opts.method || (opts.body !== undefined ? 'POST' : 'GET'),
+    headers: { 'x-aig': '1', ...(opts.raw ? opts.headers : { 'content-type': 'application/json' }) },
+    body: opts.raw ? opts.body : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  const j = await r.json().catch(() => ({ error: 'Máy chủ trả lời không hợp lệ (' + r.status + ')' }));
+  if (r.status === 401 && path !== '/api/login') { showAuth(false); throw new Error(j.error || 'Hết phiên, đăng nhập lại'); }
+  if (!r.ok) throw new Error(j.error || 'Lỗi ' + r.status);
+  return j;
+}
+
+// ---------- Markdown tối giản ----------
+function inline(s) {
+  return s
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<i>$2</i>')
+    .replace(/(^|\s)_([^_\n]+)_(?=\s|$|[.,])/g, '$1<i>$2</i>');
+}
+function md(src) {
+  const lines = esc(src).split('\n');
+  let html = '';
+  let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    const fm = /^\[\[file:([a-z0-9]+):(.+)\]\]$/i.exec(l.trim());
+    if (fm) { html += `<a class="dl" href="/api/out/${fm[1]}${viewOwner ? '?u=' + encodeURIComponent(viewOwner) : ''}" download>⬇ Tải ${fm[2]}</a>`; i++; continue; }
+    if (/^```/.test(l)) {
+      let code = ''; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) code += lines[i++] + '\n';
+      i++; html += `<pre><code>${code}</code></pre>`; continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1]) && lines[i + 1].includes('-')) {
+      const cells = (x) => x.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim()));
+      let t = '<div class="tblwrap"><table><thead><tr>' + cells(l).map((c) => `<th>${c}</th>`).join('') + '</tr></thead><tbody>';
+      i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) t += '<tr>' + cells(lines[i++]).map((c) => `<td>${c}</td>`).join('') + '</tr>';
+      html += t + '</tbody></table></div>'; continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(l);
+    if (h) { html += `<h${h[1].length > 2 ? 4 : 3}>${inline(h[2])}</h${h[1].length > 2 ? 4 : 3}>`; i++; continue; }
+    if (/^\s*([-*•]|\d+[.)])\s+/.test(l)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(l);
+      let t = ordered ? '<ol>' : '<ul>';
+      while (i < lines.length && /^\s*([-*•]|\d+[.)])\s+/.test(lines[i])) t += '<li>' + inline(lines[i++].replace(/^\s*([-*•]|\d+[.)])\s+/, '')) + '</li>';
+      html += t + (ordered ? '</ol>' : '</ul>'); continue;
+    }
+    if (!l.trim()) { i++; continue; }
+    let para = l; i++;
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*([-*•]|\d+[.)])\s|\s*\|)/.test(lines[i]) && !/^\[\[file:/.test(lines[i].trim())) para += '<br>' + lines[i++];
+    html += `<p>${inline(para)}</p>`;
+  }
+  return html;
+}
+
+// ---------- Màn hình ----------
+function show(id) {
+  for (const v of ['#v-auth', '#v-main', '#v-admin']) $(v).classList.toggle('hidden', v !== id);
+}
+let setupMode = false;
+function showAuth(setup) {
+  setupMode = setup;
+  show('#v-auth');
+  $('#setup-fields').classList.toggle('hidden', !setup);
+  $('#auth-sub').textContent = setup ? 'Thiết lập lần đầu: tạo tài khoản quản trị' : 'Đăng nhập để dùng';
+  $('#auth-btn').textContent = setup ? 'Tạo tài khoản quản trị' : 'Đăng nhập';
+  $('[name=code]').required = setup;
+}
+
+async function boot() {
+  try {
+    const s = await api('/api/state');
+    if (s.needSetup) return showAuth(true);
+    if (!s.user) return showAuth(false);
+    me = s.user;
+    enterMain();
+  } catch (e) { $('#auth-err').textContent = e.message; showAuth(false); }
+}
+
+$('#f-auth').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const btn = $('#auth-btn'); btn.disabled = true; $('#auth-err').textContent = '';
+  try {
+    if (setupMode) {
+      await api('/api/setup', { body: { code: f.get('code'), name: f.get('name'), u: f.get('u'), pw: f.get('pw') } });
+      toast('Đã tạo tài khoản quản trị');
+    }
+    const r = await api('/api/login', { body: { u: f.get('u'), pw: f.get('pw') } });
+    me = r.user;
+    e.target.reset();
+    enterMain();
+  } catch (err) { $('#auth-err').textContent = err.message; }
+  btn.disabled = false;
+});
+
+function enterMain() {
+  show('#v-main');
+  $('#me-name').textContent = me.name;
+  $('#btn-admin').hidden = me.role !== 'admin';
+  newChat();
+  loadConvs();
+  loadUsage();
+}
+
+async function loadUsage() {
+  try {
+    const u = await api('/api/me/usage');
+    $('#deep-wrap').hidden = !u.allowDeep;
+    const pct = u.dailyCap ? Math.min(100, (u.usedToday / u.dailyCap) * 100) : 0;
+    $('#me-usage').innerHTML = u.dailyCap
+      ? `Hôm nay đã dùng ${fmtVnd(u.usedToday)} / ${fmtVnd(u.dailyCap)}<div class="meter"><i style="width:${pct}%"></i></div>`
+      : `Hôm nay đã dùng ${fmtVnd(u.usedToday)}`;
+  } catch {}
+}
+
+async function loadConvs() {
+  const list = await api('/api/convs').catch(() => []);
+  $('#conv-list').innerHTML = list.length ? list.map((c) =>
+    `<div class="conv${c.id === convId ? ' on' : ''}" data-id="${c.id}"><a href="#" title="${esc(c.title)}">${esc(c.title)}</a><button class="del" title="Xóa">✕</button></div>`).join('')
+    : '<p class="muted" style="padding:8px 10px">Chưa có cuộc trò chuyện nào.</p>';
+}
+$('#conv-list').addEventListener('click', async (e) => {
+  const row = e.target.closest('.conv');
+  if (!row) return;
+  e.preventDefault();
+  if (e.target.classList.contains('del')) {
+    if (!confirm('Xóa cuộc trò chuyện này?')) return;
+    await api('/api/convs/' + row.dataset.id, { method: 'DELETE' });
+    if (row.dataset.id === convId) newChat();
+    return loadConvs();
+  }
+  openConv(row.dataset.id);
+  $('#v-main').classList.remove('open');
+});
+
+let viewOwner = null; // admin xem hội thoại người khác
+function newChat() {
+  convId = null; viewOwner = null;
+  $('#chat-title').textContent = 'Cuộc trò chuyện mới';
+  $('#msgs').innerHTML = '';
+  $('#msgs').append(welcomeEl.cloneNode(true));
+  bindChips();
+  $$('.conv').forEach((c) => c.classList.remove('on'));
+  $('#q').focus();
+}
+const welcomeEl = $('#welcome');
+function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.textContent; autoSize(); $('#q').focus(); })); }
+
+async function openConv(id, owner) {
+  const c = await api(owner ? `/api/admin/convs/${encodeURIComponent(owner)}/${id}` : '/api/convs/' + id);
+  convId = owner ? null : c.id; viewOwner = owner || null;
+  $('#chat-title').textContent = (owner ? `[${owner}] ` : '') + c.title;
+  $('#msgs').innerHTML = '';
+  c.msgs.forEach(renderMsg);
+  $$('.conv').forEach((x) => x.classList.toggle('on', x.dataset.id === id));
+  scrollEnd();
+}
+
+function renderMsg(m) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + (m.role === 'user' ? 'user' : 'ai');
+  if (m.role === 'user') {
+    const files = (m.files || []).map((f) => `<span class="pill">📄 ${esc(f.name)}</span>`).join('');
+    el.innerHTML = (files ? `<div class="files">${files}</div>` : '') + (m.text ? `<div class="bubble">${esc(m.text)}</div>` : '');
+  } else {
+    el.innerHTML = `<div class="bubble">${md(m.text || '')}</div>` +
+      `<div class="meta">${m.cut ? '⚠ Câu trả lời bị cắt vì quá dài — bảo AI "viết tiếp". · ' : ''}${m.vnd !== undefined ? '≈ ' + fmtVnd(m.vnd) : ''}</div>`;
+  }
+  $('#msgs').append(el);
+  return el;
+}
+const scrollEnd = () => { const m = $('#msgs'); m.scrollTop = m.scrollHeight; };
+
+// ---------- Gửi file ----------
+function renderAtt() {
+  $('#att').innerHTML = pending.map((f, i) =>
+    `<span class="pill">${f.uploading ? '⏳' : '📄'} ${esc(f.name)}${f.note ? ' · ' + esc(f.note) : ''}${f.truncated ? ' · <b>dài, chỉ đọc phần đầu</b>' : ''}<button data-i="${i}" title="Bỏ">✕</button></span>`).join('');
+}
+$('#att').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-i]');
+  if (b) { pending.splice(+b.dataset.i, 1); renderAtt(); }
+});
+async function uploadFiles(list) {
+  for (const file of list) {
+    if (file.size > 15 * 1024 * 1024) { toast(`${file.name}: quá 15 MB`); continue; }
+    const item = { name: file.name, uploading: true };
+    pending.push(item); renderAtt();
+    try {
+      const meta = await api('/api/upload', { raw: true, body: file, headers: { 'x-file-name': encodeURIComponent(file.name), 'content-type': 'application/octet-stream' } });
+      Object.assign(item, meta, { uploading: false });
+    } catch (e) {
+      pending.splice(pending.indexOf(item), 1);
+      toast(`${file.name}: ${e.message}`);
+    }
+    renderAtt();
+  }
+}
+$('#file').addEventListener('change', (e) => { uploadFiles([...e.target.files]); e.target.value = ''; });
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
+['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
+drop.addEventListener('drop', (e) => uploadFiles([...e.dataTransfer.files]));
+document.addEventListener('paste', (e) => {
+  if ($('#v-main').classList.contains('hidden')) return;
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); uploadFiles(files.map((f, i) => f.name === 'image.png' ? new File([f], `anh-dan-${Date.now()}-${i}.png`, { type: f.type }) : f)); }
+});
+
+// ---------- Gửi câu hỏi ----------
+const q = $('#q');
+function autoSize() { q.style.height = 'auto'; q.style.height = Math.min(200, q.scrollHeight) + 'px'; }
+q.addEventListener('input', autoSize);
+q.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#f-chat').requestSubmit(); }
+});
+$('#f-chat').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (busy) return;
+  if (pending.some((f) => f.uploading)) return toast('Chờ file tải lên xong đã');
+  const text = q.value.trim();
+  if (!text && !pending.length) return;
+  if (viewOwner) newChat();
+  busy = true; $('#btn-send').disabled = true;
+  $('#welcome')?.remove();
+  const files = pending.map((f) => ({ id: f.id, name: f.name }));
+  renderMsg({ role: 'user', text, files });
+  const wait = document.createElement('div');
+  wait.className = 'msg ai';
+  wait.innerHTML = '<div class="typing"><i></i><i></i><i></i></div><div class="meta">Đang đọc và trả lời… file lớn có thể mất 1–2 phút</div>';
+  $('#msgs').append(wait); scrollEnd();
+  q.value = ''; autoSize();
+  const sentPending = pending; pending = []; renderAtt();
+  try {
+    const r = await api('/api/chat', { body: { convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked } });
+    wait.remove();
+    const isNew = !convId;
+    convId = r.convId;
+    $('#chat-title').textContent = r.title;
+    renderMsg(r.message); scrollEnd();
+    if (isNew) loadConvs();
+    loadUsage();
+  } catch (err) {
+    wait.innerHTML = `<div class="bubble"><p class="err">⚠ ${esc(err.message)}</p></div>`;
+    if (!q.value) q.value = text; autoSize();
+    pending = sentPending; renderAtt();
+  }
+  busy = false; $('#btn-send').disabled = false;
+});
+
+$('#btn-new').onclick = () => { newChat(); $('#v-main').classList.remove('open'); };
+$('#btn-menu').onclick = () => $('#v-main').classList.toggle('open');
+$('#side-shade').onclick = () => $('#v-main').classList.remove('open');
+$('#btn-logout').onclick = async () => { await api('/api/logout', { body: {} }).catch(() => {}); me = null; showAuth(false); };
+$('#btn-pw').onclick = () => { $('#pw-err').textContent = ''; $('#dlg-pw').showModal(); };
+$('#f-pw').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'ok') return;
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    await api('/api/password', { body: { old: f.get('old'), pw: f.get('pw') } });
+    $('#dlg-pw').close(); e.target.reset(); toast('Đã đổi mật khẩu');
+  } catch (err) { $('#pw-err').textContent = err.message; }
+});
+
+// ---------- Quản trị ----------
+$('#btn-admin').onclick = () => { show('#v-admin'); loadAdmin(); };
+$('#btn-back').onclick = () => { show('#v-main'); loadUsage(); };
+$$('.tabs button').forEach((b) => (b.onclick = () => {
+  $$('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
+  if (b.dataset.tab === 't-users') loadUsers();
+  if (b.dataset.tab === 't-usage') loadUsageAdmin();
+}));
+
+async function loadAdmin() {
+  const s = await api('/api/admin/settings');
+  $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
+  const f = $('#f-set');
+  for (const k of ['modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt']) f.elements[k].value = s[k] ?? '';
+}
+$('#f-key').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/admin/settings', { body: { apiKey: e.target.apiKey.value } });
+    e.target.reset(); toast('Đã lưu khóa'); loadAdmin();
+  } catch (err) { toast(err.message); }
+});
+$('#btn-test').onclick = async () => {
+  $('#test-out').textContent = 'Đang thử…';
+  try {
+    const r = await api('/api/admin/test-key', { body: {} });
+    $('#test-out').textContent = `✓ Khóa chạy tốt. AI trả lời "${r.reply.trim()}" sau ${(r.ms / 1000).toFixed(1)} giây (mô hình ${r.model}).`;
+  } catch (err) { $('#test-out').textContent = '✗ ' + err.message; }
+};
+$('#f-set').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    await api('/api/admin/settings', { body: {
+      modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, extraPrompt: f.extraPrompt.value,
+    } });
+    $('#set-out').textContent = 'Đã lưu';
+    setTimeout(() => ($('#set-out').textContent = ''), 2500);
+  } catch (err) { $('#set-out').textContent = err.message; }
+});
+
+let usersCache = [];
+async function loadUsers() {
+  usersCache = await api('/api/admin/users');
+  $('#tbl-users').innerHTML = '<tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Hạn mức/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
+    usersCache.map((u) => `<tr><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td><td>${esc(u.name)}</td>` +
+      `<td>${u.dailyVnd === null ? '<span class="muted">mặc định</span>' : fmtVnd(u.dailyVnd)}</td><td>${u.allowDeep ? 'Có' : '—'}</td>` +
+      `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
+      `<td><button class="link" data-act="edit" data-u="${esc(u.u)}">Sửa</button><button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` +
+      `${u.role !== 'admin' ? `<button class="link" data-act="toggle" data-u="${esc(u.u)}">${u.active ? 'Khóa' : 'Mở khóa'}</button>` : ''}</td></tr>`).join('');
+}
+$('#tbl-users').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const u = usersCache.find((x) => x.u === b.dataset.u);
+  if (b.dataset.act === 'edit') {
+    const f = $('#f-user').elements;
+    f.u.value = u.u; f.name.value = u.name; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.allowDeep.checked = u.allowDeep;
+    f.u.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } else if (b.dataset.act === 'toggle') {
+    await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
+    loadUsers();
+  } else if (b.dataset.act === 'convs') {
+    const list = await api('/api/admin/convs/' + encodeURIComponent(u.u));
+    if (!list.length) return toast('Chưa có cuộc trò chuyện');
+    const pick = prompt(`Các cuộc trò chuyện của ${u.name} (nhập số để xem):\n` + list.slice(0, 30).map((c, i) => `${i + 1}. ${c.title}`).join('\n'));
+    const c = list[(+pick || 0) - 1];
+    if (c) { show('#v-main'); await openConv(c.id, u.u); }
+  }
+});
+$('#f-user').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const body = { u: f.u.value, name: f.name.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value };
+  if (f.pw.value) body.pw = f.pw.value;
+  try {
+    await api('/api/admin/users', { body });
+    $('#user-out').textContent = 'Đã lưu ' + body.u;
+    e.target.reset(); loadUsers();
+    setTimeout(() => ($('#user-out').textContent = ''), 3000);
+  } catch (err) { $('#user-out').textContent = err.message; }
+});
+
+async function loadUsageAdmin() {
+  const r = await api('/api/admin/usage');
+  const names = Object.fromEntries((usersCache.length ? usersCache : await api('/api/admin/users')).map((u) => [u.u, u.name]));
+  $('#usage-sum').innerHTML = `Tháng này cả cổng: <b>${fmtVnd(r.monthTotal)}</b> <span class="muted">(ước tính theo bảng giá trong cài đặt; số chính xác xem trên Claude Console)</span>`;
+  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>Tháng này</th><th>Số câu hỏi tháng</th><th>Từ trước tới nay</th></tr>' +
+    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
+  const days = [];
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(Date.now() + 7 * 3600000 - i * 86400000).toISOString().slice(0, 10);
+    days.push([d, r.days[d] || 0]);
+  }
+  const max = Math.max(1, ...days.map((d) => d[1]));
+  $('#usage-days').innerHTML = days.map(([d, v]) => `<div style="height:${(v / max) * 100}%" data-t="${d.slice(8)}/${d.slice(5, 7)}: ${fmtVnd(v)}"></div>`).join('');
+  $('#tbl-recent').innerHTML = '<tr><th>Lúc</th><th>Người</th><th>Mô hình</th><th>Token vào/ra</th><th>Chi phí</th></tr>' +
+    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}</td><td>${esc(x.model || '')}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
+}
+
+bindChips();
+boot();

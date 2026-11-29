@@ -1,0 +1,27 @@
+# AIGate — Cổng AI dùng chung (Việt Tuấn)
+
+Trang hỏi đáp AI dùng chung cho thủ kho: mỗi người một tài khoản, gửi file Excel/Word/PDF/ảnh rồi hỏi; AI có thể trả lại file Excel để tải về. Dùng **một** khóa API Claude Console của công ty, có hạn mức theo người/ngày và ngân sách tháng.
+
+## Cài trên máy chủ (root)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AdamAvaAdam/AIGate/main/install.sh | bash
+```
+
+Cuối lệnh in ra **địa chỉ cổng** (dạng `https://<ip>.sslip.io`) và **mã thiết lập**. Mở địa chỉ → nhập mã thiết lập → tạo tài khoản quản trị → Quản trị → dán khóa API → Thử khóa → thêm tài khoản thủ kho.
+
+- Cập nhật bản mới: chạy lại đúng lệnh trên (dữ liệu giữ nguyên ở `/var/lib/aigate`).
+- Dùng tên miền riêng: trỏ tên miền về IP máy chủ rồi chạy `curl ... | DOMAIN=ai.tencongty.vn bash`.
+- Xem nhật ký: `journalctl -u aigate -f`.
+
+## Dữ liệu
+`/var/lib/aigate`: `users.json` (mật khẩu đã băm scrypt), `settings.json` (khóa API mã hóa AES-256-GCM bằng `secret.key`), `convs/` (trò chuyện), `files/` (file tải lên), `out/` (Excel AI tạo), `usage.jsonl` (chi phí từng lượt).
+
+Sao lưu: chép cả thư mục `/var/lib/aigate`.
+
+## Chạy thử trên máy
+```bash
+node server.mjs          # http://127.0.0.1:5200, dữ liệu ở ./data
+node test/smoke.mjs      # kiểm thử với AI giả
+```
+Không cần cài thư viện ngoài (Node.js 20+).

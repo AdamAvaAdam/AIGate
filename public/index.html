@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cổng AI Việt Tuấn</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <!-- Thiết lập lần đầu / Đăng nhập -->
+  <section id="v-auth" class="auth hidden">
+    <form id="f-auth" class="card auth-card" autocomplete="on">
+      <div class="brand"><span class="logo">AI</span><div><b>Cổng AI Việt Tuấn</b><small id="auth-sub">Đăng nhập để dùng</small></div></div>
+      <div id="setup-fields" class="hidden">
+        <label>Mã thiết lập (hiện khi cài máy chủ)<input name="code" autocomplete="off"></label>
+        <label>Họ tên quản trị<input name="name" value="Nguyễn Tiến Dũng"></label>
+      </div>
+      <label>Tên đăng nhập<input name="u" autocomplete="username" required autocapitalize="none"></label>
+      <label>Mật khẩu<input name="pw" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit" id="auth-btn">Đăng nhập</button>
+      <p class="err" id="auth-err"></p>
+    </form>
+  </section>
+
+  <!-- Trò chuyện -->
+  <section id="v-main" class="main hidden">
+    <aside id="side" class="side">
+      <div class="side-top">
+        <div class="brand small"><span class="logo">AI</span><b>Cổng AI</b></div>
+        <button class="btn primary block" id="btn-new">+ Cuộc trò chuyện mới</button>
+      </div>
+      <nav id="conv-list" class="conv-list"></nav>
+      <div class="side-bottom">
+        <div id="me-usage" class="usage"></div>
+        <div class="me-row">
+          <span id="me-name"></span>
+          <button class="link" id="btn-admin" hidden>Quản trị</button>
+          <button class="link" id="btn-pw">Đổi mật khẩu</button>
+          <button class="link" id="btn-logout">Thoát</button>
+        </div>
+      </div>
+    </aside>
+    <div class="side-shade" id="side-shade"></div>
+
+    <main class="chat">
+      <header class="chat-head">
+        <button class="icon-btn" id="btn-menu" aria-label="Danh sách">☰</button>
+        <h1 id="chat-title">Cuộc trò chuyện mới</h1>
+      </header>
+      <div id="msgs" class="msgs">
+        <div class="welcome" id="welcome">
+          <h2>Chào anh/chị 👋</h2>
+          <p>Gửi file Excel, Word, PDF hoặc ảnh chụp, rồi hỏi. Ví dụ:</p>
+          <div class="chips">
+            <button class="chip">Tổng hợp file tồn kho này thành báo cáo gửi sếp, xuất Excel</button>
+            <button class="chip">Hàng nào tồn nhiều nhất, hàng nào bán chậm?</button>
+            <button class="chip">Viết giúp tin nhắn báo cáo cuối ngày gửi sếp</button>
+            <button class="chip">So sánh 2 file này, chỉ ra chỗ lệch</button>
+          </div>
+        </div>
+      </div>
+      <form id="f-chat" class="composer">
+        <div id="att" class="att"></div>
+        <div class="box" id="drop">
+          <label class="icon-btn attach" title="Gửi file">📎<input type="file" id="file" multiple hidden accept=".xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp,.gif"></label>
+          <textarea id="q" rows="1" placeholder="Hỏi gì cũng được… (Enter để gửi, Shift+Enter xuống dòng)"></textarea>
+          <button class="btn primary send" id="btn-send" type="submit">Gửi</button>
+        </div>
+        <div class="opts">
+          <label id="deep-wrap" hidden><input type="checkbox" id="deep"> Phân tích kỹ (chậm hơn, tốn hơn)</label>
+          <span class="hint">AI có thể nhầm — kiểm lại số trước khi gửi sếp.</span>
+        </div>
+      </form>
+    </main>
+  </section>
+
+  <!-- Quản trị -->
+  <section id="v-admin" class="admin hidden">
+    <header class="admin-head">
+      <button class="btn" id="btn-back">← Về trò chuyện</button>
+      <h1>Quản trị cổng AI</h1>
+      <div class="tabs">
+        <button data-tab="t-key" class="on">Khóa & cài đặt</button>
+        <button data-tab="t-users">Tài khoản</button>
+        <button data-tab="t-usage">Chi phí</button>
+      </div>
+    </header>
+    <div class="admin-body">
+      <div id="t-key" class="tab card">
+        <h2>Khóa API Claude Console</h2>
+        <p class="muted" id="key-state"></p>
+        <form id="f-key" class="row">
+          <input name="apiKey" type="password" placeholder="sk-ant-..." autocomplete="off">
+          <button class="btn primary">Lưu khóa</button>
+          <button class="btn" type="button" id="btn-test">Thử khóa</button>
+        </form>
+        <p class="muted" id="test-out"></p>
+        <h2>Cài đặt</h2>
+        <form id="f-set" class="grid">
+          <label>Mô hình thường<input name="modelFast"></label>
+          <label>Mô hình "Phân tích kỹ"<input name="modelDeep"></label>
+          <label>Hạn mức mặc định / người / ngày (đ)<input name="defaultDailyVnd" type="number" min="0"></label>
+          <label>Ngân sách cả cổng / tháng (đ, 0 = không giới hạn)<input name="monthlyVnd" type="number" min="0"></label>
+          <label>Tỷ giá USD → VNĐ<input name="usdVnd" type="number" min="0"></label>
+          <label>Tên công ty<input name="orgName"></label>
+          <label class="full">Hướng dẫn thêm cho AI (vd mẫu báo cáo sếp hay dùng)<textarea name="extraPrompt" rows="5"></textarea></label>
+          <div class="full"><button class="btn primary">Lưu cài đặt</button> <span class="muted" id="set-out"></span></div>
+        </form>
+      </div>
+      <div id="t-users" class="tab card hidden">
+        <h2>Thêm / sửa tài khoản</h2>
+        <form id="f-user" class="grid">
+          <label>Tên đăng nhập<input name="u" required autocapitalize="none" placeholder="vd: thukho.hungyen"></label>
+          <label>Họ tên<input name="name"></label>
+          <label>Mật khẩu (để trống nếu không đổi)<input name="pw" type="text" autocomplete="off"></label>
+          <label>Hạn mức/ngày (đ, trống = mặc định)<input name="dailyVnd" type="number" min="0"></label>
+          <label class="check"><input type="checkbox" name="allowDeep"> Được dùng "Phân tích kỹ"</label>
+          <div class="full"><button class="btn primary">Lưu tài khoản</button> <span class="muted" id="user-out"></span></div>
+        </form>
+        <h2>Danh sách</h2>
+        <table class="tbl" id="tbl-users"></table>
+      </div>
+      <div id="t-usage" class="tab card hidden">
+        <h2>Chi phí</h2>
+        <p id="usage-sum"></p>
+        <table class="tbl" id="tbl-usage"></table>
+        <h2>30 ngày gần nhất</h2>
+        <div id="usage-days" class="bars"></div>
+        <h2>Lượt gần đây</h2>
+        <table class="tbl" id="tbl-recent"></table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<dialog id="dlg-pw">
+  <form id="f-pw" method="dialog" class="card">
+    <h2>Đổi mật khẩu</h2>
+    <label>Mật khẩu hiện tại<input name="old" type="password" required></label>
+    <label>Mật khẩu mới (≥ 8 ký tự)<input name="pw" type="password" required minlength="8"></label>
+    <p class="err" id="pw-err"></p>
+    <div class="row"><button class="btn primary" value="ok">Lưu</button><button class="btn" value="cancel" formnovalidate>Hủy</button></div>
+  </form>
+</dialog>
+<div id="toast" class="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
