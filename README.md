@@ -1,6 +1,6 @@
-# AIGate — Cổng AI dùng chung (Việt Tuấn)
+# AIGate — AI nội bộ Việt Tuấn
 
-Trang hỏi đáp AI dùng chung cho thủ kho: mỗi người một tài khoản, gửi file Excel/Word/PDF/ảnh rồi hỏi; AI có thể trả lại file Excel để tải về. Dùng **một** khóa API Claude Console của công ty, có hạn mức theo người/ngày và ngân sách tháng.
+Trang hỏi đáp AI nội bộ dùng chung cho mọi bộ phận: mỗi người một tài khoản, gửi file Excel/Word/PDF/ảnh rồi hỏi; AI có thể trả lại file Excel để tải về. Dùng **một** khóa API Claude Console của công ty, có hạn mức theo người/ngày và ngân sách tháng.
 
 ## Cài trên máy chủ (root)
 
@@ -8,7 +8,7 @@ Trang hỏi đáp AI dùng chung cho thủ kho: mỗi người một tài khoả
 curl -fsSL https://raw.githubusercontent.com/AdamAvaAdam/AIGate/main/install.sh | bash
 ```
 
-Cuối lệnh in ra **địa chỉ cổng** (dạng `https://<ip>.sslip.io`) và **mã thiết lập**. Mở địa chỉ → nhập mã thiết lập → tạo tài khoản quản trị → Quản trị → dán khóa API → Thử khóa → thêm tài khoản thủ kho.
+Cuối lệnh in ra **địa chỉ cổng** (dạng `https://<ip>.sslip.io`) và **mã thiết lập**. Mở địa chỉ → nhập mã thiết lập → tạo tài khoản quản trị → Quản trị → dán khóa API → Thử khóa → thêm tài khoản nhân viên.
 
 - Cập nhật bản mới: chạy lại đúng lệnh trên (dữ liệu giữ nguyên ở `/var/lib/aigate`).
 - Dùng tên miền riêng: trỏ tên miền về IP máy chủ rồi chạy `curl ... | DOMAIN=ai.tencongty.vn bash`.

@@ -330,8 +330,8 @@ $('#f-set').addEventListener('submit', async (e) => {
 let usersCache = [];
 async function loadUsers() {
   usersCache = await api('/api/admin/users');
-  $('#tbl-users').innerHTML = '<tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Hạn mức/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
-    usersCache.map((u) => `<tr><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td><td>${esc(u.name)}</td>` +
+  $('#tbl-users').innerHTML = '<tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
+    usersCache.map((u) => `<tr><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td><td>${esc(u.name)}</td><td>${esc(u.dept || '')}</td>` +
       `<td>${u.dailyVnd === null ? '<span class="muted">mặc định</span>' : fmtVnd(u.dailyVnd)}</td><td>${u.allowDeep ? 'Có' : '—'}</td>` +
       `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
       `<td><button class="link" data-act="edit" data-u="${esc(u.u)}">Sửa</button><button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` +
@@ -343,7 +343,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
   const u = usersCache.find((x) => x.u === b.dataset.u);
   if (b.dataset.act === 'edit') {
     const f = $('#f-user').elements;
-    f.u.value = u.u; f.name.value = u.name; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.allowDeep.checked = u.allowDeep;
+    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.allowDeep.checked = u.allowDeep;
     f.u.scrollIntoView({ behavior: 'smooth', block: 'center' });
   } else if (b.dataset.act === 'toggle') {
     await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
@@ -359,7 +359,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
 $('#f-user').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  const body = { u: f.u.value, name: f.name.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value };
+  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value };
   if (f.pw.value) body.pw = f.pw.value;
   try {
     await api('/api/admin/users', { body });

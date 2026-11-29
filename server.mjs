@@ -1,4 +1,4 @@
-// AIGate — Cổng AI dùng chung cho thủ kho Việt Tuấn
+// AIGate — Cổng AI nội bộ dùng chung của Việt Tuấn
 // Chạy: node server.mjs   (biến môi trường: PORT, DATA_DIR)
 import http from 'node:http';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -165,7 +165,7 @@ const clientIp = (req) => (req.headers['x-forwarded-for'] || req.socket.remoteAd
 const newId = () => Date.now().toString(36) + crypto.randomBytes(5).toString('hex');
 const safeId = (s) => /^[a-z0-9]{6,40}$/i.test(s || '');
 const vnDate = (d = new Date()) => new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10);
-const publicUser = (u) => ({ u: u.u, name: u.name, role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, allowDeep: !!u.allowDeep });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, allowDeep: !!u.allowDeep });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -271,8 +271,10 @@ function systemPrompt(u) {
   const s = settings();
   const today = new Date(Date.now() + 7 * 3600000);
   const d = `${String(today.getUTCDate()).padStart(2, '0')}/${String(today.getUTCMonth() + 1).padStart(2, '0')}/${today.getUTCFullYear()}`;
-  return `Bạn là trợ lý AI nội bộ của Công ty ${s.orgName}, giúp thủ kho làm báo cáo gửi sếp, đọc file Excel/Word/PDF/ảnh và trả lời câu hỏi.
-Người đang hỏi: ${u.name} (thủ kho). Hôm nay: ${d} (giờ Việt Nam).
+  return `Bạn là "AI nội bộ ${s.orgName}" — trợ lý AI dùng chung của Công ty ${s.orgName}, hỗ trợ mọi bộ phận (bán hàng, kho vận, kế toán, hành chính – nhân sự, kỹ thuật, ban giám đốc…).
+Việc thường gặp: làm báo cáo gửi lãnh đạo, đọc và tổng hợp file Excel/Word/PDF/ảnh, đối chiếu số liệu, soạn văn bản – tin nhắn – email, giải thích quy trình, trả lời câu hỏi chung.
+Người đang hỏi: ${u.name}${u.dept ? ` — bộ phận ${u.dept}` : ''}. Hôm nay: ${d} (giờ Việt Nam).
+Khi người dùng tự giới thiệu, chào hỏi: giới thiệu mình là AI nội bộ ${s.orgName}, sẵn sàng hỗ trợ mọi bộ phận; không tự nhận là trợ lý riêng của một bộ phận nào.
 
 Cách trả lời:
 - Viết tiếng Việt, ngắn gọn, dễ hiểu, xưng "em", gọi người hỏi là "anh/chị".
@@ -578,6 +580,7 @@ async function route(req, res) {
         all.push(x);
       }
       if (b.name !== undefined) x.name = String(b.name).slice(0, 60) || uname;
+      if (b.dept !== undefined) x.dept = String(b.dept).trim().slice(0, 60);
       if (!x.name) x.name = uname;
       if (b.pw) { if (String(b.pw).length < 8) return send(res, 400, { error: 'Mật khẩu tối thiểu 8 ký tự' }); Object.assign(x, hashPw(String(b.pw))); }
       if (b.active !== undefined) {
