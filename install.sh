@@ -41,8 +41,10 @@ if [ "$PM" = dnf ]; then
   fi
 else
   export DEBIAN_FRONTEND=noninteractive
-  apt-get -o DPkg::Lock::Timeout=600 update -y
-  apt-get -o DPkg::Lock::Timeout=600 install -y git curl ca-certificates gnupg xz-utils debian-keyring debian-archive-keyring apt-transport-https
+  if ! command -v git >/dev/null || ! command -v xz >/dev/null; then
+    apt-get -o DPkg::Lock::Timeout=600 -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=20 update -y || true
+    apt-get -o DPkg::Lock::Timeout=600 install -y git curl ca-certificates xz-utils
+  fi
 fi
 node_ok || install_node_tarball
 export PATH=/usr/local/bin:$PATH
@@ -88,15 +90,35 @@ systemctl restart aigate
 
 say "Cài Caddy (HTTPS tự động)"
 if ! command -v caddy >/dev/null; then
-  if [ "$PM" = dnf ]; then
-    dnf install -y 'dnf-command(copr)'
-    dnf copr enable -y @caddy/caddy
-    dnf install -y caddy
-  else
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' >/etc/apt/sources.list.d/caddy-stable.list
-    apt-get -o DPkg::Lock::Timeout=600 update -y && apt-get -o DPkg::Lock::Timeout=600 install -y caddy
-  fi
+  # Tải thẳng bản chính thức (không qua kho gói, tránh treo apt/dnf)
+  curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=amd64" -o /usr/local/bin/caddy
+  chmod +x /usr/local/bin/caddy
+  /usr/local/bin/caddy version
+fi
+CADDY_BIN="$(command -v caddy)"
+id caddy >/dev/null 2>&1 || useradd --system --home-dir /var/lib/caddy --create-home --shell /usr/sbin/nologin caddy 2>/dev/null || useradd --system --home-dir /var/lib/caddy --create-home --shell /sbin/nologin caddy
+mkdir -p /etc/caddy
+if [ ! -f /etc/systemd/system/caddy.service ] && [ ! -f /lib/systemd/system/caddy.service ] && [ ! -f /usr/lib/systemd/system/caddy.service ]; then
+cat >/etc/systemd/system/caddy.service <<UNIT
+[Unit]
+Description=Caddy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=caddy
+Group=caddy
+ExecStart=$CADDY_BIN run --environ --config /etc/caddy/Caddyfile
+ExecReload=$CADDY_BIN reload --config /etc/caddy/Caddyfile --force
+TimeoutStopSec=5s
+LimitNOFILE=1048576
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
 fi
 
 for svc in lsws lshttpd openlitespeed nginx httpd apache2; do
