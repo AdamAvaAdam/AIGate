@@ -6,8 +6,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
+import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 
-const VERSION = '0.1.4';
+const VERSION = '0.2.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -73,6 +74,15 @@ const DEFAULT_SETTINGS = {
   monthlyVnd: 1000000,
   extraPrompt: '',
   orgName: 'Việt Tuấn',
+  // Tạo ảnh
+  geminiKeyEnc: '',
+  openaiKeyEnc: '',
+  imageProvider: 'gemini',
+  geminiImageModel: 'gemini-3.1-flash-lite-image',
+  openaiImageModel: 'gpt-image-2.5-flare',
+  imagesPerDay: 5,
+  imageVndGemini: 1000,
+  imageVndOpenai: 1500,
 };
 const settings = () => {
   const s = { ...DEFAULT_SETTINGS, ...readJson(P('settings.json'), {}) };
@@ -165,7 +175,7 @@ const clientIp = (req) => (req.headers['x-forwarded-for'] || req.socket.remoteAd
 const newId = () => Date.now().toString(36) + crypto.randomBytes(5).toString('hex');
 const safeId = (s) => /^[a-z0-9]{6,40}$/i.test(s || '');
 const vnDate = (d = new Date()) => new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10);
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, allowDeep: !!u.allowDeep });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -294,7 +304,7 @@ Cách trả lời:
 - Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
 }
 
-async function callClaude({ model, system, messages, maxTokens }) {
+async function callClaude({ model, system, messages, maxTokens, tools, toolChoice }) {
   const s = settings();
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
@@ -305,7 +315,7 @@ async function callClaude({ model, system, messages, maxTokens }) {
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages }),
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}) }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -357,6 +367,89 @@ function listConvs(u) {
   }).filter(Boolean).sort((a, b) => b.updated - a.updated);
 }
 
+// ---------- Tạo ảnh ----------
+function imageKeys() {
+  const s = settings();
+  const k = {};
+  try { if (s.geminiKeyEnc) k.gemini = dec(s.geminiKeyEnc); } catch {}
+  try { if (s.openaiKeyEnc) k.openai = dec(s.openaiKeyEnc); } catch {}
+  return k;
+}
+function imagesUsedToday(uname) {
+  const today = vnDate();
+  return usageLines().filter((x) => x.u === uname && x.day === today && x.kind === 'image' && !x.test).length;
+}
+const imageCap = (u) => (u.imagesPerDay ?? settings().imagesPerDay);
+function imageTool(providers) {
+  return {
+    name: 'tao_anh',
+    description: 'Tạo ảnh mới hoặc sửa ảnh (poster, banner khuyến mại, minh họa sản phẩm, hình ảnh truyền thông nội bộ...). Gọi công cụ này khi người dùng muốn có ẢNH. Viết mô tả ảnh thật chi tiết: bố cục, màu sắc, phong cách, chữ cần in trên ảnh (ghi đúng nguyên văn tiếng Việt có dấu, càng ít chữ càng tốt).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        mo_ta: { type: 'string', description: 'Mô tả chi tiết ảnh cần tạo (hoặc thay đổi cần làm nếu sửa ảnh).' },
+        ti_le: { type: 'string', enum: IMAGE_ASPECTS, description: 'Tỷ lệ khung: 1:1 vuông (mặc định), 16:9 ngang, 9:16 dọc điện thoại, 4:3, 3:4.' },
+        sua_anh: { type: 'boolean', description: 'true nếu cần sửa/dựa trên ảnh người dùng vừa gửi, hoặc ảnh vừa tạo trước đó trong cuộc trò chuyện.' },
+        nha_cung_cap: { type: 'string', enum: providers, description: 'Chỉ đặt khi người dùng yêu cầu rõ (gemini hoặc openai/ChatGPT). Bỏ trống để dùng mặc định.' },
+      },
+      required: ['mo_ta'],
+    },
+  };
+}
+function saveImage(owner, img, prompt) {
+  const id = newId();
+  const ext = /jpe?g/.test(img.mime) ? 'jpg' : /webp/.test(img.mime) ? 'webp' : 'png';
+  fs.mkdirSync(P('out', owner), { recursive: true });
+  fs.writeFileSync(P('out', owner, id + '.' + ext), img.buf);
+  writeJson(P('out', owner, id + '.json'), { kind: 'image', name: `anh-${id.slice(-6)}.${ext}`, ext, mime: img.mime, prompt, at: Date.now() });
+  return { id, name: `anh-${id.slice(-6)}.${ext}` };
+}
+function loadImageInputs(owner, conv) {
+  // Ảnh người dùng gửi trong tin nhắn cuối; nếu không có thì ảnh AI tạo gần nhất
+  const lastUser = [...conv.msgs].reverse().find((m) => m.role === 'user');
+  const out = [];
+  for (const f of lastUser?.files || []) {
+    const meta = readJson(P('files', owner, f.id + '.json'), null);
+    if (meta?.kind === 'image') out.push({ buf: fs.readFileSync(P('files', owner, f.id + '.bin')), mime: IMG_TYPES[meta.ext] });
+  }
+  if (out.length) return out;
+  for (const m of [...conv.msgs].reverse()) {
+    const im = m.role === 'assistant' && (m.images || [])[0];
+    if (im) {
+      const meta = readJson(P('out', owner, im.id + '.json'), null);
+      if (meta) return [{ buf: fs.readFileSync(P('out', owner, im.id + '.' + meta.ext)), mime: meta.mime }];
+    }
+  }
+  return [];
+}
+async function runImageTool(u, conv, input) {
+  const s = settings();
+  const keys = imageKeys();
+  const cap = imageCap(u);
+  if (!cap) return { error: 'Tài khoản này chưa được bật quyền tạo ảnh. Báo quản trị nếu cần.' };
+  const used = imagesUsedToday(u.u);
+  if (used >= cap) return { error: `Hôm nay đã tạo đủ ${cap} ảnh (hạn mức mỗi ngày). Mai tạo tiếp hoặc nhờ quản trị nâng hạn mức.` };
+  let provider = input.nha_cung_cap === 'openai' || input.nha_cung_cap === 'gemini' ? input.nha_cung_cap : s.imageProvider;
+  if (!keys[provider]) provider = keys.gemini ? 'gemini' : keys.openai ? 'openai' : '';
+  if (!provider) return { error: 'Quản trị chưa nhập khóa tạo ảnh (Gemini hoặc OpenAI).' };
+  const aspect = normAspect(input.ti_le);
+  const prompt = String(input.mo_ta || '').slice(0, 4000);
+  const inputs = input.sua_anh ? loadImageInputs(u.u, conv) : [];
+  const t0 = Date.now();
+  try {
+    const img = provider === 'gemini'
+      ? await geminiImage({ key: keys.gemini, model: s.geminiImageModel, prompt, aspect, inputs, base: process.env.GEMINI_URL })
+      : await openaiImage({ key: keys.openai, model: s.openaiImageModel, prompt, aspect, inputs, base: process.env.OPENAI_URL });
+    const saved = saveImage(u.u, img, prompt);
+    const vnd = provider === 'gemini' ? s.imageVndGemini : s.imageVndOpenai;
+    fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: u.u, kind: 'image', model: provider === 'gemini' ? s.geminiImageModel : s.openaiImageModel, conv: conv.id, vnd, ms: Date.now() - t0, edit: inputs.length > 0 }) + '\n');
+    return { image: saved, vnd, provider, left: cap - used - 1 };
+  } catch (e) {
+    logErr('image ' + provider, e.message);
+    return { error: e.message };
+  }
+}
+
 async function handleChat(u, body) {
   const s = settings();
   const text = String(body.text || '').trim().slice(0, 20000);
@@ -379,7 +472,7 @@ async function handleChat(u, body) {
   if (!conv) conv = { id: newId(), title: (text || 'File đính kèm').slice(0, 60), created: Date.now(), updated: Date.now(), msgs: [] };
 
   const fileMetas = fileIds.map((id) => readJson(P('files', u.u, id + '.json'), null)).filter(Boolean).map((m) => ({ id: m.id, name: m.name }));
-  conv.msgs.push({ role: 'user', text, files: fileMetas, at: Date.now() });
+  conv.msgs.push({ role: 'user', text, files: fileMetas, at: Date.now(), wantImage: !!body.image });
 
   // Dựng lịch sử gửi AI
   const recent = conv.msgs.slice(-HISTORY_MSGS);
@@ -387,25 +480,62 @@ async function handleChat(u, body) {
   const messages = recent.map((m) => {
     if (m.role === 'assistant') return { role: 'assistant', content: m.raw || m.text || '...' };
     const content = [...fileBlocks(u.u, (m.files || []).map((f) => f.id))];
-    content.push({ type: 'text', text: m.text || '(Xem file đính kèm)' });
+    content.push({ type: 'text', text: (m.text || '(Xem file đính kèm)') + (m.wantImage ? '\n(Người dùng bấm nút "Tạo ảnh": hãy dùng công cụ tao_anh.)' : '') });
     return { role: 'user', content };
   });
   // Đánh dấu cache cho lượt cuối để các lượt sau rẻ hơn
   const last = messages[messages.length - 1];
   if (last && Array.isArray(last.content)) last.content[last.content.length - 1].cache_control = { type: 'ephemeral' };
 
-  const j = await callClaude({ model, system: systemPrompt(u), messages, maxTokens: deep ? 16000 : 8000 });
-  const raw = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() || '(AI không trả lời)';
+  // Công cụ tạo ảnh (chỉ khi có khóa và người dùng còn quyền)
+  const keys = imageKeys();
+  const providers = Object.keys(keys);
+  const canImage = providers.length > 0 && imageCap(u) > 0;
+  const tools = canImage ? [imageTool(providers)] : undefined;
+  const system = systemPrompt(u) + (canImage
+    ? `\n- Bạn TẠO ĐƯỢC ẢNH bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Sau khi tạo, chỉ cần nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
+    : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.');
+
+  let totalUsd = 0;
+  const usageSum = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  const images = [];
+  const notes = [];
+  let j;
+  let imageVnd = 0;
+  for (let step = 0; step < 3; step++) {
+    j = await callClaude({
+      model, system, messages, maxTokens: deep ? 16000 : 8000, tools,
+      toolChoice: tools && body.image && step === 0 ? { type: 'tool', name: 'tao_anh' } : undefined,
+    });
+    totalUsd += costUsd(model, j.usage || {});
+    for (const k of Object.keys(usageSum)) usageSum[k] += j.usage?.[k] || 0;
+    const calls = (j.content || []).filter((b) => b.type === 'tool_use');
+    if (j.stop_reason !== 'tool_use' || !calls.length || step === 2) break;
+    messages.push({ role: 'assistant', content: j.content });
+    const results = [];
+    for (const c of calls) {
+      if (c.name !== 'tao_anh') { results.push({ type: 'tool_result', tool_use_id: c.id, content: 'Không có công cụ này', is_error: true }); continue; }
+      const r = await runImageTool(u, conv, c.input || {});
+      if (r.image) {
+        images.push(r.image); imageVnd += r.vnd;
+        notes.push(`[Đã tạo ảnh${c.input?.sua_anh ? ' (sửa ảnh)' : ''}: ${String(c.input?.mo_ta || '').slice(0, 300)}]`);
+        results.push({ type: 'tool_result', tool_use_id: c.id, content: `Đã tạo xong 1 ảnh bằng ${r.provider}. Hôm nay người dùng còn ${r.left} ảnh.` });
+      } else {
+        results.push({ type: 'tool_result', tool_use_id: c.id, content: r.error, is_error: true });
+      }
+    }
+    messages.push({ role: 'user', content: results });
+  }
+  const raw = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
   const { text: shown, files } = materializeExcel(u.u, raw);
-  const usd = costUsd(model, j.usage || {});
-  const vnd = usd * s.usdVnd;
-  conv.msgs.push({ role: 'assistant', text: shown, raw, files, model, vnd: Math.round(vnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
+  const vnd = totalUsd * s.usdVnd;
+  conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...j.usage, usd: +usd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...usageSum, usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
-  return { convId: conv.id, title: conv.title, message: conv.msgs[conv.msgs.length - 1], usedToday: Math.round(usedToday + vnd), dailyCap };
+  return { convId: conv.id, title: conv.title, message: conv.msgs[conv.msgs.length - 1], usedToday: Math.round(usedToday + vnd + imageVnd), dailyCap };
 }
 
 // ---------- Định tuyến ----------
@@ -489,7 +619,9 @@ async function route(req, res) {
   if (p === '/api/me/usage' && m === 'GET') {
     const s = settings();
     const today = vnDate();
-    return send(res, 200, { usedToday: Math.round(spentVnd((x) => x.u === u.u && x.day === today)), dailyCap: u.dailyVnd ?? s.defaultDailyVnd, allowDeep: !!u.allowDeep || u.role === 'admin' });
+    const cap = imageCap(u);
+    const canImage = cap > 0 && Object.keys(imageKeys()).length > 0;
+    return send(res, 200, { usedToday: Math.round(spentVnd((x) => x.u === u.u && x.day === today)), dailyCap: u.dailyVnd ?? s.defaultDailyVnd, allowDeep: !!u.allowDeep || u.role === 'admin', canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap });
   }
 
   if (p === '/api/upload' && m === 'POST') {
@@ -528,10 +660,20 @@ async function route(req, res) {
     const b = await readJsonBody(req);
     return send(res, 200, await handleChat(u, b));
   }
+  if ((mm = /^\/api\/img\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
+    const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
+    const meta = safeId(mm[1]) && /^[a-z0-9._-]+$/i.test(owner) && readJson(P('out', owner, mm[1] + '.json'), null);
+    if (!meta || meta.kind !== 'image') return send(res, 404, { error: 'Ảnh không còn' });
+    const buf = fs.readFileSync(P('out', owner, mm[1] + '.' + meta.ext));
+    return send(res, 200, buf, {
+      'Content-Type': meta.mime, 'Cache-Control': 'private, max-age=86400',
+      'Content-Disposition': `${url.searchParams.get('dl') ? 'attachment' : 'inline'}; filename="${meta.name}"`,
+    });
+  }
   if ((mm = /^\/api\/out\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
     const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
     const meta = safeId(mm[1]) && readJson(P('out', owner, mm[1] + '.json'), null);
-    if (!meta) return send(res, 404, { error: 'File không còn' });
+    if (!meta || meta.kind === 'image') return send(res, 404, { error: 'File không còn' });
     const buf = fs.readFileSync(P('out', owner, mm[1] + '.xlsx'));
     return send(res, 200, buf, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -544,16 +686,26 @@ async function route(req, res) {
     if (u.role !== 'admin') return send(res, 403, { error: 'Chỉ quản trị' });
     const s = settings();
     if (p === '/api/admin/settings' && m === 'GET') {
-      let keyTail = '';
-      try { keyTail = s.apiKeyEnc ? dec(s.apiKeyEnc).slice(-4) : ''; } catch {}
-      const { apiKeyEnc, ...rest } = s;
-      return send(res, 200, { ...rest, keyTail });
+      const tail = (e) => { try { return e ? dec(e).slice(-4) : ''; } catch { return '?'; } };
+      const { apiKeyEnc, geminiKeyEnc, openaiKeyEnc, ...rest } = s;
+      return send(res, 200, { ...rest, keyTail: tail(apiKeyEnc), geminiTail: tail(geminiKeyEnc), openaiTail: tail(openaiKeyEnc) });
     }
     if (p === '/api/admin/settings' && m === 'POST') {
       const b = await readJsonBody(req);
       const next = { ...s };
-      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName']) if (typeof b[k] === 'string') next[k] = b[k].trim().slice(0, 4000);
-      for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd']) if (b[k] !== undefined && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
+      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'geminiImageModel', 'openaiImageModel']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
+      for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd', 'imagesPerDay', 'imageVndGemini', 'imageVndOpenai']) if (b[k] !== undefined && b[k] !== '' && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
+      if (b.imageProvider === 'gemini' || b.imageProvider === 'openai') next.imageProvider = b.imageProvider;
+      if (typeof b.geminiKey === 'string' && b.geminiKey.trim()) {
+        if (!/^[A-Za-z0-9_.-]{20,}$/.test(b.geminiKey.trim())) return send(res, 400, { error: 'Khóa Gemini không đúng dạng (thường bắt đầu bằng AIza...)' });
+        next.geminiKeyEnc = enc(b.geminiKey.trim());
+      }
+      if (typeof b.openaiKey === 'string' && b.openaiKey.trim()) {
+        if (!/^sk-[A-Za-z0-9_-]{20,}$/.test(b.openaiKey.trim())) return send(res, 400, { error: 'Khóa OpenAI không đúng dạng (bắt đầu bằng sk-...)' });
+        next.openaiKeyEnc = enc(b.openaiKey.trim());
+      }
+      if (b.clearGemini) next.geminiKeyEnc = '';
+      if (b.clearOpenai) next.openaiKeyEnc = '';
       if (b.prices && typeof b.prices === 'object') next.prices = b.prices;
       if (typeof b.apiKey === 'string' && b.apiKey.trim()) {
         const key = b.apiKey.trim();
@@ -570,6 +722,23 @@ async function route(req, res) {
       const vnd = Math.round(costUsd(s.modelFast, j.usage || {}) * s.usdVnd);
       fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: u.u, model: s.modelFast, test: true, ...j.usage, vnd }) + '\n');
       return send(res, 200, { ok: true, reply: (j.content || []).map((x) => x.text).join(''), ms: Date.now() - t0, model: j.model });
+    }
+    if (p === '/api/admin/test-image' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const provider = b.provider === 'openai' ? 'openai' : 'gemini';
+      const key = imageKeys()[provider];
+      if (!key) return send(res, 400, { error: 'Chưa nhập khóa ' + (provider === 'openai' ? 'OpenAI' : 'Gemini') });
+      const t0 = Date.now();
+      try {
+        const prompt = 'Một chiếc tủ lạnh màu bạc đặt trong căn bếp sáng sủa, ảnh chụp sản phẩm, nền trơn';
+        const img = provider === 'gemini'
+          ? await geminiImage({ key, model: s.geminiImageModel, prompt, aspect: '1:1', base: process.env.GEMINI_URL })
+          : await openaiImage({ key, model: s.openaiImageModel, prompt, aspect: '1:1', base: process.env.OPENAI_URL });
+        const saved = saveImage(u.u, img, prompt);
+        const vnd = provider === 'gemini' ? s.imageVndGemini : s.imageVndOpenai;
+        fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: u.u, kind: 'image', test: true, model: provider === 'gemini' ? s.geminiImageModel : s.openaiImageModel, vnd }) + '\n');
+        return send(res, 200, { ok: true, ms: Date.now() - t0, image: saved });
+      } catch (e) { return send(res, 502, { error: e.message }); }
     }
     if (p === '/api/admin/users' && m === 'GET') return send(res, 200, users().map(publicUser));
     if (p === '/api/admin/users' && m === 'POST') {
@@ -592,6 +761,7 @@ async function route(req, res) {
         x.active = !!b.active;
       }
       if (b.allowDeep !== undefined) x.allowDeep = !!b.allowDeep;
+      if (b.imagesPerDay !== undefined) x.imagesPerDay = b.imagesPerDay === null || b.imagesPerDay === '' ? null : Math.max(0, Math.floor(+b.imagesPerDay || 0));
       if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
       if (b.role && ['admin', 'user'].includes(b.role) && x.u !== u.u) x.role = b.role;
       saveUsers(all);
@@ -624,10 +794,10 @@ async function route(req, res) {
       const month = today.slice(0, 7);
       const byUser = {};
       for (const x of lines) {
-        const r = byUser[x.u] || (byUser[x.u] = { u: x.u, today: 0, month: 0, all: 0, asks: 0, monthAsks: 0 });
+        const r = byUser[x.u] || (byUser[x.u] = { u: x.u, today: 0, month: 0, all: 0, asks: 0, monthAsks: 0, monthImages: 0 });
         r.all += x.vnd || 0;
         if (x.day === today) r.today += x.vnd || 0;
-        if ((x.day || '').startsWith(month)) { r.month += x.vnd || 0; if (!x.test) r.monthAsks++; }
+        if ((x.day || '').startsWith(month)) { r.month += x.vnd || 0; if (!x.test && x.kind !== 'image') r.monthAsks++; if (x.kind === 'image') r.monthImages++; }
         if (!x.test) r.asks++;
       }
       const days = {};
@@ -636,7 +806,7 @@ async function route(req, res) {
         byUser: Object.values(byUser).map((r) => ({ ...r, today: Math.round(r.today), month: Math.round(r.month), all: Math.round(r.all) })),
         days,
         monthTotal: Math.round(lines.filter((x) => (x.day || '').startsWith(month)).reduce((a, x) => a + (x.vnd || 0), 0)),
-        recent: lines.slice(-50).reverse().map(({ at, u: who, model, vnd, input_tokens, output_tokens, files, test }) => ({ at, u: who, model, vnd, input_tokens, output_tokens, files, test })),
+        recent: lines.slice(-50).reverse().map(({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind }) => ({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind })),
       });
     }
     if ((mm = /^\/api\/admin\/convs\/([a-z0-9._-]+)$/i.exec(p)) && m === 'GET') {

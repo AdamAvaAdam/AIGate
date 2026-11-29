@@ -68,7 +68,10 @@
           <button class="btn primary send" id="btn-send" type="submit">Gửi</button>
         </div>
         <div class="opts">
-          <label id="deep-wrap" hidden><input type="checkbox" id="deep"> Phân tích kỹ (chậm hơn, tốn hơn)</label>
+          <span class="row" style="gap:14px">
+            <label id="img-wrap" hidden><input type="checkbox" id="mkimg"> 🖼 Tạo ảnh <span id="img-left" class="muted"></span></label>
+            <label id="deep-wrap" hidden><input type="checkbox" id="deep"> Phân tích kỹ (chậm hơn, tốn hơn)</label>
+          </span>
           <span class="hint">AI có thể nhầm — kiểm lại số trước khi gửi sếp.</span>
         </div>
       </form>
@@ -97,6 +100,15 @@
           <button class="btn" type="button" id="btn-test">Thử khóa</button>
         </form>
         <p class="muted" id="test-out"></p>
+        <h2>Tạo ảnh (Gemini / ChatGPT)</h2>
+        <p class="muted" id="img-state"></p>
+        <form id="f-imgkey" class="grid">
+          <label>Khóa Gemini (aistudio.google.com → Get API key)<input name="geminiKey" type="password" placeholder="AIza..." autocomplete="off"></label>
+          <label>Khóa OpenAI (platform.openai.com → API keys)<input name="openaiKey" type="password" placeholder="sk-..." autocomplete="off"></label>
+          <div class="full row"><button class="btn primary">Lưu khóa ảnh</button><button class="btn" type="button" id="btn-test-gemini">Thử tạo ảnh Gemini</button><button class="btn" type="button" id="btn-test-openai">Thử tạo ảnh OpenAI</button></div>
+        </form>
+        <p class="muted" id="img-test-out"></p>
+        <div id="img-test-pic"></div>
         <h2>Cài đặt</h2>
         <form id="f-set" class="grid">
           <label>Mô hình thường<input name="modelFast"></label>
@@ -105,6 +117,12 @@
           <label>Ngân sách cả cổng / tháng (đ, 0 = không giới hạn)<input name="monthlyVnd" type="number" min="0"></label>
           <label>Tỷ giá USD → VNĐ<input name="usdVnd" type="number" min="0"></label>
           <label>Tên công ty<input name="orgName"></label>
+          <label>Bên vẽ ảnh mặc định<select name="imageProvider"><option value="gemini">Gemini (rẻ)</option><option value="openai">OpenAI / ChatGPT</option></select></label>
+          <label>Số ảnh mặc định / người / ngày (0 = tắt)<input name="imagesPerDay" type="number" min="0"></label>
+          <label>Mô hình ảnh Gemini<input name="geminiImageModel"></label>
+          <label>Mô hình ảnh OpenAI<input name="openaiImageModel"></label>
+          <label>Giá ước tính 1 ảnh Gemini (đ)<input name="imageVndGemini" type="number" min="0"></label>
+          <label>Giá ước tính 1 ảnh OpenAI (đ)<input name="imageVndOpenai" type="number" min="0"></label>
           <label class="full">Hướng dẫn thêm cho AI (vd mẫu báo cáo sếp hay dùng)<textarea name="extraPrompt" rows="5"></textarea></label>
           <div class="full"><button class="btn primary">Lưu cài đặt</button> <span class="muted" id="set-out"></span></div>
         </form>
@@ -118,6 +136,7 @@
           <datalist id="depts"><option>Kho</option><option>Bán hàng</option><option>Kế toán</option><option>Hành chính – Nhân sự</option><option>Kỹ thuật – Bảo hành</option><option>Ban Giám đốc</option></datalist>
           <label>Mật khẩu (để trống nếu không đổi)<input name="pw" type="text" autocomplete="off"></label>
           <label>Hạn mức/ngày (đ, trống = mặc định)<input name="dailyVnd" type="number" min="0"></label>
+          <label>Ảnh/ngày (trống = mặc định, 0 = không cho tạo ảnh)<input name="imagesPerDay" type="number" min="0"></label>
           <label class="check"><input type="checkbox" name="allowDeep"> Được dùng "Phân tích kỹ"</label>
           <div class="full"><button class="btn primary">Lưu tài khoản</button> <span class="muted" id="user-out"></span></div>
         </form>

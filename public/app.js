@@ -127,6 +127,8 @@ async function loadUsage() {
   try {
     const u = await api('/api/me/usage');
     $('#deep-wrap').hidden = !u.allowDeep;
+    $('#img-wrap').hidden = !u.canImage;
+    $('#img-left').textContent = u.canImage ? `(còn ${u.imagesLeft}/${u.imageCap} ảnh hôm nay)` : '';
     const pct = u.dailyCap ? Math.min(100, (u.usedToday / u.dailyCap) * 100) : 0;
     $('#me-usage').innerHTML = u.dailyCap
       ? `Hôm nay đã dùng ${fmtVnd(u.usedToday)} / ${fmtVnd(u.dailyCap)}<div class="meter"><i style="width:${pct}%"></i></div>`
@@ -184,7 +186,10 @@ function renderMsg(m) {
     const files = (m.files || []).map((f) => `<span class="pill">📄 ${esc(f.name)}</span>`).join('');
     el.innerHTML = (files ? `<div class="files">${files}</div>` : '') + (m.text ? `<div class="bubble">${esc(m.text)}</div>` : '');
   } else {
-    el.innerHTML = `<div class="bubble">${md(m.text || '')}</div>` +
+    const q = viewOwner ? '?u=' + encodeURIComponent(viewOwner) : '';
+    const imgs = (m.images || []).map((im) => `<img class="gen-img" src="/api/img/${im.id}${q}" alt="Ảnh AI tạo" loading="lazy" onclick="window.open(this.src)">` +
+      `<div class="img-actions"><a href="/api/img/${im.id}${q ? q + '&' : '?'}dl=1">⬇ Tải ảnh</a><a href="/api/img/${im.id}${q}" target="_blank">Mở cỡ lớn</a></div>`).join('');
+    el.innerHTML = imgs + `<div class="bubble">${md(m.text || '')}</div>` +
       `<div class="meta">${m.cut ? '⚠ Câu trả lời bị cắt vì quá dài — bảo AI "viết tiếp". · ' : ''}${m.vnd !== undefined ? '≈ ' + fmtVnd(m.vnd) : ''}</div>`;
   }
   $('#msgs').append(el);
@@ -252,7 +257,10 @@ $('#f-chat').addEventListener('submit', async (e) => {
   q.value = ''; autoSize();
   const sentPending = pending; pending = []; renderAtt();
   try {
-    const r = await api('/api/chat', { body: { convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked } });
+    const wantImg = !$('#img-wrap').hidden && $('#mkimg').checked;
+    if (wantImg) wait.querySelector('.meta').textContent = 'Đang vẽ ảnh… thường mất 10–40 giây';
+    const r = await api('/api/chat', { body: { convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg } });
+    $('#mkimg').checked = false;
     wait.remove();
     const isNew = !convId;
     convId = r.convId;
@@ -298,7 +306,8 @@ async function loadAdmin() {
   const s = await api('/api/admin/settings');
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
-  for (const k of ['modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  $('#img-state').innerHTML = `Gemini: ${s.geminiTail ? `<b>đã có khóa …${esc(s.geminiTail)}</b>` : 'chưa có khóa'} · OpenAI: ${s.openaiTail ? `<b>đã có khóa …${esc(s.openaiTail)}</b>` : 'chưa có khóa'} · Mặc định vẽ bằng <b>${s.imageProvider === 'openai' ? 'OpenAI' : 'Gemini'}</b>, ${s.imagesPerDay} ảnh/người/ngày.`;
 }
 $('#f-key').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -321,7 +330,10 @@ $('#f-set').addEventListener('submit', async (e) => {
     await api('/api/admin/settings', { body: {
       modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, extraPrompt: f.extraPrompt.value,
+      imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
+      openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,
     } });
+    loadAdmin();
     $('#set-out').textContent = 'Đã lưu';
     setTimeout(() => ($('#set-out').textContent = ''), 2500);
   } catch (err) { $('#set-out').textContent = err.message; }
@@ -330,9 +342,9 @@ $('#f-set').addEventListener('submit', async (e) => {
 let usersCache = [];
 async function loadUsers() {
   usersCache = await api('/api/admin/users');
-  $('#tbl-users').innerHTML = '<tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
+  $('#tbl-users').innerHTML = '<tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức/ngày</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
     usersCache.map((u) => `<tr><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td><td>${esc(u.name)}</td><td>${esc(u.dept || '')}</td>` +
-      `<td>${u.dailyVnd === null ? '<span class="muted">mặc định</span>' : fmtVnd(u.dailyVnd)}</td><td>${u.allowDeep ? 'Có' : '—'}</td>` +
+      `<td>${u.dailyVnd === null ? '<span class="muted">mặc định</span>' : fmtVnd(u.dailyVnd)}</td><td>${u.imagesPerDay === null ? '<span class="muted">mặc định</span>' : u.imagesPerDay === 0 ? 'Tắt' : u.imagesPerDay}</td><td>${u.allowDeep ? 'Có' : '—'}</td>` +
       `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
       `<td><button class="link" data-act="edit" data-u="${esc(u.u)}">Sửa</button><button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` +
       `${u.role !== 'admin' ? `<button class="link" data-act="toggle" data-u="${esc(u.u)}">${u.active ? 'Khóa' : 'Mở khóa'}</button>` : ''}</td></tr>`).join('');
@@ -343,7 +355,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
   const u = usersCache.find((x) => x.u === b.dataset.u);
   if (b.dataset.act === 'edit') {
     const f = $('#f-user').elements;
-    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.allowDeep.checked = u.allowDeep;
+    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep;
     f.u.scrollIntoView({ behavior: 'smooth', block: 'center' });
   } else if (b.dataset.act === 'toggle') {
     await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
@@ -359,7 +371,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
 $('#f-user').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value };
+  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value };
   if (f.pw.value) body.pw = f.pw.value;
   try {
     await api('/api/admin/users', { body });
@@ -373,8 +385,8 @@ async function loadUsageAdmin() {
   const r = await api('/api/admin/usage');
   const names = Object.fromEntries((usersCache.length ? usersCache : await api('/api/admin/users')).map((u) => [u.u, u.name]));
   $('#usage-sum').innerHTML = `Tháng này cả cổng: <b>${fmtVnd(r.monthTotal)}</b> <span class="muted">(ước tính theo bảng giá trong cài đặt; số chính xác xem trên Claude Console)</span>`;
-  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>Tháng này</th><th>Số câu hỏi tháng</th><th>Từ trước tới nay</th></tr>' +
-    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
+  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>Tháng này</th><th>Số câu hỏi tháng</th><th>Số ảnh tháng</th><th>Từ trước tới nay</th></tr>' +
+    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}</td><td>${x.monthImages || 0}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
   const days = [];
   for (let i = 29; i >= 0; i--) {
     const d = new Date(Date.now() + 7 * 3600000 - i * 86400000).toISOString().slice(0, 10);
@@ -383,8 +395,28 @@ async function loadUsageAdmin() {
   const max = Math.max(1, ...days.map((d) => d[1]));
   $('#usage-days').innerHTML = days.map(([d, v]) => `<div style="height:${(v / max) * 100}%" data-t="${d.slice(8)}/${d.slice(5, 7)}: ${fmtVnd(v)}"></div>`).join('');
   $('#tbl-recent').innerHTML = '<tr><th>Lúc</th><th>Người</th><th>Mô hình</th><th>Token vào/ra</th><th>Chi phí</th></tr>' +
-    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}</td><td>${esc(x.model || '')}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
+    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}</td><td>${esc(x.model || '')}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
 }
+
+$('#f-imgkey').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    await api('/api/admin/settings', { body: { geminiKey: f.geminiKey.value, openaiKey: f.openaiKey.value } });
+    e.target.reset(); toast('Đã lưu khóa ảnh'); loadAdmin();
+  } catch (err) { toast(err.message); }
+});
+async function testImage(provider) {
+  $('#img-test-out').textContent = `Đang thử vẽ 1 ảnh bằng ${provider === 'openai' ? 'OpenAI' : 'Gemini'}… (10–40 giây, tính 1 ảnh)`;
+  $('#img-test-pic').innerHTML = '';
+  try {
+    const r = await api('/api/admin/test-image', { body: { provider } });
+    $('#img-test-out').textContent = `✓ Vẽ được sau ${(r.ms / 1000).toFixed(1)} giây.`;
+    $('#img-test-pic').innerHTML = `<img class="gen-img" src="/api/img/${r.image.id}" alt="Ảnh thử">`;
+  } catch (err) { $('#img-test-out').textContent = '✗ ' + err.message; }
+}
+$('#btn-test-gemini').onclick = () => testImage('gemini');
+$('#btn-test-openai').onclick = () => testImage('openai');
 
 async function loadDiag() {
   try {

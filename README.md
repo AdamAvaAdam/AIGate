@@ -25,3 +25,7 @@ node server.mjs          # http://127.0.0.1:5200, dữ liệu ở ./data
 node test/smoke.mjs      # kiểm thử với AI giả
 ```
 Không cần cài thư viện ngoài (Node.js 20+).
+
+## Tạo ảnh (0.2.0)
+Quản trị → Khóa & cài đặt → mục **Tạo ảnh**: dán khóa Gemini (aistudio.google.com) và/hoặc OpenAI, chọn bên vẽ mặc định, số ảnh/người/ngày. Mỗi tài khoản đặt riêng được "Ảnh/ngày" (trống = mặc định, 0 = tắt). Claude tự gọi công cụ vẽ khi người dùng nhờ tạo ảnh, hoặc khi tick "🖼 Tạo ảnh".
+Kiểm thử: `node test/images.mjs`.
