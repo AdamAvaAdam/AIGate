@@ -43,7 +43,7 @@ WorkingDirectory=${DUTY}/current
 EnvironmentFile=${DUTY_ENV}
 Environment=NODE_ENV=production
 Environment=HOME=/var/lib/vt-zalo-duty
-ExecStart=/usr/local/bin/node ${DUTY}/current/duty/server.mjs
+ExecStart=/usr/local/bin/node --preserve-symlinks-main ${DUTY}/current/duty/server.mjs
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
