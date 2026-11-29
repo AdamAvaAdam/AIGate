@@ -88,6 +88,7 @@
         <button data-tab="t-users">Tài khoản</button>
         <button data-tab="t-usage">Chi phí</button>
         <button data-tab="t-sys">Hệ thống</button>
+        <button data-tab="t-zalo">Zalo trực</button>
       </div>
     </header>
     <div class="admin-body">
@@ -150,6 +151,31 @@
         <p class="muted" id="update-out"></p>
         <h2>Nhật ký lỗi (120 dòng cuối)</h2>
         <pre id="sys-log" class="log"></pre>
+      </div>
+      <div id="t-zalo" class="tab card hidden">
+        <h2>Bản trực Zalo AI</h2>
+        <p class="muted">Máy chủ trả lời khách Zalo khi máy anh tắt. Các lệnh dưới đây chạy trên máy chủ bằng danh sách lệnh cố định, mỗi lệnh mất vài giây đến vài phút.</p>
+        <div class="row">
+          <button class="btn" data-op="status">Xem trạng thái</button>
+          <button class="btn" data-op="restart">Khởi động lại</button>
+          <button class="btn" data-op="start">Bật</button>
+          <button class="btn" data-op="stop" data-confirm="Tắt bản trực Zalo? Máy chủ sẽ ngừng trả lời khách.">Tắt</button>
+        </div>
+        <h2>Cài đặt / cập nhật</h2>
+        <div class="row">
+          <button class="btn" data-op="setup">1. Chuẩn bị máy chủ (PostgreSQL, thư mục)</button>
+          <label class="btn" style="flex-direction:row;cursor:pointer">2. Chọn gói .tgz<input type="file" id="duty-pkg" accept=".tgz,.gz" hidden></label>
+          <button class="btn primary" data-op="deploy">3. Cài gói đã tải</button>
+          <button class="btn" data-op="rollback" data-confirm="Quay lại bản trực trước đó?">Quay lại bản trước</button>
+        </div>
+        <p class="muted" id="duty-pkg-out"></p>
+        <h2>Bảo trì cổng AI</h2>
+        <div class="row">
+          <button class="btn" data-op="logs-aigate">Nhật ký cổng AI</button>
+          <button class="btn" data-op="reinstall-aigate" data-confirm="Chạy lại bộ cài cổng AI từ GitHub? Cổng tạm ngừng khoảng 1 phút.">Cài lại hạ tầng cổng AI</button>
+        </div>
+        <p class="muted" id="op-state"></p>
+        <pre id="op-out" class="log"></pre>
       </div>
       <div id="t-usage" class="tab card hidden">
         <h2>Chi phí</h2>

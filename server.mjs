@@ -9,16 +9,17 @@ import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
 
-const VERSION = '0.2.2';
+const VERSION = '0.3.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const MAX_UPLOAD = 15 * 1024 * 1024;
+const OPS_ACTIONS = ['status', 'logs-aigate', 'start', 'stop', 'restart', 'setup', 'deploy', 'rollback', 'reinstall-aigate'];
 const MAX_TEXT_CHARS = 180000; // giới hạn chữ trích từ 1 file gửi cho AI
 const HISTORY_MSGS = 24;
 
-for (const d of ['', 'convs', 'files', 'out']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
+for (const d of ['', 'convs', 'files', 'out', 'ops/queue', 'ops/results']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
 const STARTED = Date.now();
 function logErr(where, e) {
   const line = `${new Date().toISOString()} [${where}] ${e && e.stack ? e.stack : e}\n`;
@@ -833,6 +834,33 @@ async function route(req, res) {
       logErr('update', 'Cập nhật lên ' + v.out.trim() + ', khởi động lại');
       setTimeout(() => process.exit(0), 500);
       return;
+    }
+    // ---- Lệnh quản trị máy chủ (qua hàng đợi, root chạy danh sách lệnh cố định) ----
+    if (p === '/api/admin/ops' && m === 'POST') {
+      const b = await readJsonBody(req);
+      if (!OPS_ACTIONS.includes(b.action)) return send(res, 400, { error: 'Lệnh không hợp lệ' });
+      if (['stop', 'reinstall-aigate', 'rollback'].includes(b.action) && b.confirm !== true) return send(res, 400, { error: 'Cần xác nhận' });
+      const id = newId();
+      fs.mkdirSync(P('ops', 'queue'), { recursive: true });
+      fs.writeFileSync(P('ops', 'queue', id + '.json'), JSON.stringify({ id, action: b.action, by: u.u, at: Date.now() }));
+      logErr('ops', `${u.u} xếp lệnh ${b.action} (${id})`);
+      return send(res, 200, { id });
+    }
+    if ((mm = /^\/api\/admin\/ops\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
+      if (!safeId(mm[1])) return send(res, 404, { error: 'Không tìm thấy' });
+      const r = readJson(P('ops', 'results', mm[1] + '.json'), null);
+      if (r) return send(res, 200, r);
+      const queued = fs.existsSync(P('ops', 'queue', mm[1] + '.json'));
+      return send(res, 200, { id: mm[1], state: queued ? 'queued' : 'unknown' });
+    }
+    if (p === '/api/admin/ops-upload' && m === 'POST') {
+      const buf = await readBody(req, 60 * 1024 * 1024);
+      if (buf.length < 100 || buf[0] !== 0x1f || buf[1] !== 0x8b) return send(res, 400, { error: 'Gói phải là tệp .tgz (tar nén gzip)' });
+      fs.mkdirSync(P('ops'), { recursive: true });
+      fs.writeFileSync(P('ops', 'upload.tgz'), buf);
+      const sha = crypto.createHash('sha256').update(buf).digest('hex');
+      logErr('ops', `${u.u} tải gói bản trực ${buf.length} byte sha256 ${sha}`);
+      return send(res, 200, { ok: true, size: buf.length, sha256: sha });
     }
     if (p === '/api/admin/usage' && m === 'GET') {
       const lines = usageLines();

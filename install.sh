@@ -91,6 +91,32 @@ systemctl daemon-reload
 systemctl enable aigate >/dev/null 2>&1
 systemctl restart aigate
 
+say "Bộ chạy lệnh quản trị (hàng đợi, danh sách lệnh cố định)"
+mkdir -p "$DATA/ops/queue" "$DATA/ops/results" /usr/local/lib/aigate-ops
+chown -R aigate:aigate "$DATA/ops"
+install -o root -g root -m 0644 "$APP/ops/ops.mjs" /usr/local/lib/aigate-ops/ops.mjs
+cat >/etc/systemd/system/aigate-ops.service <<EOF
+[Unit]
+Description=AIGate - chay lenh quan tri tu hang doi
+
+[Service]
+Type=oneshot
+ExecStart=$(command -v node) /usr/local/lib/aigate-ops/ops.mjs
+TimeoutStartSec=40min
+EOF
+cat >/etc/systemd/system/aigate-ops.path <<EOF
+[Unit]
+Description=AIGate - theo doi hang doi lenh
+
+[Path]
+DirectoryNotEmpty=$DATA/ops/queue
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now aigate-ops.path >/dev/null 2>&1
+
 say "Cài Caddy (HTTPS tự động)"
 if ! command -v caddy >/dev/null; then
   # Tải thẳng bản chính thức (không qua kho gói, tránh treo apt/dnf)
@@ -135,12 +161,23 @@ cat >/etc/caddy/Caddyfile <<EOF
 $SITE {
 	encode gzip
 	request_body {
-		max_size 20MB
+		max_size 64MB
 	}
-	reverse_proxy 127.0.0.1:$PORT {
-		transport http {
-			read_timeout 5m
-			write_timeout 5m
+	# Bản trực Zalo AI (dịch vụ riêng, cổng 5300)
+	handle_path /zalo/* {
+		reverse_proxy 127.0.0.1:5300 {
+			transport http {
+				read_timeout 5m
+				write_timeout 5m
+			}
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:$PORT {
+			transport http {
+				read_timeout 5m
+				write_timeout 5m
+			}
 		}
 	}
 	header {

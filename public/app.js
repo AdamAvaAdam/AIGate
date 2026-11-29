@@ -424,6 +424,41 @@ async function testImage(provider) {
 $('#btn-test-gemini').onclick = () => testImage('gemini');
 $('#btn-test-openai').onclick = () => testImage('openai');
 
+// ---------- Zalo trực: lệnh máy chủ ----------
+async function runOp(action, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  const st = $('#op-state'), out = $('#op-out');
+  st.textContent = `Đang gửi lệnh "${action}"…`; out.textContent = '';
+  $$('[data-op]').forEach((b) => (b.disabled = true));
+  try {
+    const { id } = await api('/api/admin/ops', { body: { action, confirm: !!confirmText } });
+    const t0 = Date.now();
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const r = await api('/api/admin/ops/' + id);
+      const sec = Math.round((Date.now() - t0) / 1000);
+      if (r.state === 'done') {
+        st.innerHTML = (r.ok ? '✓ Xong' : '✗ Lỗi: ' + esc(r.error)) + ` · "${esc(action)}" · ${(r.ms / 1000).toFixed(1)} giây`;
+        out.textContent = r.out || '(không có nội dung)'; out.scrollTop = 1e9; break;
+      }
+      st.textContent = r.state === 'running' ? `Đang chạy "${action}"… ${sec} giây` : r.state === 'queued' ? `Đang chờ máy chủ nhận lệnh… ${sec} giây` : `Chưa thấy kết quả… ${sec} giây`;
+      if (r.state === 'queued' && sec > 60) { st.textContent = 'Máy chủ chưa nhận lệnh sau 60 giây. Có thể chưa cài bộ chạy lệnh (cần chạy lại bộ cài một lần).'; break; }
+      if (sec > 1800) { st.textContent = 'Quá 30 phút chưa xong, bấm Xem trạng thái để kiểm tra.'; break; }
+    }
+  } catch (err) { st.textContent = '✗ ' + err.message; }
+  $$('[data-op]').forEach((b) => (b.disabled = false));
+}
+$$('[data-op]').forEach((b) => (b.onclick = () => runOp(b.dataset.op, b.dataset.confirm)));
+$('#duty-pkg').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  $('#duty-pkg-out').textContent = `Đang tải ${f.name} (${(f.size / 1048576).toFixed(1)} MB)…`;
+  try {
+    const r = await api('/api/admin/ops-upload', { raw: true, body: f, headers: { 'content-type': 'application/octet-stream' } });
+    $('#duty-pkg-out').textContent = `✓ Đã tải gói ${f.name} · ${(r.size / 1048576).toFixed(1)} MB · sha256 ${r.sha256.slice(0, 16)}… Bấm "3. Cài gói đã tải".`;
+  } catch (err) { $('#duty-pkg-out').textContent = '✗ ' + err.message; }
+});
+
 async function loadDiag() {
   try {
     const d = await api('/api/admin/diag');
