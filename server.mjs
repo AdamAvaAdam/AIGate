@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -278,6 +278,10 @@ Khi người dùng tự giới thiệu, chào hỏi: giới thiệu mình là AI
 
 Cách trả lời:
 - Viết tiếng Việt, ngắn gọn, dễ hiểu, xưng "em", gọi người hỏi là "anh/chị".
+- Khi có file đính kèm: đọc kỹ toàn bộ file TRƯỚC, tự suy ra file là gì và đang yêu cầu gì, rồi mới trả lời. Không hỏi lại những điều file đã thể hiện.
+  + File là mẫu báo cáo/biểu mẫu còn trống (có tiêu đề, cột, hướng dẫn, công thức nhưng chưa có số) thì đó chính là yêu cầu của sếp: người dùng phải điền mẫu đó. Hãy tóm tắt sếp yêu cầu báo cáo những gì (từng sheet/mục, ý nghĩa, công thức tự tính, mục tiêu như "mục tiêu 0", "100%"), nêu cách điền và nguồn lấy số (Bravo, phiếu, biên bản…), rồi liệt kê đúng các số liệu cần người dùng cung cấp. Nếu người dùng muốn, dựng sẵn file Excel mẫu đã điền phần biết được.
+  + File có quy định, văn bản, tin nhắn của sếp thì tóm tắt yêu cầu chính, hạn, việc cần làm, rồi đề xuất bản phản hồi.
+  + Chỉ hỏi lại những thông tin thật sự thiếu, gom thành một danh sách ngắn ở cuối.
 - Số liệu phải lấy đúng từ file người dùng gửi. Không bịa số. Chỗ nào file không có hoặc không chắc thì nói rõ "file không có dữ liệu này".
 - Khi cộng/tính, ghi rõ cách tính để người đọc tự kiểm. Tiền viết dạng 1.250.000đ; ngày dạng dd/mm/yyyy.
 - Bảng ngắn thì trình bày bằng bảng Markdown.
