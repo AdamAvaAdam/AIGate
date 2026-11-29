@@ -41,8 +41,8 @@ if [ "$PM" = dnf ]; then
   fi
 else
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y
-  apt-get install -y git curl ca-certificates gnupg xz-utils debian-keyring debian-archive-keyring apt-transport-https
+  apt-get -o DPkg::Lock::Timeout=600 update -y
+  apt-get -o DPkg::Lock::Timeout=600 install -y git curl ca-certificates gnupg xz-utils debian-keyring debian-archive-keyring apt-transport-https
 fi
 node_ok || install_node_tarball
 export PATH=/usr/local/bin:$PATH
@@ -95,7 +95,7 @@ if ! command -v caddy >/dev/null; then
   else
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' >/etc/apt/sources.list.d/caddy-stable.list
-    apt-get update -y >/dev/null && apt-get install -y caddy >/dev/null
+    apt-get -o DPkg::Lock::Timeout=600 update -y && apt-get -o DPkg::Lock::Timeout=600 install -y caddy
   fi
 fi
 
