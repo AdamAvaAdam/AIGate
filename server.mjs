@@ -7,8 +7,9 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
+import { toDocx, toPrintHtml } from './lib/report.mjs';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -300,6 +301,12 @@ Cách trả lời:
 {"tenFile": "Bao cao ton kho 29-11", "sheets": [{"ten": "Tong hop", "rows": [["Mã hàng", "Tên hàng", "Số lượng"], ["RT38", "Tủ lạnh ...", 12]]}]}
 \`\`\`
   Hệ thống sẽ tự đổi khối này thành file Excel cho người dùng tải. Không giải thích về khối này.
+- Khi người dùng cần BÁO CÁO / VĂN BẢN dạng file để gửi (Word, PDF, in ra), viết toàn bộ báo cáo trong đúng một khối như sau (dòng đầu sau chữ baocao là tên file; bên trong dùng Markdown: # tiêu đề, ## mục, bảng |...|, gạch đầu dòng, **đậm**; không lồng dấu \`\`\` bên trong):
+\`\`\`baocao Bao cao ton kho Nghe An 29-11
+# BÁO CÁO ...
+...
+\`\`\`
+  Hệ thống sẽ tự đổi khối này thành file Word và trang in để Lưu PDF. Ngoài khối, chỉ viết 1–3 câu tóm tắt và những điểm cần người dùng kiểm tra. Báo cáo phải đầy đủ, không bỏ dở.
 - Không có quyền truy cập Bravo, Warehouse hay mạng nội bộ; chỉ biết những gì người dùng gửi trong cuộc trò chuyện.
 - Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
 }
@@ -334,8 +341,22 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
   } finally { clearTimeout(timer); }
 }
 
+// Đổi khối ```baocao thành file Word + trang in
+function materializeReports(owner, text) {
+  return text.replace(/```baocao[ \t]*([^\n]*)\n([\s\S]*?)(```|$)/g, (all, title, md) => {
+    if (!md.trim()) return all;
+    const id = newId();
+    const name = (String(title || 'Bao cao').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'Bao cao');
+    fs.mkdirSync(P('out', owner), { recursive: true });
+    fs.writeFileSync(P('out', owner, id + '.md'), md);
+    writeJson(P('out', owner, id + '.json'), { kind: 'report', name, at: Date.now() });
+    return `\n[[doc:${id}:${name}]]\n`;
+  });
+}
+
 // Đổi khối ```excel thành file tải về
 function materializeExcel(owner, text) {
+  text = materializeReports(owner, text);
   const files = [];
   const out = text.replace(/```excel\s*\n([\s\S]*?)```/g, (all, json) => {
     try {
@@ -504,7 +525,7 @@ async function handleChat(u, body) {
   let imageVnd = 0;
   for (let step = 0; step < 3; step++) {
     j = await callClaude({
-      model, system, messages, maxTokens: deep ? 16000 : 8000, tools,
+      model, system, messages, maxTokens: deep ? 16000 : 12000, tools,
       toolChoice: tools && body.image && step === 0 ? { type: 'tool', name: 'tao_anh' } : undefined,
     });
     totalUsd += costUsd(model, j.usage || {});
@@ -526,7 +547,18 @@ async function handleChat(u, body) {
     }
     messages.push({ role: 'user', content: results });
   }
-  const raw = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
+  let raw = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+  // Câu trả lời bị cắt vì quá dài → tự xin viết tiếp (tối đa 4 lần), nối lại thành một
+  for (let k = 0; k < 4 && j.stop_reason === 'max_tokens'; k++) {
+    messages.push({ role: 'assistant', content: raw || '...' });
+    messages.push({ role: 'user', content: 'Câu trả lời vừa bị cắt vì quá dài. Hãy viết TIẾP từ đúng chữ cuối cùng ở trên (kể cả khi đang ở giữa một câu, một dòng bảng hay một khối ```), không lặp lại, không chào hỏi, không giải thích.' });
+    j = await callClaude({ model, system, messages, maxTokens: deep ? 16000 : 12000 });
+    totalUsd += costUsd(model, j.usage || {});
+    for (const kk of Object.keys(usageSum)) usageSum[kk] += j.usage?.[kk] || 0;
+    const more = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    raw += more;
+  }
+  raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
   const { text: shown, files } = materializeExcel(u.u, raw);
   const vnd = totalUsd * s.usdVnd;
   conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
@@ -660,6 +692,19 @@ async function route(req, res) {
     const b = await readJsonBody(req);
     return send(res, 200, await handleChat(u, b));
   }
+  if ((mm = /^\/api\/doc\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
+    const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
+    const meta = safeId(mm[1]) && /^[a-z0-9._-]+$/i.test(owner) && readJson(P('out', owner, mm[1] + '.json'), null);
+    if (!meta || meta.kind !== 'report') return send(res, 404, { error: 'Báo cáo không còn' });
+    const md = fs.readFileSync(P('out', owner, mm[1] + '.md'), 'utf8');
+    if (url.searchParams.get('fmt') === 'docx') {
+      return send(res, 200, toDocx(meta.name, md), {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'Content-Disposition': `attachment; filename="bao-cao.docx"; filename*=UTF-8''${encodeURIComponent(meta.name + '.docx')}`,
+      });
+    }
+    return send(res, 200, toPrintHtml(meta.name, md), { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" });
+  }
   if ((mm = /^\/api\/img\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
     const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
     const meta = safeId(mm[1]) && /^[a-z0-9._-]+$/i.test(owner) && readJson(P('out', owner, mm[1] + '.json'), null);
@@ -673,7 +718,7 @@ async function route(req, res) {
   if ((mm = /^\/api\/out\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
     const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
     const meta = safeId(mm[1]) && readJson(P('out', owner, mm[1] + '.json'), null);
-    if (!meta || meta.kind === 'image') return send(res, 404, { error: 'File không còn' });
+    if (!meta || meta.kind) return send(res, 404, { error: 'File không còn' });
     const buf = fs.readFileSync(P('out', owner, mm[1] + '.xlsx'));
     return send(res, 200, buf, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

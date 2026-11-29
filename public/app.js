@@ -43,6 +43,12 @@ function md(src) {
   let i = 0;
   while (i < lines.length) {
     const l = lines[i];
+    const dm = /^\[\[doc:([a-z0-9]+):(.+)\]\]$/i.exec(l.trim());
+    if (dm) {
+      const q = viewOwner ? 'u=' + encodeURIComponent(viewOwner) + '&' : '';
+      html += `<div class="doc-card"><div>📄 <b>${dm[2]}</b></div><div class="row"><a class="dl" href="/api/doc/${dm[1]}?${q}" target="_blank">🖨 Mở bản in / Lưu PDF</a><a class="dl" href="/api/doc/${dm[1]}?${q}fmt=docx" download>⬇ Tải Word</a></div></div>`;
+      i++; continue;
+    }
     const fm = /^\[\[file:([a-z0-9]+):(.+)\]\]$/i.exec(l.trim());
     if (fm) { html += `<a class="dl" href="/api/out/${fm[1]}${viewOwner ? '?u=' + encodeURIComponent(viewOwner) : ''}" download>⬇ Tải ${fm[2]}</a>`; i++; continue; }
     if (/^```/.test(l)) {
@@ -190,7 +196,7 @@ function renderMsg(m) {
     const imgs = (m.images || []).map((im) => `<img class="gen-img" src="/api/img/${im.id}${q}" alt="Ảnh AI tạo" loading="lazy" onclick="window.open(this.src)">` +
       `<div class="img-actions"><a href="/api/img/${im.id}${q ? q + '&' : '?'}dl=1">⬇ Tải ảnh</a><a href="/api/img/${im.id}${q}" target="_blank">Mở cỡ lớn</a></div>`).join('');
     el.innerHTML = imgs + `<div class="bubble">${md(m.text || '')}</div>` +
-      `<div class="meta">${m.cut ? '⚠ Câu trả lời bị cắt vì quá dài — bảo AI "viết tiếp". · ' : ''}${m.vnd !== undefined ? '≈ ' + fmtVnd(m.vnd) : ''}</div>`;
+      `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}${m.vnd !== undefined ? '≈ ' + fmtVnd(m.vnd) : ''}</div>`;
   }
   $('#msgs').append(el);
   return el;
