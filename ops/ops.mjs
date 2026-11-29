@@ -33,7 +33,7 @@ const unitExists = () => exists(`/etc/systemd/system/${UNIT}.service`);
 const UNIT_FILE = `[Unit]
 Description=VT Zalo AI - ban truc
 StartLimitIntervalSec=0
-After=network-online.target postgresql.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -61,7 +61,6 @@ const ACTIONS = {
   status() {
     run('systemctl', ['is-active', UNIT]);
     run('systemctl', ['show', UNIT, '-p', 'ActiveEnterTimestamp,MemoryCurrent,NRestarts', '--no-pager']);
-    run('systemctl', ['is-active', 'postgresql']);
     run('free', ['-m']);
     run('df', ['-h', '/']);
     if (exists(`${DUTY}/current`)) run('readlink', ['-f', `${DUTY}/current`]);
@@ -72,27 +71,13 @@ const ACTIONS = {
   stop() { if (unitExists()) { run('systemctl', ['stop', UNIT]); run('systemctl', ['disable', UNIT]); } run('systemctl', ['is-active', UNIT]); },
   restart() { if (!unitExists()) throw new Error('Chưa cài bản trực.'); run('systemctl', ['restart', UNIT]); run('sleep', ['3']); run('systemctl', ['is-active', UNIT]); },
   setup() {
-    // Người dùng hệ thống, thư mục, PostgreSQL, tệp môi trường, dịch vụ (chưa bật)
+    // Người dùng hệ thống, thư mục, tệp môi trường, dịch vụ (chưa bật)
     if (run('id', [DUTY_USER]).code !== 0) run('useradd', ['--system', '--home-dir', '/var/lib/vt-zalo-duty', '--shell', '/usr/sbin/nologin', DUTY_USER], { allowFail: false });
     for (const d of [DUTY, `${DUTY}/releases`, '/var/lib/vt-zalo-duty', '/etc/vt-zalo-duty']) if (!DRY) fs.mkdirSync(d, { recursive: true });
     run('chown', ['-R', `${DUTY_USER}:${DUTY_USER}`, '/var/lib/vt-zalo-duty', DUTY]);
     run('chmod', ['700', '/var/lib/vt-zalo-duty']);
-    if (!exists('/usr/lib/postgresql') || run('systemctl', ['is-active', 'postgresql']).out !== 'active') {
-      run('apt-get', ['-o', 'DPkg::Lock::Timeout=600', '-o', 'Acquire::ForceIPv4=true', '-o', 'Acquire::http::Timeout=30', 'update', '-y'], { timeout: 900000, env: { DEBIAN_FRONTEND: 'noninteractive' } });
-      run('apt-get', ['-o', 'DPkg::Lock::Timeout=600', '-o', 'Acquire::ForceIPv4=true', 'install', '-y', '--no-install-recommends', 'postgresql'], { timeout: 1200000, env: { DEBIAN_FRONTEND: 'noninteractive' }, allowFail: false });
-      run('systemctl', ['enable', '--now', 'postgresql']);
-    }
-    // Vai trò + CSDL riêng; mật khẩu sinh ngẫu nhiên, chỉ lưu trong DUTY_ENV (root + vtzalo đọc)
+    // Bản trực không dùng PostgreSQL (dữ liệu giá/khách nhận từ app máy anh), nên không cài để tiết kiệm RAM.
     let env = exists(DUTY_ENV) ? fs.readFileSync(DUTY_ENV, 'utf8') : '';
-    if (!/^DATABASE_URL=/m.test(env)) {
-      const pw = crypto.randomBytes(24).toString('base64url');
-      const sql = `DO $$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='vt_zalo_app') THEN CREATE ROLE vt_zalo_app LOGIN PASSWORD '${pw}'; ELSE ALTER ROLE vt_zalo_app LOGIN PASSWORD '${pw}'; END IF; END$$;`;
-      run('runuser', ['-u', 'postgres', '--', 'psql', '-v', 'ON_ERROR_STOP=1', '-c', sql], { allowFail: false });
-      if (run('runuser', ['-u', 'postgres', '--', 'psql', '-tAc', "SELECT 1 FROM pg_database WHERE datname='vt_zalo_sales'"]).out !== '1') {
-        run('runuser', ['-u', 'postgres', '--', 'createdb', '-O', 'vt_zalo_app', 'vt_zalo_sales'], { allowFail: false });
-      }
-      env += `DATABASE_URL=postgresql://vt_zalo_app:${pw}@127.0.0.1:5432/vt_zalo_sales\n`;
-    }
     if (!/^DUTY_PORT=/m.test(env)) env += 'DUTY_PORT=5300\n';
     if (!/^DUTY_DATA=/m.test(env)) env += 'DUTY_DATA=/var/lib/vt-zalo-duty\n';
     if (!/^DUTY_SECRET=/m.test(env)) env += `DUTY_SECRET=${crypto.randomBytes(32).toString('hex')}\n`;
@@ -103,7 +88,13 @@ const ACTIONS = {
     log.push('Đã ghi tệp môi trường (ẩn mật khẩu) và dịch vụ ' + UNIT + '.service (chưa bật).');
     run('chown', [`root:${DUTY_USER}`, DUTY_ENV]);
     run('systemctl', ['daemon-reload']);
-    run('runuser', ['-u', 'postgres', '--', 'psql', '-tAc', 'SELECT version()']);
+    run('node', ['-v']);
+  },
+  'pair-code'() {
+    if (!exists(DUTY_ENV)) throw new Error('Chưa chuẩn bị máy chủ.');
+    const m = /^DUTY_SECRET=(.+)$/m.exec(fs.readFileSync(DUTY_ENV, 'utf8'));
+    if (!m) throw new Error('Chưa có mã kết nối.');
+    log.push('MÃ KẾT NỐI (dán vào app Zalo AI trên máy anh, giữ bí mật):\n' + m[1].trim());
   },
   deploy() {
     if (!exists(UPLOAD)) throw new Error('Chưa có gói tải lên.');

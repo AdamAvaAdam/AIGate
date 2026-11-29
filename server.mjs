@@ -15,7 +15,7 @@ const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const MAX_UPLOAD = 15 * 1024 * 1024;
-const OPS_ACTIONS = ['status', 'logs-aigate', 'start', 'stop', 'restart', 'setup', 'deploy', 'rollback', 'reinstall-aigate'];
+const OPS_ACTIONS = ['status', 'logs-aigate', 'start', 'stop', 'restart', 'setup', 'deploy', 'rollback', 'reinstall-aigate', 'pair-code'];
 const MAX_TEXT_CHARS = 180000; // giới hạn chữ trích từ 1 file gửi cho AI
 const HISTORY_MSGS = 24;
 
