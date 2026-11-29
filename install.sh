@@ -22,19 +22,30 @@ if [ ! -f /swapfile ] && [ "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -lt 200
 fi
 
 say "Cài git, Node.js (có thể mất vài phút)"
+node_ok() { command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ]; }
+install_node_tarball() {
+  # Tải Node.js 22 bản chính thức từ nodejs.org (không phụ thuộc kho gói của hệ điều hành)
+  local base=https://nodejs.org/dist/latest-v22.x
+  local f; f="$(curl -fsSL $base/SHASUMS256.txt | awk '/linux-x64.tar.xz$/{print $2; exit}')"
+  [ -n "$f" ] || return 1
+  curl -fsSL "$base/$f" -o /tmp/node.tar.xz
+  tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
+  rm -f /tmp/node.tar.xz
+  hash -r
+}
 if [ "$PM" = dnf ]; then
-  dnf install -y git curl tar
-  if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+  dnf install -y git curl tar xz
+  if ! node_ok; then
     dnf module reset -y nodejs >/dev/null 2>&1 || true
-    dnf module install -y nodejs:22/common || dnf module install -y nodejs:20/common || dnf install -y nodejs
+    dnf module install -y nodejs:22/common || dnf module install -y nodejs:20/common || true
   fi
 else
-  apt-get update -y >/dev/null
-  apt-get install -y git curl ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
-  if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
-    apt-get install -y nodejs >/dev/null
-  fi
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y
+  apt-get install -y git curl ca-certificates gnupg xz-utils debian-keyring debian-archive-keyring apt-transport-https
 fi
+node_ok || install_node_tarball
+export PATH=/usr/local/bin:$PATH
 node -v
 [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || { echo "Cần Node.js 20 trở lên"; exit 1; }
 
@@ -87,6 +98,11 @@ if ! command -v caddy >/dev/null; then
     apt-get update -y >/dev/null && apt-get install -y caddy >/dev/null
   fi
 fi
+
+for svc in lsws lshttpd openlitespeed nginx httpd apache2; do
+  if systemctl is-active --quiet "$svc" 2>/dev/null; then echo "Tắt $svc để nhường cổng 80/443 cho cổng AI"; systemctl stop "$svc"; systemctl disable "$svc" >/dev/null 2>&1 || true; fi
+done
+pkill -f lshttpd 2>/dev/null || true
 
 IP="$(curl -4fsS https://api.ipify.org || hostname -I | awk '{print $1}')"
 SITE="${DOMAIN:-${IP//./-}.sslip.io}"
