@@ -32,6 +32,7 @@ async function api(path, opts = {}) {
 // ---------- Markdown tối giản ----------
 function inline(s) {
   return s
+    .replace(/\[([^\]]{1,120})\]\((https?:\/\/[^\s)]+)\)/g, (a, t, u) => `<a href="${u.replace(/"/g, '%22')}" target="_blank" rel="noopener noreferrer">${t}</a>`)
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
     .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<i>$2</i>')
@@ -593,7 +594,7 @@ async function loadAdmin() {
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
-  for (const k of ['memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['webSearch', 'webSearchMax', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   $('#img-state').innerHTML = `Gemini: ${s.geminiTail ? `<b>đã có khóa …${esc(s.geminiTail)}</b>` : 'chưa có khóa'} · OpenAI: ${s.openaiTail ? `<b>đã có khóa …${esc(s.openaiTail)}</b>` : 'chưa có khóa'} · Mặc định vẽ bằng <b>${s.imageProvider === 'openai' ? 'OpenAI' : 'Gemini'}</b>, ${s.imagesPerDay} ảnh/người/ngày.`;
 }
 $('#f-key').addEventListener('submit', async (e) => {
@@ -615,7 +616,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   const f = e.target.elements;
   try {
     await api('/api/admin/settings', { body: {
-      memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,

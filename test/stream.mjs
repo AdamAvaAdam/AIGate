@@ -15,6 +15,19 @@ const fake = http.createServer((req, res) => {
     const last = body.messages.at(-1);
     const isResult = Array.isArray(last.content) && last.content[0]?.type === 'tool_result';
     if (!body.stream) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ content: [{ type: 'text', text: 'json' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 2 } })); }
+    if (/MANG/.test(JSON.stringify(last))) return sse(res, [
+      { type: 'message_start', message: { usage: { input_tokens: 100 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'server_tool_use', id: 'srv1', name: 'web_search', input: {} } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query":"bảo hành tủ đông Sanaky"}' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_start', index: 1, content_block: { type: 'web_search_tool_result', tool_use_id: 'srv1', content: [{ type: 'web_search_result', url: 'https://sanaky.vn/bao-hanh', title: 'Chính sách bảo hành Sanaky', encrypted_content: 'x' }] } },
+      { type: 'content_block_stop', index: 1 },
+      { type: 'content_block_start', index: 2, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 2, delta: { type: 'text_delta', text: 'Sanaky bảo hành 24 tháng.' } },
+      { type: 'content_block_delta', index: 2, delta: { type: 'citations_delta', citation: { type: 'web_search_result_location', url: 'https://sanaky.vn/bao-hanh', title: 'Chính sách bảo hành Sanaky', cited_text: '24 tháng' } } },
+      { type: 'content_block_stop', index: 2 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 20, server_tool_use: { web_search_requests: 1 } } },
+    ]);
     if (!isResult) return sse(res, [
       { type: 'message_start', message: { usage: { input_tokens: 100, output_tokens: 1 } } },
       { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
@@ -72,6 +85,14 @@ try {
   assert.equal(streamed, 'Anh/chị đã bán 95000000đ.');
   assert.ok(done.message.vnd > 0, 'tính tiền theo usage của stream');
   console.log('✓ stream: chữ hiện dần, trạng thái công cụ, kết quả đúng');
+  r = await call('/api/chat', { text: 'MANG bảo hành', stream: true });
+  const raw2 = await r.text();
+  assert.match(raw2, /Đang tìm trên mạng: “bảo hành tủ đông Sanaky”/);
+  const done2 = JSON.parse(/event: done\ndata: (.*)/.exec(raw2)[1]);
+  assert.match(done2.message.text, /^Sanaky bảo hành 24 tháng\.\n\n\*\*Nguồn tra cứu:\*\* \[Chính sách bảo hành Sanaky\]\(https:\/\/sanaky\.vn\/bao-hanh\)$/);
+  assert.ok(done2.message.vnd >= 265, 'tính tiền lượt tìm: ' + done2.message.vnd);
+  assert.ok(bodies.at(-1).tools.some((t) => t.type === 'web_search_20250305'));
+  console.log('✓ tra mạng: trạng thái, nguồn trích dẫn, tính tiền lượt tìm');
   // không stream vẫn chạy như cũ
   r = await call('/api/chat', { text: 'x' });
   assert.equal((await r.json()).message.text, 'json');

@@ -13,7 +13,7 @@ import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -79,6 +79,8 @@ const DEFAULT_SETTINGS = {
   usdVnd: 26500,
   defaultDailyVnd: 20000, // hạn mức tiền mỗi chu kỳ
   limitHours: 5, // chu kỳ hạn mức (giờ, tính lùi từ hiện tại)
+  webSearch: 'on', // AI tự tra thông tin công khai trên mạng (10 USD / 1.000 lượt tìm)
+  webSearchMax: 3,
   monthlyVnd: 1000000,
   extraPrompt: '',
   // Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại)
@@ -226,7 +228,7 @@ function costUsd(model, usage) {
   const long = p.longFrom && promptTotal > p.longFrom;
   const pin = long ? p.inLong ?? p.in : p.in;
   const pout = long ? p.outLong ?? p.out : p.out;
-  return (inTok * pin + cw * pin * 1.25 + cr * pin * 0.1 + out * pout) / 1e6;
+  return (inTok * pin + cw * pin * 1.25 + cr * pin * 0.1 + out * pout) / 1e6 + (usage.server_tool_use?.web_search_requests || 0) * 0.01;
 }
 function usageLines() {
   try {
@@ -402,7 +404,7 @@ Cách trả lời:
 - Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
 }
 
-async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal }) {
+async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock }) {
   const s = settings();
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
@@ -416,7 +418,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}), ...(onText ? { stream: true } : {}) }),
     });
-    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal);
+    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal, onBlock);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const msg = j?.error?.message || `HTTP ${r.status}`;
@@ -436,7 +438,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
 }
 
 // Đọc câu trả lời dạng stream (chữ hiện dần) và dựng lại thành đúng dạng như trả lời thường
-async function readClaudeStream(r, onText, signal) {
+async function readClaudeStream(r, onText, signal, onBlock) {
   const msg = { content: [], stop_reason: null, usage: {} };
   const json = {};
   let buf = '';
@@ -451,7 +453,7 @@ async function readClaudeStream(r, onText, signal) {
       if (!data) continue;
       let ev; try { ev = JSON.parse(data); } catch { continue; }
       if (ev.type === 'message_start') Object.assign(msg.usage, ev.message?.usage || {});
-      else if (ev.type === 'content_block_start') { msg.content[ev.index] = { ...ev.content_block }; if (ev.content_block.type === 'tool_use') { json[ev.index] = ''; msg.content[ev.index].input = {}; } }
+      else if (ev.type === 'content_block_start') { msg.content[ev.index] = { ...ev.content_block }; if (ev.content_block.type === 'tool_use' || ev.content_block.type === 'server_tool_use') { json[ev.index] = ''; msg.content[ev.index].input = {}; } }
       else if (ev.type === 'content_block_delta') {
         const b = msg.content[ev.index];
         if (ev.delta.type === 'text_delta') { b.text = (b.text || '') + ev.delta.text; try { onText(ev.delta.text); } catch {} }
@@ -459,7 +461,7 @@ async function readClaudeStream(r, onText, signal) {
         else if (ev.delta.type === 'thinking_delta') b.thinking = (b.thinking || '') + ev.delta.thinking;
         else if (ev.delta.type === 'signature_delta') b.signature = (b.signature || '') + ev.delta.signature;
         else if (ev.delta.type === 'citations_delta') (b.citations ||= []).push(ev.delta.citation);
-      } else if (ev.type === 'content_block_stop') { if (json[ev.index] !== undefined) { try { msg.content[ev.index].input = JSON.parse(json[ev.index] || '{}'); } catch { msg.content[ev.index].input = {}; } } }
+      } else if (ev.type === 'content_block_stop') { if (json[ev.index] !== undefined) { try { msg.content[ev.index].input = JSON.parse(json[ev.index] || '{}'); } catch { msg.content[ev.index].input = {}; } } if (onBlock && msg.content[ev.index]) try { onBlock(msg.content[ev.index]); } catch {} }
       else if (ev.type === 'message_delta') { if (ev.delta?.stop_reason) msg.stop_reason = ev.delta.stop_reason; Object.assign(msg.usage, ev.usage || {}); }
       else if (ev.type === 'error') throw Object.assign(new Error('Lỗi từ máy chủ AI: ' + (ev.error?.message || 'không rõ')), { code: 502 });
     }
@@ -812,7 +814,8 @@ async function handleChat(u, body, emit) {
   const keys = imageKeys();
   const providers = Object.keys(keys);
   const canImage = providers.length > 0 && imageCap(u) > 0;
-  const tools = [...dataTools(u), ...(canImage ? [imageTool(providers)] : [])];
+  const web = s.webSearch !== 'off';
+  const tools = [...dataTools(u), ...(canImage ? [imageTool(providers)] : []), ...(web ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: s.webSearchMax || 3, user_location: { type: 'approximate', country: 'VN', timezone: 'Asia/Ho_Chi_Minh' } }] : [])];
   const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
   // Kiến thức công ty liên quan tới câu hỏi (đã duyệt / tài liệu gốc) — đưa sẵn cho AI, không cần gọi công cụ
   let kbCtx = '';
@@ -824,7 +827,8 @@ async function handleChat(u, body, emit) {
 - SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
 - GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Nhóm ghi nhớ của bộ phận này (chủ động nhớ những điều thuộc các nhóm này khi người dùng nhắc tới, kể cả khi họ không bảo "nhớ giúp"): ${memGroupsOf(u.dept).map((g) => g.name + (g.hint ? ' — ' + g.hint : '')).join('; ')}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
 - GIÁ / TỒN KHO của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.
-- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.` + (memo ? '\n' + memo : '') + kbCtx + (canImage
+${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính sách bảo hành của hãng, giá thị trường tham khảo, quy định pháp luật, thuế, tin tức, thông tin đối thủ) thì TỰ tìm bằng web_search, KHÔNG bắt người dùng cung cấp hay tự đi tra. Ưu tiên trang chính thức của hãng / cơ quan nhà nước. Khi dùng, ghi nguồn ngắn gọn (tên trang) và lưu ý thông tin có thể đã thay đổi. Giá trên mạng chỉ là giá thị trường tham khảo, KHÔNG phải giá bán của công ty. Thông tin NỘI BỘ (giá bán, chiết khấu, tồn kho, công nợ, khách hàng của công ty) không có trên mạng: không tìm, không đoán. Thứ tự tin cậy: kiến thức công ty đã duyệt > trang chính thức > nguồn khác.
+` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.` + (memo ? '\n' + memo : '') + kbCtx + (canImage
     ? `\n- TẠO ẢNH: bạn tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
   + Yêu cầu đã đủ rõ (nội dung chính, chữ cần in nếu có, dùng ở đâu hoặc khổ ảnh) → gọi tao_anh ngay, không hỏi lại.
   + Còn thiếu điều quan trọng → hỏi lại thật ngắn (tối đa 2 câu) và đề xuất sẵn một phương án trong đúng một khối dưới đây; hệ thống hiện thành nút "Tạo ảnh này" để người dùng bấm luôn hoặc trả lời để sửa:
@@ -860,17 +864,26 @@ async function handleChat(u, body, emit) {
   const call = async (opts) => {
     if (run?.adds.length) applyAdds();
     if (run) run.ctrl = new AbortController();
-    const x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, ...opts });
+    const x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts });
+    for (const b of x.content || []) {
+      if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const r of b.content) if (r.url) webSeen.set(r.url, r.title || r.url);
+      if (b.type === 'text') for (const c of b.citations || []) if (c.url) webCited.set(c.url, c.title || c.url);
+    }
     if (run) run.ctrl = null;
     totalUsd += costUsd(model, x.usage || {});
     for (const k of Object.keys(usageSum)) usageSum[k] += x.usage?.[k] || 0;
+    webSearches += x.usage?.server_tool_use?.web_search_requests || 0;
     return x;
   };
+  const webSeen = new Map(), webCited = new Map();
+  let webSearches = 0;
+  const onBlock = emit ? (b) => { if (b.type === 'server_tool_use' && b.name === 'web_search') emit('status', { text: `Đang tìm trên mạng: “${String(b.input?.query || '').slice(0, 80)}”…` }); if (b.type === 'web_search_tool_result') emit('status', { text: 'Đang đọc kết quả tìm kiếm…' }); } : undefined;
   let raw = '', stopped = false, restarts = 0;
   outer: for (;;) {
     for (let step = 0; step < 8; step++) {
       j = await call({ toolChoice: tools && body.image && step === 0 && !restarts ? { type: 'tool', name: 'tao_anh' } : undefined });
       if (j.stop_reason === 'aborted') break;
+      if (j.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: j.content }); continue; }
       const calls = (j.content || []).filter((b) => b.type === 'tool_use');
       if (j.stop_reason !== 'tool_use' || !calls.length || step === 7) break;
       messages.push({ role: 'assistant', content: j.content });
@@ -918,6 +931,9 @@ async function handleChat(u, body, emit) {
     break;
   }
   if (stopped) raw = raw.trim() ? raw.trim() + '\n\n_(Đã dừng theo yêu cầu.)_' : '_(Đã dừng trước khi AI trả lời.)_';
+  // Nguồn tra trên mạng: ưu tiên nguồn được trích dẫn, không có thì 3 kết quả đầu
+  const srcs = [...(webCited.size ? webCited : new Map([...webSeen].slice(0, 3)))].slice(0, 5);
+  if (srcs.length && !stopped) raw = raw.trim() + '\n\n**Nguồn tra cứu:** ' + srcs.map(([url, t]) => `[${String(t).replace(/[[\]]/g, '').slice(0, 70)}](${url})`).join(' · ');
   raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
   const { text: shown, files } = materializeExcel(u.u, raw, convFiles);
   const vnd = totalUsd * s.usdVnd;
@@ -925,7 +941,7 @@ async function handleChat(u, body, emit) {
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...usageSum, usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
@@ -1198,6 +1214,8 @@ async function route(req, res) {
     if (p === '/api/admin/settings' && m === 'POST') {
       const b = await readJsonBody(req);
       const next = { ...s };
+      if (b.webSearch === 'on' || b.webSearch === 'off') next.webSearch = b.webSearch;
+      if (b.webSearchMax !== undefined && +b.webSearchMax >= 1 && +b.webSearchMax <= 10) next.webSearchMax = Math.round(+b.webSearchMax);
       for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits', 'memoryGroups']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
       if (b.limitHours !== undefined && +b.limitHours >= 1 && +b.limitHours <= 168) next.limitHours = Math.round(+b.limitHours);
       for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd', 'imagesPerDay', 'imageVndGemini', 'imageVndOpenai']) if (b[k] !== undefined && b[k] !== '' && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];

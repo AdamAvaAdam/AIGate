@@ -133,6 +133,8 @@
           <label>Ngân sách cả cổng / tháng (đ, 0 = không giới hạn)<input name="monthlyVnd" type="number" min="0"></label>
           <label>Tỷ giá USD → VNĐ<input name="usdVnd" type="number" min="0"></label>
           <label>Tên công ty<input name="orgName"></label>
+          <label>AI tự tra thông tin trên mạng (thông số, bảo hành hãng, quy định…; khoảng 265đ/lượt tìm)<select name="webSearch"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
+          <label>Số lượt tìm tối đa mỗi câu hỏi<input name="webSearchMax" type="number" min="1" max="10"></label>
           <label>Bên vẽ ảnh mặc định<select name="imageProvider"><option value="gemini">Gemini (rẻ)</option><option value="openai">OpenAI / ChatGPT</option></select></label>
           <label>Số ảnh mặc định / người / ngày (0 = tắt)<input name="imagesPerDay" type="number" min="0"></label>
           <label>Mô hình ảnh Gemini<input name="geminiImageModel"></label>
