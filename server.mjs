@@ -12,7 +12,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, NOTE_TAGS } from './lib/ledger.mjs';
 
-const VERSION = '0.7.1';
+const VERSION = '0.8.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -391,12 +391,13 @@ Cách trả lời:
 - Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
 }
 
-async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText }) {
+async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal }) {
   const s = settings();
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 600000);
+  if (signal) { if (signal.aborted) ctrl.abort(); else signal.addEventListener('abort', () => ctrl.abort(), { once: true }); }
   try {
     const r = await fetch(process.env.ANTHROPIC_URL || 'https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -404,7 +405,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}), ...(onText ? { stream: true } : {}) }),
     });
-    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText);
+    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const msg = j?.error?.message || `HTTP ${r.status}`;
@@ -417,17 +418,19 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
     }
     return j;
   } catch (e) {
+    if (e.name === 'AbortError' && signal?.aborted) return { content: [], stop_reason: 'aborted', usage: {} };
     if (e.name === 'AbortError') throw Object.assign(new Error('AI trả lời quá lâu, thử lại hoặc chia nhỏ file.'), { code: 504 });
     throw e;
   } finally { clearTimeout(timer); }
 }
 
 // Đọc câu trả lời dạng stream (chữ hiện dần) và dựng lại thành đúng dạng như trả lời thường
-async function readClaudeStream(r, onText) {
+async function readClaudeStream(r, onText, signal) {
   const msg = { content: [], stop_reason: null, usage: {} };
   const json = {};
   let buf = '';
   const dec = new TextDecoder();
+  try {
   for await (const chunk of r.body) {
     buf += dec.decode(chunk, { stream: true });
     let k;
@@ -450,9 +453,18 @@ async function readClaudeStream(r, onText) {
       else if (ev.type === 'error') throw Object.assign(new Error('Lỗi từ máy chủ AI: ' + (ev.error?.message || 'không rõ')), { code: 502 });
     }
   }
+  } catch (e) {
+    if (!signal?.aborted) throw e;
+    // Bị dừng giữa chừng (người dùng bổ sung / bấm dừng): giữ phần đã viết, ước tính token ra để tính tiền
+    msg.stop_reason = 'aborted';
+    const chars = msg.content.filter(Boolean).reduce((a, b) => a + (b.text || b.thinking || '').length, 0);
+    msg.usage.output_tokens = Math.max(msg.usage.output_tokens || 0, Math.ceil(chars / 2.5));
+  }
   msg.content = msg.content.filter(Boolean);
+  if (msg.stop_reason === 'aborted') msg.content = msg.content.filter((b) => b.type === 'text');
   return msg;
 }
+const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
 const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
 
 // Đổi khối ```baocao thành file Word + trang in
@@ -743,7 +755,7 @@ async function handleChat(u, body, emit) {
   const messages = recent.map((m) => {
     if (m.role === 'assistant') return { role: 'assistant', content: m.raw || m.text || '...' };
     const content = [...fileBlocks(u.u, (m.files || []).map((f) => f.id))];
-    content.push({ type: 'text', text: (m.text || '(Xem file đính kèm)') + (m.wantImage ? '\n(Người dùng bấm nút "Tạo ảnh": hãy dùng công cụ tao_anh.)' : '') });
+    content.push({ type: 'text', text: (m.text || '(Xem file đính kèm)') + (m.adds?.length ? '\n[Bổ sung]\n' + m.adds.join('\n') : '') + (m.wantImage ? '\n(Người dùng bấm nút "Tạo ảnh": hãy dùng công cụ tao_anh.)' : '') });
     return { role: 'user', content };
   });
   // Đánh dấu cache cho lượt cuối để các lượt sau rẻ hơn
@@ -773,51 +785,80 @@ async function handleChat(u, body, emit) {
   const notes = [];
   let j;
   let imageVnd = 0;
-  for (let step = 0; step < 8; step++) {
-    j = await callClaude({
-      model, system, messages, maxTokens: deep ? 64000 : 32000, tools,
-      toolChoice: tools && body.image && step === 0 ? { type: 'tool', name: 'tao_anh' } : undefined, onText,
-    });
-    totalUsd += costUsd(model, j.usage || {});
-    for (const k of Object.keys(usageSum)) usageSum[k] += j.usage?.[k] || 0;
-    const calls = (j.content || []).filter((b) => b.type === 'tool_use');
-    if (j.stop_reason !== 'tool_use' || !calls.length || step === 7) break;
-    messages.push({ role: 'assistant', content: j.content });
-    const results = [];
-    emit?.('reset', {});
-    for (const c of calls) {
-      emit?.('status', { text: TOOL_STATUS[c.name] || 'Đang xử lý…' });
-      if (c.name !== 'tao_anh') {
-        try {
-          const out = runDataTool(u, convFiles, c.name, c.input || {});
-          if (c.name === 'ghi_so_lieu') notes.push(`[Đã ghi sổ "${out.book}" ngày ${out.day.split('-').reverse().join('/')}: ${out.changed.length} chỉ tiêu${out.warnings.length ? '; cảnh báo: ' + out.warnings.join(' ') : ''}]`);
-          results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(out).slice(0, 30000) });
-        } catch (e) { results.push({ type: 'tool_result', tool_use_id: c.id, content: e.message, is_error: true }); }
-        continue;
+  // Bổ sung / dừng trong lúc AI đang làm (chỉ khi trả lời dạng stream có runId)
+  const run = body.runId ? RUNS.get(String(body.runId)) : null;
+  const userMsg = conv.msgs[conv.msgs.length - 1];
+  const textOf = (x) => (x.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  const applyAdds = () => {
+    const adds = run ? run.adds.splice(0).map((t) => String(t).trim()).filter(Boolean) : [];
+    if (!adds.length) return;
+    userMsg.adds = [...(userMsg.adds || []), ...adds];
+    const lastM = messages[messages.length - 1];
+    if (typeof lastM.content === 'string') lastM.content = [{ type: 'text', text: lastM.content }];
+    lastM.content.push({ type: 'text', text: '[Người dùng BỔ SUNG trong lúc em đang làm — ưu tiên thông tin này; nếu mâu thuẫn với yêu cầu ban đầu thì làm theo phần bổ sung. Trả lời một lần, đầy đủ, như thể đã biết từ đầu.]\n' + adds.join('\n') });
+    emit?.('reset', {}); emit?.('status', { text: 'Đã nhận bổ sung, đang làm lại…' });
+  };
+  const call = async (opts) => {
+    if (run?.adds.length) applyAdds();
+    if (run) run.ctrl = new AbortController();
+    const x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, ...opts });
+    if (run) run.ctrl = null;
+    totalUsd += costUsd(model, x.usage || {});
+    for (const k of Object.keys(usageSum)) usageSum[k] += x.usage?.[k] || 0;
+    return x;
+  };
+  let raw = '', stopped = false, restarts = 0;
+  outer: for (;;) {
+    for (let step = 0; step < 8; step++) {
+      j = await call({ toolChoice: tools && body.image && step === 0 && !restarts ? { type: 'tool', name: 'tao_anh' } : undefined });
+      if (j.stop_reason === 'aborted') break;
+      const calls = (j.content || []).filter((b) => b.type === 'tool_use');
+      if (j.stop_reason !== 'tool_use' || !calls.length || step === 7) break;
+      messages.push({ role: 'assistant', content: j.content });
+      const results = [];
+      emit?.('reset', {});
+      for (const c of calls) {
+        emit?.('status', { text: TOOL_STATUS[c.name] || 'Đang xử lý…' });
+        if (c.name !== 'tao_anh') {
+          try {
+            const out = runDataTool(u, convFiles, c.name, c.input || {});
+            if (c.name === 'ghi_so_lieu') notes.push(`[Đã ghi sổ "${out.book}" ngày ${out.day.split('-').reverse().join('/')}: ${out.changed.length} chỉ tiêu${out.warnings.length ? '; cảnh báo: ' + out.warnings.join(' ') : ''}]`);
+            results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(out).slice(0, 30000) });
+          } catch (e) { results.push({ type: 'tool_result', tool_use_id: c.id, content: e.message, is_error: true }); }
+          continue;
+        }
+        const r = await runImageTool(u, conv, c.input || {});
+        if (r.image) {
+          images.push(r.image); imageVnd += r.vnd;
+          notes.push(`[Đã tạo ảnh${c.input?.sua_anh ? ' (sửa ảnh)' : ''}: ${String(c.input?.mo_ta || '').slice(0, 300)}]`);
+          results.push({ type: 'tool_result', tool_use_id: c.id, content: `Đã tạo xong 1 ảnh bằng ${r.provider}. Hôm nay người dùng còn ${r.left} ảnh.` });
+        } else {
+          results.push({ type: 'tool_result', tool_use_id: c.id, content: r.error, is_error: true });
+        }
       }
-      const r = await runImageTool(u, conv, c.input || {});
-      if (r.image) {
-        images.push(r.image); imageVnd += r.vnd;
-        notes.push(`[Đã tạo ảnh${c.input?.sua_anh ? ' (sửa ảnh)' : ''}: ${String(c.input?.mo_ta || '').slice(0, 300)}]`);
-        results.push({ type: 'tool_result', tool_use_id: c.id, content: `Đã tạo xong 1 ảnh bằng ${r.provider}. Hôm nay người dùng còn ${r.left} ảnh.` });
-      } else {
-        results.push({ type: 'tool_result', tool_use_id: c.id, content: r.error, is_error: true });
-      }
+      messages.push({ role: 'user', content: results });
+      if (run?.stopped) { j = { content: [], stop_reason: 'aborted' }; break; }
+      emit?.('status', { text: 'Đang viết câu trả lời…' });
     }
-    messages.push({ role: 'user', content: results });
-    emit?.('status', { text: 'Đang viết câu trả lời…' });
+    if (j.stop_reason === 'aborted') {
+      if (run?.stopped || ++restarts > 6) { stopped = true; raw = textOf(j); break outer; }
+      continue outer; // có bổ sung: làm lại với thông tin mới
+    }
+    raw = textOf(j).trim();
+    // Câu trả lời bị cắt vì quá dài → tự xin viết tiếp, nối lại thành một
+    const baseLen = messages.length;
+    let again = false;
+    for (let k = 0; k < 6 && j.stop_reason === 'max_tokens'; k++) {
+      messages.push({ role: 'assistant', content: raw || '...' });
+      messages.push({ role: 'user', content: 'Câu trả lời vừa bị cắt vì quá dài. Hãy viết TIẾP từ đúng chữ cuối cùng ở trên (kể cả khi đang ở giữa một câu, một dòng bảng hay một khối ```), không lặp lại, không chào hỏi, không giải thích.' });
+      j = await call({});
+      raw += textOf(j);
+      if (j.stop_reason === 'aborted') { if (run?.stopped) { stopped = true; break outer; } again = true; break; }
+    }
+    if (again || (run?.adds.length && !run.stopped)) { messages.length = baseLen; raw = ''; continue outer; }
+    break;
   }
-  let raw = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-  // Câu trả lời bị cắt vì quá dài → tự xin viết tiếp (tối đa 4 lần), nối lại thành một
-  for (let k = 0; k < 6 && j.stop_reason === 'max_tokens'; k++) {
-    messages.push({ role: 'assistant', content: raw || '...' });
-    messages.push({ role: 'user', content: 'Câu trả lời vừa bị cắt vì quá dài. Hãy viết TIẾP từ đúng chữ cuối cùng ở trên (kể cả khi đang ở giữa một câu, một dòng bảng hay một khối ```), không lặp lại, không chào hỏi, không giải thích.' });
-    j = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText });
-    totalUsd += costUsd(model, j.usage || {});
-    for (const kk of Object.keys(usageSum)) usageSum[kk] += j.usage?.[kk] || 0;
-    const more = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-    raw += more;
-  }
+  if (stopped) raw = raw.trim() ? raw.trim() + '\n\n_(Đã dừng theo yêu cầu.)_' : '_(Đã dừng trước khi AI trả lời.)_';
   raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
   const { text: shown, files } = materializeExcel(u.u, raw, convFiles);
   const vnd = totalUsd * s.usdVnd;
@@ -992,6 +1033,16 @@ async function route(req, res) {
     }
     if (m === 'DELETE') { fs.rmSync(convPath(u.u, mm[1]), { force: true }); return send(res, 200, { ok: true }); }
   }
+  if ((p === '/api/chat/add' || p === '/api/chat/stop') && m === 'POST') {
+    const b = await readJsonBody(req);
+    const r = RUNS.get(String(b.runId || ''));
+    if (!r || r.u !== u.u) return send(res, 404, { error: 'AI đã trả lời xong' });
+    if (p === '/api/chat/stop') { r.stopped = true; r.ctrl?.abort(); return send(res, 200, { ok: true }); }
+    const t = String(b.text || '').trim().slice(0, 5000);
+    if (!t) return send(res, 400, { error: 'Chưa có nội dung bổ sung' });
+    r.adds.push(t); r.ctrl?.abort();
+    return send(res, 200, { ok: true });
+  }
   if (p === '/api/chat' && m === 'POST') {
     const b = await readJsonBody(req);
     if (!b.stream) return send(res, 200, await handleChat(u, b));
@@ -1004,9 +1055,11 @@ async function route(req, res) {
       }
       try { res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); } catch {}
     };
-    try { const out = await handleChat(u, b, emit); emit('done', out); }
+    const runId = /^[a-z0-9]{8,40}$/i.test(b.runId || '') ? b.runId : null;
+    if (runId) RUNS.set(runId, { u: u.u, adds: [], ctrl: null, stopped: false });
+    try { const out = await handleChat(u, { ...b, runId }, emit); emit('done', out); }
     catch (e) { if (!started) throw e; if (!e.code || e.code >= 500) logErr('chat', e); emit('error', { error: e.message }); }
-    finally { clearInterval(ping); }
+    finally { clearInterval(ping); if (runId) RUNS.delete(runId); }
     if (started) res.end();
     return;
   }

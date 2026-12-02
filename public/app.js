@@ -173,15 +173,29 @@ let viewOwner = null; // admin xem hội thoại người khác
 function newChat() {
   convId = null; viewOwner = null;
   $('#chat-title').textContent = 'Cuộc trò chuyện mới';
-  $('#msgs').innerHTML = '';
-  $('#msgs').append(welcomeEl.cloneNode(true));
+  $('#msgs').innerHTML = welcomeHtml();
   bindChips();
   $$('.conv').forEach((c) => c.classList.remove('on'));
   $('#q').value = ''; restoreDraft();
   $('#q').focus();
 }
-const welcomeEl = $('#welcome');
-function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.textContent; autoSize(); $('#q').focus(); })); }
+// Màn hình chào theo bộ phận: gợi ý đúng việc người đó hay làm
+const SUGGEST = {
+  ban: [['Báo cáo bán hàng ngày', 'Em gửi số hôm nay, điền giúp em vào mẫu báo cáo'], ['Lũy kế tháng', 'Tháng này em bán được bao nhiêu, mỗi ngày cần bán thêm bao nhiêu?'], ['Tin nhắn cho khách', 'Soạn tin nhắn nhắc khách thanh toán công nợ, lịch sự mà dứt khoát'], ['Đọc file sếp gửi', 'Sếp đang yêu cầu gì trong file này, em cần chuẩn bị gì?']],
+  kho: [['Báo cáo thủ kho', 'Điền giúp em báo cáo thủ kho hôm nay vào mẫu'], ['Đối chiếu tồn', 'So sánh 2 file tồn kho này, chỉ ra mã nào lệch'], ['Biên bản', 'Soạn biên bản nhận hàng trả lại, có chỗ ký các bên'], ['Đọc file sếp gửi', 'Sếp đang yêu cầu gì trong file này, em cần chuẩn bị gì?']],
+  ke: [['Tổng hợp công nợ', 'Tổng còn nợ theo khách và theo nhân viên, khách nào quá 30 ngày'], ['Đối chiếu số liệu', 'So sánh 2 file này, chỉ ra chỗ lệch và số tiền lệch'], ['Báo cáo gửi sếp', 'Làm báo cáo từ file này gửi ban giám đốc, xuất Word'], ['Kiểm tra công thức', 'File Excel này có ô nào công thức sai hoặc lỗi không?']],
+  '': [['Báo cáo gửi sếp', 'Đọc file này và làm báo cáo gửi sếp, xuất Excel'], ['Đọc file sếp gửi', 'Sếp đang yêu cầu gì trong file này, tôi cần chuẩn bị gì?'], ['So sánh file', 'So sánh 2 file này, chỉ ra chỗ lệch'], ['Soạn tin nhắn', 'Soạn giúp email/tin nhắn gửi khách hàng']],
+};
+function welcomeHtml() {
+  const d = (me?.dept || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
+  const key = /kho/.test(d) ? 'kho' : /ban hang|kinh doanh/.test(d) ? 'ban' : /ke toan/.test(d) ? 'ke' : '';
+  const first = (me?.name || '').trim().split(/\s+/).pop();
+  const h = new Date().getHours();
+  const hello = h < 11 ? 'Chào buổi sáng' : h < 14 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
+  return `<div class="welcome" id="welcome"><h2>${hello}${first ? ', ' + esc(first) : ''}.</h2><p>Gửi file Excel, Word, PDF, ảnh chụp phiếu — hoặc cứ hỏi thẳng. Em tính số bằng máy, nhớ số liệu từng ngày và điền thẳng vào mẫu của sếp.</p>
+    <div class="chips">${SUGGEST[key].map(([t, q]) => `<button class="chip" data-q="${esc(q)}"><b>${esc(t)}</b><span>${esc(q)}</span></button>`).join('')}</div></div>`;
+}
+function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); }
 
 async function openConv(id, owner) {
   const c = await api(owner ? `/api/admin/convs/${encodeURIComponent(owner)}/${id}` : '/api/convs/' + id);
@@ -199,12 +213,13 @@ function renderMsg(m) {
   el.className = 'msg ' + (m.role === 'user' ? 'user' : 'ai');
   if (m.role === 'user') {
     const files = (m.files || []).map((f) => `<span class="pill">📄 ${esc(f.name)}</span>`).join('');
-    el.innerHTML = (files ? `<div class="files">${files}</div>` : '') + (m.text ? `<div class="bubble">${esc(m.text)}</div>` : '');
+    el.innerHTML = (files ? `<div class="files">${files}</div>` : '') + (m.text ? `<div class="bubble">${esc(m.text)}</div>` : '') +
+      (m.adds || []).map((a) => `<div class="bubble add"><span class="add-tag">Bổ sung</span>${esc(a)}</div>`).join('');
   } else {
     const q = viewOwner ? '?u=' + encodeURIComponent(viewOwner) : '';
     const imgs = (m.images || []).map((im) => `<img class="gen-img" src="/api/img/${im.id}${q}" alt="Ảnh AI tạo" loading="lazy" onclick="window.open(this.src)">` +
       `<div class="img-actions"><a href="/api/img/${im.id}${q ? q + '&' : '?'}dl=1">⬇ Tải ảnh</a><a href="/api/img/${im.id}${q}" target="_blank">Mở cỡ lớn</a></div>`).join('');
-    el.innerHTML = imgs + `<div class="bubble">${md(m.text || '')}</div>` + `<div class="msg-tools"><button class="link copy-btn" title="Sao chép câu trả lời">⧉ Sao chép</button></div>` +
+    el.innerHTML = `<div class="ai-mark" aria-hidden="true">VT</div>` + imgs + `<div class="bubble">${md(m.text || '')}</div>` + `<div class="msg-tools"><button class="link copy-btn" title="Sao chép câu trả lời">⧉ Sao chép</button></div>` +
       `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}</div>`;
   }
   const cb = el.querySelector('.copy-btn');
@@ -321,31 +336,61 @@ async function chatStream(body, ui) {
   return result;
 }
 
+let runId = null;
+function setBusy(on) {
+  busy = on;
+  $('#f-chat').classList.toggle('busy', on);
+  $('#btn-stop').hidden = !on;
+  $('.send-label').textContent = on ? 'Bổ sung' : '';
+  $('#btn-send').title = on ? 'Gửi bổ sung cho yêu cầu đang chạy' : 'Gửi (Enter)';
+  q.placeholder = on ? 'Quên gì? Gõ thêm ở đây, em sẽ làm lại với thông tin mới…' : 'Hỏi gì cũng được…';
+}
+async function sendAddition(text, wait) {
+  if (pending.length) return toast('Phần bổ sung chỉ nhận chữ. File thì gửi ở câu hỏi tiếp theo.');
+  const el = document.createElement('div');
+  el.className = 'msg user';
+  el.innerHTML = `<div class="bubble add"><span class="add-tag">Bổ sung</span>${esc(text)}</div>`;
+  wait.before(el); scrollEnd();
+  q.value = ''; autoSize(); clearDraft();
+  try { await api('/api/chat/add', { body: { runId, text } }); }
+  catch (err) { el.remove(); q.value = text; autoSize(); toast(err.message === 'AI đã trả lời xong' ? 'AI vừa trả lời xong — bấm Gửi để hỏi tiếp.' : err.message); }
+}
+$('#btn-stop').onclick = async () => {
+  if (!busy || !runId) return;
+  $('.live-status') && ($('.live-status').textContent = 'Đang dừng…');
+  await api('/api/chat/stop', { body: { runId } }).catch(() => {});
+};
+let currentWait = null;
+
 $('#f-chat').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (busy) return;
+  if (busy) { const t = q.value.trim(); if (t && currentWait) sendAddition(t, currentWait); return; }
   if (pending.some((f) => f.uploading)) return toast('Chờ file tải lên xong đã');
   const text = q.value.trim();
   if (!text && !pending.length) return;
   if (viewOwner) newChat();
-  busy = true; $('#btn-send').disabled = true;
+  runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  setBusy(true);
   $('#welcome')?.remove();
   const files = pending.map((f) => ({ id: f.id, name: f.name }));
   renderMsg({ role: 'user', text, files });
   const wait = document.createElement('div');
   wait.className = 'msg ai';
-  wait.innerHTML = '<div class="bubble streaming" hidden></div><div class="live"><div class="typing"><i></i><i></i><i></i></div><span class="live-status">Đang suy nghĩ…</span><span class="live-time muted"></span></div>';
+  wait.innerHTML = '<div class="ai-mark" aria-hidden="true">VT</div><div class="bubble streaming" hidden></div><div class="live"><div class="typing"><i></i><i></i><i></i></div><span class="live-status">Đang suy nghĩ…</span><span class="live-time muted"></span></div>';
   $('#msgs').append(wait); scrollEnd();
+  currentWait = wait;
   const ui = streamUi(wait);
   q.value = ''; autoSize(); clearDraft();
   const sentPending = pending; pending = []; renderAtt();
   try {
     const wantImg = !$('#img-wrap').hidden && $('#mkimg').checked;
     if (wantImg) ui.status('Đang vẽ ảnh… thường mất 10–40 giây');
-    const r = await chatStream({ convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg }, ui);
+    const r = await chatStream({ runId, convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg }, ui);
     $('#mkimg').checked = false;
-    ui.stop(); wait.remove();
+    ui.stop();
+    // gộp các bong bóng "Bổ sung" vào lượt hỏi (đã lưu trên máy chủ)
     const isNew = !convId;
+    wait.remove();
     convId = r.convId;
     $('#chat-title').textContent = r.title;
     renderMsg(r.message); scrollEnd();
@@ -358,7 +403,7 @@ $('#f-chat').addEventListener('submit', async (e) => {
     if (!q.value) q.value = text; autoSize();
     pending = sentPending; renderAtt();
   }
-  busy = false; $('#btn-send').disabled = false;
+  currentWait = null; runId = null; setBusy(false);
 });
 
 $('#btn-new').onclick = () => { newChat(); $('#v-main').classList.remove('open'); };

@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI nội bộ Việt Tuấn</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -11,7 +13,7 @@
   <!-- Thiết lập lần đầu / Đăng nhập -->
   <section id="v-auth" class="auth hidden">
     <form id="f-auth" class="card auth-card" autocomplete="on">
-      <div class="brand"><span class="logo">AI</span><div><b>AI nội bộ Việt Tuấn</b><small id="auth-sub">Đăng nhập để dùng</small></div></div>
+      <div class="brand"><span class="logo">VT</span><div><b>AI nội bộ Việt Tuấn</b><small id="auth-sub">Đăng nhập để dùng</small></div></div>
       <div id="setup-fields" class="hidden">
         <label>Mã thiết lập (hiện khi cài máy chủ)<input name="code" autocomplete="off"></label>
         <label>Họ tên quản trị<input name="name" value="Nguyễn Tiến Dũng"></label>
@@ -27,8 +29,8 @@
   <section id="v-main" class="main hidden">
     <aside id="side" class="side">
       <div class="side-top">
-        <div class="brand small"><span class="logo">AI</span><b>AI nội bộ</b></div>
-        <button class="btn primary block" id="btn-new">+ Cuộc trò chuyện mới</button>
+        <div class="brand small"><span class="logo">VT</span><div><b>AI nội bộ</b><small>Việt Tuấn</small></div></div>
+        <button class="new-btn" id="btn-new"><span aria-hidden="true">＋</span> Cuộc trò chuyện mới</button>
       </div>
       <nav id="conv-list" class="conv-list"></nav>
       <div class="side-bottom">
@@ -50,30 +52,21 @@
         <h1 id="chat-title">Cuộc trò chuyện mới</h1>
       </header>
       <div id="msgs" class="msgs">
-        <div class="welcome" id="welcome">
-          <h2>AI nội bộ Việt Tuấn</h2>
-          <p>Trợ lý dùng chung cho mọi bộ phận. Gửi file Excel, Word, PDF hoặc ảnh chụp rồi hỏi, hoặc hỏi thẳng. Ví dụ:</p>
-          <div class="chips">
-            <button class="chip">Đọc file này và làm báo cáo gửi sếp, xuất Excel</button>
-            <button class="chip">Sếp đang yêu cầu gì trong file này? Tôi cần chuẩn bị những gì?</button>
-            <button class="chip">So sánh 2 file này, chỉ ra chỗ lệch</button>
-            <button class="chip">Soạn giúp email/tin nhắn gửi khách hàng</button>
-          </div>
-        </div>
       </div>
       <form id="f-chat" class="composer">
         <div id="att" class="att"></div>
         <div class="box" id="drop">
-          <label class="icon-btn attach" title="Gửi file">📎<input type="file" id="file" multiple hidden accept=".xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp,.gif"></label>
-          <textarea id="q" rows="1" placeholder="Hỏi gì cũng được… (Enter gửi · Alt+Enter hoặc Shift+Enter xuống dòng)"></textarea>
-          <button class="btn primary send" id="btn-send" type="submit">Gửi</button>
+          <label class="icon-btn attach" title="Gửi file (Excel, Word, PDF, ảnh)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20.5 11.5 12.6 19.4a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><input type="file" id="file" multiple hidden accept=".xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp,.gif"></label>
+          <textarea id="q" rows="1" placeholder="Hỏi gì cũng được…"></textarea>
+          <button class="stop-btn" id="btn-stop" type="button" title="Dừng câu trả lời" hidden><i></i></button>
+          <button class="send-btn" id="btn-send" type="submit" title="Gửi (Enter)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="send-label"></span></button>
         </div>
         <div class="opts">
           <span class="row" style="gap:14px">
             <label id="img-wrap" hidden><input type="checkbox" id="mkimg"> 🖼 Tạo ảnh <span id="img-left" class="muted"></span></label>
             <label id="deep-wrap" hidden><input type="checkbox" id="deep"> Phân tích kỹ (chậm hơn, tốn hơn)</label>
           </span>
-          <span class="hint">AI có thể nhầm — kiểm lại số trước khi gửi sếp.</span>
+          <span class="hint">Enter gửi · Alt+Enter xuống dòng · AI có thể nhầm, kiểm lại số trước khi gửi sếp</span>
         </div>
       </form>
     </main>
