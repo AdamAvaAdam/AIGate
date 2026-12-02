@@ -13,7 +13,7 @@ import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 
-const VERSION = '0.9.2';
+const VERSION = '0.9.3';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -478,7 +478,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   return msg;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
-const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
+const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -851,7 +851,7 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
   // Bổ sung / dừng trong lúc AI đang làm (chỉ khi trả lời dạng stream có runId)
   const run = body.runId ? RUNS.get(String(body.runId)) : null;
   const userMsg = conv.msgs[conv.msgs.length - 1];
-  const textOf = (x) => (x.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  const textOf = (x) => (x.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''); // các đoạn có trích dẫn nối liền nhau
   const applyAdds = () => {
     const adds = run ? run.adds.splice(0).map((t) => String(t).trim()).filter(Boolean) : [];
     if (!adds.length) return;
