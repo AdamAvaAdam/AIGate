@@ -9,7 +9,7 @@ import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -178,6 +178,16 @@ const clientIp = (req) => (req.headers['x-forwarded-for'] || req.socket.remoteAd
 const newId = () => Date.now().toString(36) + crypto.randomBytes(5).toString('hex');
 const safeId = (s) => /^[a-z0-9]{6,40}$/i.test(s || '');
 const vnDate = (d = new Date()) => new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+// Nhân viên chỉ thấy % hạn mức ngày, không thấy số tiền (quản trị thấy cả tiền).
+const dailyCapOf = (u) => u.dailyVnd ?? settings().defaultDailyVnd;
+const usedTodayOf = (u) => spentVnd((x) => x.u === u.u && x.day === vnDate());
+function usageView(u, used = usedTodayOf(u)) {
+  const cap = dailyCapOf(u);
+  const v = { limited: cap > 0, usedPct: cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : null };
+  if (u.role === 'admin') Object.assign(v, { usedToday: Math.round(used), dailyCap: cap });
+  return v;
+}
+const hideMoney = (u, msg) => (u.role === 'admin' ? msg : (({ vnd, ...x }) => x)(msg));
 const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep });
 
 // ---------- Chi phí ----------
@@ -485,7 +495,7 @@ async function handleChat(u, body) {
   const today = vnDate();
   const dailyCap = u.dailyVnd ?? s.defaultDailyVnd;
   const usedToday = spentVnd((x) => x.u === u.u && x.day === today);
-  if (dailyCap > 0 && usedToday >= dailyCap) throw Object.assign(new Error(`Hôm nay anh/chị đã dùng hết hạn mức (${Math.round(usedToday).toLocaleString('vi-VN')}đ / ${dailyCap.toLocaleString('vi-VN')}đ). Mai dùng tiếp hoặc nhờ quản trị nâng hạn mức.`), { code: 429 });
+  if (dailyCap > 0 && usedToday >= dailyCap) throw Object.assign(new Error(u.role === 'admin' ? `Hôm nay đã dùng hết hạn mức (${Math.round(usedToday).toLocaleString('vi-VN')}đ / ${dailyCap.toLocaleString('vi-VN')}đ).` : 'Hôm nay anh/chị đã dùng hết 100% lượt AI trong ngày. Mai dùng tiếp, hoặc nhờ quản trị nâng hạn mức.'), { code: 429 });
   const month = today.slice(0, 7);
   if (s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(month)) >= s.monthlyVnd) {
     throw Object.assign(new Error('Cổng đã dùng hết ngân sách tháng này. Báo quản trị.'), { code: 429 });
@@ -569,7 +579,7 @@ async function handleChat(u, body) {
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
     at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...usageSum, usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
-  return { convId: conv.id, title: conv.title, message: conv.msgs[conv.msgs.length - 1], usedToday: Math.round(usedToday + vnd + imageVnd), dailyCap };
+  return { convId: conv.id, title: conv.title, message: hideMoney(u, conv.msgs[conv.msgs.length - 1]), usage: usageView(u, usedToday + vnd + imageVnd) };
 }
 
 // ---------- Định tuyến ----------
@@ -655,7 +665,7 @@ async function route(req, res) {
     const today = vnDate();
     const cap = imageCap(u);
     const canImage = cap > 0 && Object.keys(imageKeys()).length > 0;
-    return send(res, 200, { usedToday: Math.round(spentVnd((x) => x.u === u.u && x.day === today)), dailyCap: u.dailyVnd ?? s.defaultDailyVnd, allowDeep: !!u.allowDeep || u.role === 'admin', canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap });
+    return send(res, 200, { ...usageView(u), allowDeep: !!u.allowDeep || u.role === 'admin', canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap });
   }
 
   if (p === '/api/upload' && m === 'POST') {
@@ -686,7 +696,7 @@ async function route(req, res) {
     if (m === 'GET') {
       const c = readJson(convPath(u.u, mm[1]), null);
       if (!c) return send(res, 404, { error: 'Không tìm thấy' });
-      return send(res, 200, { id: c.id, title: c.title, msgs: c.msgs.map(({ raw, ...x }) => x) });
+      return send(res, 200, { id: c.id, title: c.title, msgs: c.msgs.map(({ raw, ...x }) => hideMoney(u, x)) });
     }
     if (m === 'DELETE') { fs.rmSync(convPath(u.u, mm[1]), { force: true }); return send(res, 200, { ok: true }); }
   }
@@ -877,7 +887,7 @@ async function route(req, res) {
       const days = {};
       for (const x of lines) if ((x.day || '') >= vnDate(new Date(Date.now() - 29 * 86400000))) days[x.day] = (days[x.day] || 0) + (x.vnd || 0);
       return send(res, 200, {
-        byUser: Object.values(byUser).map((r) => ({ ...r, today: Math.round(r.today), month: Math.round(r.month), all: Math.round(r.all) })),
+        byUser: Object.values(byUser).map((r) => { const usr = users().find((x) => x.u === r.u); const cap = usr ? dailyCapOf(usr) : 0; return { ...r, today: Math.round(r.today), month: Math.round(r.month), all: Math.round(r.all), dailyCap: cap, todayPct: cap > 0 ? Math.round((r.today / cap) * 100) : null }; }),
         days,
         monthTotal: Math.round(lines.filter((x) => (x.day || '').startsWith(month)).reduce((a, x) => a + (x.vnd || 0), 0)),
         recent: lines.slice(-50).reverse().map(({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind }) => ({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind })),

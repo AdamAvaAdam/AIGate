@@ -65,6 +65,10 @@ label.check input{width:auto}
 .usage{font-size:12px;color:var(--muted)}
 .usage .meter{height:5px;background:var(--line);border-radius:3px;margin-top:4px;overflow:hidden}
 .usage .meter i{display:block;height:100%;background:var(--accent)}
+.usage-row{display:flex;justify-content:space-between;gap:8px}
+.usage .meter.mid i{background:#c98a1b}
+.usage .meter.high i{background:var(--warn)}
+.usage-note{margin-top:4px}
 .side-shade{display:none}
 
 .chat{flex:1;display:flex;flex-direction:column;min-width:0}

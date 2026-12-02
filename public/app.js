@@ -129,16 +129,23 @@ function enterMain() {
   loadUsage();
 }
 
+function renderUsage(u) {
+  if (!u) return;
+  const el = $('#me-usage');
+  if (!u.limited) { el.innerHTML = 'Lượt dùng AI hôm nay: không giới hạn' + (u.usedToday !== undefined ? ` <span class="muted">(${fmtVnd(u.usedToday)})</span>` : ''); return; }
+  const pct = u.usedPct ?? 0;
+  const lvl = pct >= 90 ? 'high' : pct >= 70 ? 'mid' : 'low';
+  el.innerHTML = `<div class="usage-row"><span>Lượt dùng AI hôm nay</span><b>${pct}%</b></div><div class="meter ${lvl}"><i style="width:${pct}%"></i></div>` +
+    (pct >= 100 ? '<div class="usage-note">Đã hết lượt hôm nay. Mai dùng tiếp hoặc nhờ quản trị nâng hạn mức.</div>' : pct >= 90 ? '<div class="usage-note">Sắp hết lượt hôm nay.</div>' : '') +
+    (u.usedToday !== undefined ? `<div class="usage-note muted">Quản trị: ${fmtVnd(u.usedToday)} / ${fmtVnd(u.dailyCap)}</div>` : '');
+}
 async function loadUsage() {
   try {
     const u = await api('/api/me/usage');
     $('#deep-wrap').hidden = !u.allowDeep;
     $('#img-wrap').hidden = !u.canImage;
     $('#img-left').textContent = u.canImage ? `(còn ${u.imagesLeft}/${u.imageCap} ảnh hôm nay)` : '';
-    const pct = u.dailyCap ? Math.min(100, (u.usedToday / u.dailyCap) * 100) : 0;
-    $('#me-usage').innerHTML = u.dailyCap
-      ? `Hôm nay đã dùng ${fmtVnd(u.usedToday)} / ${fmtVnd(u.dailyCap)}<div class="meter"><i style="width:${pct}%"></i></div>`
-      : `Hôm nay đã dùng ${fmtVnd(u.usedToday)}`;
+    renderUsage(u);
   } catch {}
 }
 
@@ -196,7 +203,7 @@ function renderMsg(m) {
     const imgs = (m.images || []).map((im) => `<img class="gen-img" src="/api/img/${im.id}${q}" alt="Ảnh AI tạo" loading="lazy" onclick="window.open(this.src)">` +
       `<div class="img-actions"><a href="/api/img/${im.id}${q ? q + '&' : '?'}dl=1">⬇ Tải ảnh</a><a href="/api/img/${im.id}${q}" target="_blank">Mở cỡ lớn</a></div>`).join('');
     el.innerHTML = imgs + `<div class="bubble">${md(m.text || '')}</div>` +
-      `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}${m.vnd !== undefined ? '≈ ' + fmtVnd(m.vnd) : ''}</div>`;
+      `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}${m.vnd !== undefined && me?.role === 'admin' ? '≈ ' + fmtVnd(m.vnd) : ''}</div>`;
   }
   $('#msgs').append(el);
   return el;
@@ -273,7 +280,7 @@ $('#f-chat').addEventListener('submit', async (e) => {
     $('#chat-title').textContent = r.title;
     renderMsg(r.message); scrollEnd();
     if (isNew) loadConvs();
-    loadUsage();
+    if (r.usage) renderUsage(r.usage); loadUsage();
   } catch (err) {
     wait.innerHTML = `<div class="bubble"><p class="err">⚠ ${esc(err.message)}</p></div>`;
     if (!q.value) q.value = text; autoSize();
@@ -391,8 +398,8 @@ async function loadUsageAdmin() {
   const r = await api('/api/admin/usage');
   const names = Object.fromEntries((usersCache.length ? usersCache : await api('/api/admin/users')).map((u) => [u.u, u.name]));
   $('#usage-sum').innerHTML = `Tháng này cả cổng: <b>${fmtVnd(r.monthTotal)}</b> <span class="muted">(ước tính theo bảng giá trong cài đặt; số chính xác xem trên Claude Console)</span>`;
-  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>Tháng này</th><th>Số câu hỏi tháng</th><th>Số ảnh tháng</th><th>Từ trước tới nay</th></tr>' +
-    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}</td><td>${x.monthImages || 0}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
+  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>% hạn mức hôm nay</th><th>Tháng này</th><th>Số câu hỏi tháng</th><th>Số ảnh tháng</th><th>Từ trước tới nay</th></tr>' +
+    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${x.todayPct === null ? '<span class="muted">không giới hạn</span>' : x.todayPct + '% / ' + fmtVnd(x.dailyCap)}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}</td><td>${x.monthImages || 0}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
   const days = [];
   for (let i = 29; i >= 0; i--) {
     const d = new Date(Date.now() + 7 * 3600000 - i * 86400000).toISOString().slice(0, 10);
