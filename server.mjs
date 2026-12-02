@@ -12,7 +12,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, NOTE_TAGS } from './lib/ledger.mjs';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -612,7 +612,7 @@ async function handleChat(u, body) {
   const today = vnDate();
   const dailyCap = u.dailyVnd ?? s.defaultDailyVnd;
   const usedToday = spentVnd((x) => x.u === u.u && x.day === today);
-  if (dailyCap > 0 && usedToday >= dailyCap) throw Object.assign(new Error(u.role === 'admin' ? `Hôm nay đã dùng hết hạn mức (${Math.round(usedToday).toLocaleString('vi-VN')}đ / ${dailyCap.toLocaleString('vi-VN')}đ).` : 'Hôm nay anh/chị đã dùng hết 100% lượt AI trong ngày. Mai dùng tiếp, hoặc nhờ quản trị nâng hạn mức.'), { code: 429 });
+  if (dailyCap > 0 && usedToday >= dailyCap) throw Object.assign(new Error(u.role === 'admin' ? 'Hôm nay đã dùng hết 100% lượt AI trong ngày. Xem chi tiết hoặc nâng hạn mức ở Quản trị → Chi phí / Tài khoản.' : 'Hôm nay anh/chị đã dùng hết 100% lượt AI trong ngày. Mai dùng tiếp, hoặc nhờ quản trị nâng hạn mức.'), { code: 429 });
   const month = today.slice(0, 7);
   if (s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(month)) >= s.monthlyVnd) {
     throw Object.assign(new Error('Cổng đã dùng hết ngân sách tháng này. Báo quản trị.'), { code: 429 });
