@@ -236,5 +236,21 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
 .utbl td.chg{background:#fff4c2}
 @media (prefers-color-scheme: dark){.utbl td.chg{background:#4a3f14}}
 .utbl tr.sel td{box-shadow:inset 0 0 0 999px rgba(15,110,86,.06)}
+.badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;font-weight:600;line-height:18px;text-align:center;margin-left:4px}
+.kb-list{display:flex;flex-direction:column;gap:8px;margin-bottom:6px}
+.kb-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:var(--panel)}
+.kb-item textarea{min-height:44px;resize:vertical}
+.kb-item .meta-line{font-size:12px;color:var(--muted)}
+.kb-item .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.kb-item .acts select{width:auto}
+.kb-add{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.kb-add textarea{flex:1 1 320px}
+.kb-add select{width:auto}
+.fb-btn{background:none;border:none;padding:0 2px;font-size:14px;opacity:.75;line-height:1}
+.fb-btn:hover,.fb-btn.on{opacity:1}
+.fb-btn.on{filter:none}
+.fb-form{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);max-width:620px}
+.fb-form textarea{min-height:60px;resize:vertical}
+.fb-done{font-size:12.5px;color:var(--accent)}
 .log{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 .utbl td:last-child{white-space:nowrap}

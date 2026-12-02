@@ -218,7 +218,8 @@ async function openConv(id, owner) {
   scrollEnd();
 }
 
-function renderMsg(m) {
+function renderMsg(m, idx) {
+  if (idx === undefined || typeof idx !== 'number') idx = m.idx;
   const el = document.createElement('div');
   el.className = 'msg ' + (m.role === 'user' ? 'user' : 'ai');
   if (m.role === 'user') {
@@ -229,9 +230,10 @@ function renderMsg(m) {
     const q = viewOwner ? '?u=' + encodeURIComponent(viewOwner) : '';
     const imgs = (m.images || []).map((im) => `<img class="gen-img" src="/api/img/${im.id}${q}" alt="Ảnh AI tạo" loading="lazy" onclick="window.open(this.src)">` +
       `<div class="img-actions"><a href="/api/img/${im.id}${q ? q + '&' : '?'}dl=1">⬇ Tải ảnh</a><a href="/api/img/${im.id}${q}" target="_blank">Mở cỡ lớn</a></div>`).join('');
-    el.innerHTML = `<div class="ai-mark" aria-hidden="true">VT</div>` + imgs + `<div class="bubble">${md(m.text || '')}</div>` + `<div class="msg-tools"><button class="link copy-btn" title="Sao chép câu trả lời">⧉ Sao chép</button></div>` +
+    el.innerHTML = `<div class="ai-mark" aria-hidden="true">VT</div>` + imgs + `<div class="bubble">${md(m.text || '')}</div>` + `<div class="msg-tools"><button class="link copy-btn" title="Sao chép câu trả lời">⧉ Sao chép</button>${!viewOwner && typeof idx === 'number' ? `<button class="fb-btn${m.fb?.vote === 1 ? ' on' : ''}" data-v="1" title="Trả lời tốt">👍</button><button class="fb-btn${m.fb?.vote === -1 ? ' on' : ''}" data-v="-1" title="Chưa đúng — chỉ cho AI chỗ sai">👎</button>` : ''}${m.fb?.vote === -1 && m.fb.note ? '<span class="fb-done">Đã ghi nhận đính chính</span>' : ''}</div>` +
       `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}</div>`;
   }
+  el.querySelectorAll('.fb-btn').forEach((fbBtn) => (fbBtn.onclick = () => giveFeedback(el, m, idx, +fbBtn.dataset.v)));
   const cb = el.querySelector('.copy-btn');
   if (cb) cb.onclick = async () => {
     const plain = (m.text || '').replace(/\[\[(file|doc):[a-z0-9]+:([^\]]+)\]\]/gi, '[$2]');
@@ -276,6 +278,31 @@ document.addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files || [])];
   if (files.length) { e.preventDefault(); uploadFiles(files.map((f, i) => f.name === 'image.png' ? new File([f], `anh-dan-${Date.now()}-${i}.png`, { type: f.type }) : f)); }
 });
+
+// ---------- 👍 / 👎: AI học từ phản hồi ----------
+async function giveFeedback(el, m, idx, vote) {
+  const cid = convId;
+  if (!cid) return;
+  el.querySelectorAll('.fb-btn').forEach((b) => b.classList.toggle('on', +b.dataset.v === vote));
+  if (vote === 1) { m.fb = { vote: 1 }; api('/api/feedback', { body: { convId: cid, idx, vote: 1 } }).then(() => toast('Cảm ơn! Em ghi nhận câu trả lời này tốt.')).catch((e) => toast(e.message)); return; }
+  if (el.querySelector('.fb-form')) return;
+  const f = document.createElement('div');
+  f.className = 'fb-form';
+  f.innerHTML = '<b>Chỗ nào chưa đúng? Đúng phải là gì?</b><textarea placeholder="vd: Tủ đông Sanaky bảo hành 24 tháng chứ không phải 12 tháng"></textarea><div class="row"><button class="btn primary" type="button">Gửi đính chính</button><button class="btn" type="button">Bỏ qua</button><span class="muted">Em sẽ nhớ cho lần sau, và gửi quản trị duyệt để mọi người cùng dùng đúng.</span></div>';
+  el.append(f); f.querySelector('textarea').focus();
+  const [send, skip] = f.querySelectorAll('button');
+  skip.onclick = () => { f.remove(); api('/api/feedback', { body: { convId: cid, idx, vote: -1 } }).catch(() => {}); };
+  send.onclick = async () => {
+    const note = f.querySelector('textarea').value.trim();
+    if (!note) return f.querySelector('textarea').focus();
+    send.disabled = true; send.textContent = 'Đang gửi…';
+    try {
+      const r = await api('/api/feedback', { body: { convId: cid, idx, vote: -1, note } });
+      m.fb = { vote: -1, note };
+      f.innerHTML = `<span class="fb-done">✓ Em đã ghi nhớ đính chính${r.queued ? ' và gửi quản trị duyệt để dùng chung' : ''}. Cảm ơn ${me?.pronoun || 'anh/chị'}!</span>`;
+    } catch (e) { send.disabled = false; send.textContent = 'Gửi đính chính'; toast(e.message); }
+  };
+}
 
 // ---------- Gửi câu hỏi ----------
 const q = $('#q');
@@ -510,9 +537,58 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-users') loadUsers();
   if (b.dataset.tab === 't-usage') loadUsageAdmin();
   if (b.dataset.tab === 't-sys') loadDiag();
+  if (b.dataset.tab === 't-kb') loadKb();
 }));
 
+// ---------- Kho kiến thức (quản trị) ----------
+let kbData = null;
+async function loadKb() {
+  kbData = await api('/api/admin/kb');
+  const opts = (sel) => kbData.scopes.map((s) => `<option${s === sel ? ' selected' : ''}>${esc(s)}</option>`).join('');
+  $('#f-kb').scope.innerHTML = opts(kbData.scopes[0]);
+  $('#kb-doc-scope').innerHTML = opts(kbData.scopes[0]);
+  $('#kb-fb').textContent = `30 ngày qua: ${kbData.feedback.up} lượt 👍, ${kbData.feedback.down} lượt 👎.`;
+  const pend = kbData.items.filter((x) => x.status === 'cho_duyet');
+  $('#kb-badge').hidden = !pend.length; $('#kb-badge').textContent = pend.length;
+  const src = (x) => x.src?.kind === 'feedback' ? `👎 ${esc(x.srcName)} đính chính${x.src.note ? `: “${esc(x.src.note.slice(0, 160))}”` : ''}${x.src.question ? ` — câu hỏi: “${esc(x.src.question.slice(0, 100))}”` : ''}` : x.src?.kind === 'ai' ? `AI đề xuất khi trò chuyện với ${esc(x.srcName)}` : `Quản trị thêm`;
+  $('#kb-pending').innerHTML = pend.length ? pend.map((x) => `<div class="kb-item" data-id="${x.id}"><textarea>${esc(x.text)}</textarea><div class="meta-line">${src(x)} · ${new Date(x.at).toLocaleString('vi-VN')}</div><div class="acts"><select>${opts(x.scope)}</select><button class="btn primary" data-a="ok">✓ Duyệt</button><button class="btn" data-a="no">✕ Bỏ</button></div></div>`).join('') : '<p class="muted">Không có gì chờ duyệt.</p>';
+  renderKbApproved();
+  $('#kb-docs').innerHTML = kbData.docs.length ? '<tr><th>Tài liệu</th><th>Phạm vi</th><th>Số đoạn</th><th>Ngày</th><th></th></tr>' + kbData.docs.map((d) => `<tr><td>${esc(d.name)}</td><td>${esc(d.scope)}</td><td>${d.chunks}</td><td>${new Date(d.at).toLocaleDateString('vi-VN')}</td><td><button class="link" data-doc="${d.id}">Xóa</button></td></tr>`).join('') : '<tr><td class="muted">Chưa có tài liệu nào.</td></tr>';
+}
+function renderKbApproved() {
+  const q = looseJs($('#kb-q').value.trim());
+  const list = kbData.items.filter((x) => x.status === 'da_duyet' && (!q || looseJs(x.text).includes(q)));
+  $('#kb-approved').innerHTML = list.length ? list.slice(0, 200).map((x) => `<div class="kb-item" data-id="${x.id}"><textarea>${esc(x.text)}</textarea><div class="acts"><select>${kbData.scopes.map((s) => `<option${s === x.scope ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select><button class="btn" data-a="save">Lưu sửa</button><button class="btn" data-a="del">Xóa</button><span class="meta-line">${x.src?.kind === 'feedback' ? 'từ 👎 của ' + esc(x.srcName) : x.src?.kind === 'ai' ? 'AI đề xuất' : 'quản trị thêm'}</span></div></div>`).join('') : '<p class="muted">Chưa có kiến thức nào được duyệt.</p>';
+}
+$('#kb-q').oninput = () => kbData && renderKbApproved();
+$('#t-kb').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-a],button[data-doc]'); if (!b) return;
+  try {
+    if (b.dataset.doc) { if (!confirm('Xóa tài liệu này khỏi kho kiến thức?')) return; await api('/api/admin/kb/doc', { body: { del: b.dataset.doc } }); return loadKb(); }
+    const box = b.closest('.kb-item'), id = box.dataset.id, text = $('textarea', box).value.trim(), scope = $('select', box).value;
+    if (b.dataset.a === 'ok') await api('/api/admin/kb/item', { body: { id, text, scope, status: 'da_duyet' } });
+    if (b.dataset.a === 'no') await api('/api/admin/kb/item', { body: { id, status: 'tu_choi' } });
+    if (b.dataset.a === 'save') { await api('/api/admin/kb/item', { body: { id, text, scope } }); toast('Đã lưu'); }
+    if (b.dataset.a === 'del') { if (!confirm('Xóa điều này khỏi kho kiến thức?')) return; await api('/api/admin/kb/item', { body: { del: id } }); }
+    loadKb();
+  } catch (err) { toast(err.message); }
+});
+$('#f-kb').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { await api('/api/admin/kb/item', { body: { text: e.target.text.value, scope: e.target.scope.value } }); e.target.text.value = ''; toast('Đã thêm vào kho kiến thức'); loadKb(); } catch (err) { toast(err.message); }
+});
+$('#kb-doc').onchange = async (e) => {
+  const out = $('#kb-doc-out');
+  for (const f of e.target.files) {
+    out.textContent = `Đang đọc ${f.name}…`;
+    try { const r = await api('/api/admin/kb/doc', { raw: true, headers: { 'x-file-name': encodeURIComponent(f.name), 'x-scope': encodeURIComponent($('#kb-doc-scope').value), 'content-type': 'application/octet-stream' }, body: f }); out.textContent = `Đã thêm ${r.name} (${r.chunks} đoạn)`; }
+    catch (err) { out.textContent = `${f.name}: ${err.message}`; }
+  }
+  e.target.value = ''; loadKb();
+};
+
 async function loadAdmin() {
+  loadKb().catch(() => {});
   const s = await api('/api/admin/settings');
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');

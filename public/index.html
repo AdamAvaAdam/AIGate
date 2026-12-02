@@ -101,6 +101,7 @@
         <button data-tab="t-users">Tài khoản</button>
         <button data-tab="t-usage">Chi phí</button>
         <button data-tab="t-sys">Hệ thống</button>
+        <button data-tab="t-kb">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
         <button data-tab="t-zalo">Zalo trực</button>
       </div>
     </header>
@@ -187,6 +188,21 @@
         <p class="muted" id="update-out"></p>
         <h2>Nhật ký lỗi (120 dòng cuối)</h2>
         <pre id="sys-log" class="log"></pre>
+      </div>
+      <div id="t-kb" class="tab card hidden">
+        <h2>Kho kiến thức công ty</h2>
+        <p class="muted">AI tự học từ nhân viên: lời đính chính khi bấm 👎 và những điều AI thấy đáng chia sẻ đều vào hàng <b>chờ duyệt</b>. Anh duyệt (sửa câu chữ nếu cần) thì AI mới dùng cho mọi người trong phạm vi đã chọn. <span id="kb-fb"></span></p>
+        <h2>Chờ duyệt</h2>
+        <div id="kb-pending" class="kb-list"></div>
+        <h2>Tự thêm kiến thức</h2>
+        <form id="f-kb" class="kb-add"><textarea name="text" rows="2" placeholder="vd: Tủ đông Sanaky bảo hành 24 tháng tại nhà, máy nén 5 năm." required></textarea><select name="scope"></select><button class="btn primary">Thêm (đã duyệt)</button></form>
+        <h2>Đã duyệt</h2>
+        <div class="row"><input id="kb-q" placeholder="Tìm trong kiến thức đã duyệt…"></div>
+        <div id="kb-approved" class="kb-list"></div>
+        <h2>Tài liệu gốc</h2>
+        <p class="muted">Quy trình, chính sách, bảng mã hàng… (Word, Excel, CSV, .txt). AI tự tra đoạn liên quan và nói rõ trích từ tài liệu nào.</p>
+        <div class="row"><select id="kb-doc-scope" style="width:auto"></select><label class="btn" style="flex-direction:row;cursor:pointer">Chọn tài liệu…<input type="file" id="kb-doc" multiple hidden accept=".docx,.xlsx,.csv,.txt,.md"></label><span class="muted" id="kb-doc-out"></span></div>
+        <table class="tbl" id="kb-docs"></table>
       </div>
       <div id="t-zalo" class="tab card hidden">
         <h2>Bản trực Zalo AI</h2>

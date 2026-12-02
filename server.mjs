@@ -11,8 +11,9 @@ import { toDocx, toPrintHtml } from './lib/report.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
+import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 
-const VERSION = '0.8.6';
+const VERSION = '0.9.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -212,7 +213,7 @@ function usageView(u) {
   return v;
 }
 const hideMoney = (u, msg) => (u.role === 'admin' ? msg : (({ vnd, ...x }) => x)(msg));
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -669,6 +670,9 @@ function dropSessionsAfterEdit(list, meU) {
 
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
+const kb = new Knowledge(P('kb'));
+// Người này được thấy kiến thức phạm vi nào: toàn công ty + bộ phận của mình (vd "Kho" thấy cả khi bộ phận là "Kho Nghệ An")
+const kbSeeFor = (u) => (sc) => { const a = looseTxt(sc), d = looseTxt(u.dept); return a === looseTxt(SCOPE_ALL) || (!!d && !!a && (d === a || d.includes(a))); };
 const looseTxt = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const DEPT_MEM_LIMIT = 3000;
 function memLimitOf(u) {
@@ -716,6 +720,10 @@ function dataTools(u) {
     input_schema: { type: 'object', properties: { noi_dung: { type: 'string' }, nhan: { type: 'string', enum: groups, description: 'nhóm phù hợp nhất; không nhóm nào hợp thì "Khác" và điền de_xuat_nhom' }, de_xuat_nhom: { type: 'string', description: 'chỉ khi nhan = "Khác": tên nhóm mới nên có (ngắn, vd "Lịch họp")' } }, required: ['noi_dung', 'nhan'] } },
   { name: 'tim_ghi_nho', description: 'Tìm trong toàn bộ ghi nhớ của người đang hỏi và ghi nhớ chung của bộ phận (lời dặn chỉ hiện các điều dùng gần nhất). Dùng khi câu hỏi nhắc tới khách, mã hàng, xe, quy trình… mà phần ghi nhớ đang hiện không có.',
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'vd "Bình Minh", "TL-215", "xe Diễn Châu"' }, nhan: { type: 'string', enum: groups } }, required: ['tu_khoa'] } },
+  { name: 'tra_kien_thuc', description: 'Tra KHO KIẾN THỨC CÔNG TY (điều đã được quản trị duyệt + tài liệu gốc: quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng…). Dùng khi câu hỏi về cách làm, quy định, chính sách của công ty mà phần kiến thức kèm theo chưa đủ. Kết quả có nguồn để trích dẫn.',
+    input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'từ khóa chính, vd "bảo hành tủ đông Sanaky", "quy trình kiểm kê"' } }, required: ['tu_khoa'] } },
+  { name: 'de_xuat_kien_thuc', description: 'Đề xuất đưa một điều vào kho kiến thức chung (quản trị duyệt rồi mới dùng cho người khác). Dùng khi người dùng dạy hoặc đính chính một điều ĐÚNG và CÓ ÍCH cho người khác (quy định, quy trình, chính sách, đặc điểm mã hàng, cách làm đúng). Không đề xuất chuyện riêng tư, số liệu hằng ngày, ý kiến cá nhân, điều chưa chắc.',
+    input_schema: { type: 'object', properties: { noi_dung: { type: 'string', description: 'một câu kiến thức hoàn chỉnh, rõ chủ thể, đọc riêng vẫn hiểu' }, pham_vi: { type: 'string', enum: ['toan_cong_ty', 'bo_phan'], description: 'bo_phan = chỉ bộ phận của người đang hỏi' } }, required: ['noi_dung', 'pham_vi'] } },
   { name: 'quen', description: 'Xóa một điều đã ghi nhớ khi người dùng bảo quên/sai.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
   ];
 }
@@ -730,7 +738,7 @@ function convFileRows(owner, convFiles, name, sheet) {
   const sh = sheets.find((s) => s.name === sheet) || sheets.find((s) => sheet && s.name.toLowerCase().includes(String(sheet).toLowerCase())) || sheets.find((s) => s.rows.length > 1) || sheets[0];
   return { meta, sheet: sh.name, rows: sh.rows };
 }
-function runDataTool(u, convFiles, name, input) {
+function runDataTool(u, convFiles, name, input, convId) {
   const today = vnDate();
   switch (name) {
     case 'tinh_toan': return (input.bieu_thuc || []).slice(0, 30).map((e) => { try { return { bieu_thuc: e, ket_qua: evalExpr(e) }; } catch (err) { return { bieu_thuc: e, loi: err.message }; } });
@@ -746,6 +754,8 @@ function runDataTool(u, convFiles, name, input) {
       return { cua_nguoi_nay: own.map(lab), chung_bo_phan: chung.map(lab) };
     }
     case 'quen': return { con_lai: ledger.removeNote(u.u, input.noi_dung).length };
+    case 'tra_kien_thuc': { const r = kb.search(input.tu_khoa, { canSee: kbSeeFor(u), n: 8 }); return r.length ? r.map(({ nguon, text }) => ({ nguon, noi_dung: text })) : 'Kho kiến thức chưa có gì về việc này.'; }
+    case 'de_xuat_kien_thuc': { const it = kb.add({ text: input.noi_dung, scope: input.pham_vi === 'bo_phan' && u.dept ? u.dept : SCOPE_ALL, status: 'cho_duyet', src: { u: u.u, kind: 'ai', conv: convId } }); return { da_gui_duyet: true, trang_thai: it.status }; }
     default: throw Error('Không có công cụ này');
   }
 }
@@ -804,12 +814,17 @@ async function handleChat(u, body, emit) {
   const canImage = providers.length > 0 && imageCap(u) > 0;
   const tools = [...dataTools(u), ...(canImage ? [imageTool(providers)] : [])];
   const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
+  // Kiến thức công ty liên quan tới câu hỏi (đã duyệt / tài liệu gốc) — đưa sẵn cho AI, không cần gọi công cụ
+  let kbCtx = '';
+  { let len = 0; const hits = kb.search(text, { canSee: kbSeeFor(u), n: 6, minScore: 1.2 }).filter((h) => (len += h.text.length) < 4500);
+    if (hits.length) kbCtx = '\nKiến thức công ty liên quan (đã duyệt — đúng hơn hiểu biết chung; dùng thì nói nguồn ngắn gọn):\n' + hits.map((h) => `- [${h.nguon}] ${h.text.replace(/\n+/g, ' ')}`).join('\n'); }
   const convFiles = conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []);
   const system = systemPrompt(u) + `
 - TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan hoặc tinh_bang; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
 - SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
 - GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Nhóm ghi nhớ của bộ phận này (chủ động nhớ những điều thuộc các nhóm này khi người dùng nhắc tới, kể cả khi họ không bảo "nhớ giúp"): ${memGroupsOf(u.dept).map((g) => g.name + (g.hint ? ' — ' + g.hint : '')).join('; ')}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
-- GIÁ / TỒN KHO của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.` + (memo ? '\n' + memo : '') + (canImage
+- GIÁ / TỒN KHO của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.
+- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.` + (memo ? '\n' + memo : '') + kbCtx + (canImage
     ? `\n- TẠO ẢNH: bạn tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
   + Yêu cầu đã đủ rõ (nội dung chính, chữ cần in nếu có, dùng ở đâu hoặc khổ ảnh) → gọi tao_anh ngay, không hỏi lại.
   + Còn thiếu điều quan trọng → hỏi lại thật ngắn (tối đa 2 câu) và đề xuất sẵn một phương án trong đúng một khối dưới đây; hệ thống hiện thành nút "Tạo ảnh này" để người dùng bấm luôn hoặc trả lời để sửa:
@@ -865,7 +880,7 @@ async function handleChat(u, body, emit) {
         emit?.('status', { text: TOOL_STATUS[c.name] || 'Đang xử lý…' });
         if (c.name !== 'tao_anh') {
           try {
-            const out = runDataTool(u, convFiles, c.name, c.input || {});
+            const out = runDataTool(u, convFiles, c.name, c.input || {}, conv.id);
             if (c.name === 'ghi_so_lieu') notes.push(`[Đã ghi sổ "${out.book}" ngày ${out.day.split('-').reverse().join('/')}: ${out.changed.length} chỉ tiêu${out.warnings.length ? '; cảnh báo: ' + out.warnings.join(' ') : ''}]`);
             results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(out).slice(0, 30000) });
           } catch (e) { results.push({ type: 'tool_result', tool_use_id: c.id, content: e.message, is_error: true }); }
@@ -912,7 +927,7 @@ async function handleChat(u, body, emit) {
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
     at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...usageSum, usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
-  return { convId: conv.id, title: conv.title, message: hideMoney(u, conv.msgs[conv.msgs.length - 1]), usage: usageView(u) };
+  return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
 
 // ---------- Định tuyến ----------
@@ -1078,6 +1093,32 @@ async function route(req, res) {
     }
     if (m === 'DELETE') { fs.rmSync(convPath(u.u, mm[1]), { force: true }); return send(res, 200, { ok: true }); }
   }
+  // 👍 / 👎 cho một câu trả lời. 👎 kèm chỗ sai → ghi nhớ đính chính cho người này + gửi quản trị duyệt vào kho kiến thức chung
+  if (p === '/api/feedback' && m === 'POST') {
+    const b = await readJsonBody(req);
+    const conv = safeId(b.convId) ? readJson(convPath(u.u, b.convId), null) : null;
+    const msg = conv?.msgs?.[+b.idx];
+    if (!msg || msg.role !== 'assistant') return send(res, 404, { error: 'Không thấy câu trả lời này' });
+    const vote = b.vote === 1 ? 1 : b.vote === -1 ? -1 : 0;
+    const note = String(b.note || '').trim().slice(0, 1500);
+    msg.fb = { vote, note, at: Date.now() };
+    writeJson(convPath(u.u, conv.id), conv);
+    fs.appendFileSync(P('feedback.jsonl'), JSON.stringify({ at: Date.now(), u: u.u, conv: conv.id, idx: +b.idx, vote, note }) + '\n');
+    let item = null;
+    if (vote === -1 && note) {
+      const qMsg = conv.msgs.slice(0, +b.idx).reverse().find((x) => x.role === 'user');
+      const question = String(qMsg?.text || '').slice(0, 600);
+      ledger.addNote(u.u, `Đính chính: ${note}`.slice(0, 300), { tag: 'Khác', limit: memLimitOf(u) });
+      let fact = '';
+      try {
+        const j = await callClaude({ model: settings().modelFast, maxTokens: 400, system: 'Bạn biên tập kho kiến thức nội bộ công ty. Từ câu hỏi, câu trả lời SAI của AI và lời đính chính của nhân viên, viết lại thành MỘT câu kiến thức đúng, ngắn gọn, rõ chủ thể, đọc riêng vẫn hiểu, dùng được cho người khác. Chỉ dựa vào lời đính chính, không thêm thông tin. Nếu lời đính chính chỉ là chuyện riêng của người này (không dùng chung được) thì trả đúng chữ: RIENG. Chỉ trả câu kiến thức, không giải thích.', messages: [{ role: 'user', content: `Câu hỏi: ${question}\n\nAI đã trả lời (sai): ${String(msg.text || '').slice(0, 1500)}\n\nNhân viên đính chính: ${note}` }] });
+        fact = (j.content || []).filter((x) => x.type === 'text').map((x) => x.text).join(' ').trim();
+        fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: u.u, kind: 'kb', model: settings().modelFast, ...j.usage, vnd: Math.round(costUsd(settings().modelFast, j.usage || {}) * settings().usdVnd) }) + '\n');
+      } catch (e) { logErr('feedback', e); }
+      if (fact !== 'RIENG') item = kb.add({ text: fact || note, scope: u.dept || SCOPE_ALL, status: 'cho_duyet', src: { u: u.u, kind: 'feedback', conv: conv.id, note, question: question.slice(0, 300) } });
+    }
+    return send(res, 200, { ok: true, queued: !!item });
+  }
   if ((p === '/api/chat/add' || p === '/api/chat/stop') && m === 'POST') {
     const b = await readJsonBody(req);
     const r = RUNS.get(String(b.runId || ''));
@@ -1241,6 +1282,38 @@ async function route(req, res) {
       sessions.set(t, { u: x.u, exp: Date.now() + 2 * 3600000 }); saveSessions();
       logErr('as', `${u.u} dùng thử với tư cách ${x.u}`);
       return send(res, 200, { token: t, user: publicUser(x) });
+    }
+    // --- Kho kiến thức: duyệt, sửa, xóa, tài liệu gốc ---
+    if (p === '/api/admin/kb' && m === 'GET') {
+      const fb = (() => { try { return fs.readFileSync(P('feedback.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } })();
+      const since = Date.now() - 30 * 86400000;
+      const names = Object.fromEntries(users().map((x) => [x.u, x.name]));
+      return send(res, 200, {
+        items: kb.items().filter((x) => x.status !== 'tu_choi').sort((a, b) => b.at - a.at).map((x) => ({ ...x, srcName: names[x.src?.u] || x.src?.u || '' })),
+        docs: kb.docs(), scopes: [SCOPE_ALL, ...new Set(users().map((x) => x.dept).filter(Boolean))],
+        feedback: { up: fb.filter((x) => x.at > since && x.vote === 1).length, down: fb.filter((x) => x.at > since && x.vote === -1).length },
+      });
+    }
+    if (p === '/api/admin/kb/item' && m === 'POST') {
+      const b = await readJsonBody(req);
+      if (b.del) return send(res, 200, { ok: kb.remove(String(b.del)) });
+      if (b.id) { const x = kb.update(String(b.id), { text: b.text, scope: b.scope, status: b.status, by: u.u }); return x ? send(res, 200, x) : send(res, 404, { error: 'Không thấy' }); }
+      try { return send(res, 200, kb.add({ text: b.text, scope: b.scope, status: 'da_duyet', src: { u: u.u, kind: 'admin' } })); } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/kb/doc' && m === 'POST') {
+      if (req.headers['content-type'] === 'application/json') { const b = await readJsonBody(req); return send(res, 200, { ok: kb.removeDoc(String(b.del || '')) }); }
+      const name = decodeURIComponent(String(req.headers['x-file-name'] || 'tai-lieu.txt')).slice(0, 150);
+      const scope = decodeURIComponent(String(req.headers['x-scope'] || '')) || SCOPE_ALL;
+      const buf = await readBody(req, 20 * 1024 * 1024);
+      let info;
+      try { info = extractFile(name, buf); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
+      if (!['text', 'word', 'excel', 'csv'].includes(info.kind)) return send(res, 400, { error: 'Tài liệu gốc nhận Word (.docx), Excel, CSV hoặc .txt/.md. PDF thì mở bằng Word rồi lưu .docx.' });
+      let full = info.text;
+      if (info.kind === 'word') full = readDocx(buf);
+      else if (info.kind === 'excel') full = readXlsx(buf).map((sh) => `## ${sh.name}\n` + sh.rows.filter((r) => r.some((c) => String(c ?? '').trim())).map((r) => r.map((c) => String(c ?? '').trim()).join(' | ')).join('\n')).join('\n\n');
+      else if (info.kind === 'csv') full = parseCsv(buf.toString('utf8')).map((r) => r.join(' | ')).join('\n');
+      else full = buf.toString('utf8');
+      try { return send(res, 200, kb.addDoc({ name, scope, text: full, by: u.u })); } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if (p === '/api/admin/diag' && m === 'GET') {
       let log = '';
