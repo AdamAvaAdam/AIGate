@@ -89,10 +89,11 @@
     </div>
     <div class="admin-body">
       <div class="tab card">
-        <h2>AI đang ghi nhớ</h2>
-        <p class="muted">Những điều AI nhớ về tài khoản này để không phải hỏi lại. Bấm ✕ để xóa điều sai.</p>
+        <h2 id="lg-notes-h">AI đang ghi nhớ</h2>
+        <p class="muted" id="lg-notes-p">Những điều AI nhớ về tài khoản này để không phải hỏi lại. Bấm ✕ để xóa điều sai.</p>
+        <div class="row"><input id="lg-q" placeholder="Tìm trong ghi nhớ…"><select id="lg-tagf" style="width:auto"></select></div>
         <ul id="lg-notes" class="notes"></ul>
-        <form id="f-note" class="row"><input name="t" placeholder="Thêm điều cần nhớ, vd: phụ trách Nghệ An – Hà Tĩnh" maxlength="300"><button class="btn">Thêm</button></form>
+        <form id="f-note" class="row"><input name="t" placeholder="Thêm điều cần nhớ, vd: phụ trách Nghệ An – Hà Tĩnh" maxlength="300"><select name="tag" style="width:auto"></select><button class="btn">Thêm</button></form>
       </div>
       <div id="lg-books"></div>
     </div>
@@ -143,6 +144,7 @@
           <label>Mô hình ảnh OpenAI<input name="openaiImageModel"></label>
           <label>Giá ước tính 1 ảnh Gemini (đ)<input name="imageVndGemini" type="number" min="0"></label>
           <label>Giá ước tính 1 ảnh OpenAI (đ)<input name="imageVndOpenai" type="number" min="0"></label>
+          <label class="full">Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (mỗi dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại; tối đa 10000)<textarea name="memoryLimits" rows="4"></textarea></label>
           <label class="full">Hướng dẫn thêm cho AI (vd mẫu báo cáo sếp hay dùng)<textarea name="extraPrompt" rows="5"></textarea></label>
           <div class="full"><button class="btn primary">Lưu cài đặt</button> <span class="muted" id="set-out"></span></div>
         </form>

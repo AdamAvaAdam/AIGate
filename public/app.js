@@ -331,6 +331,18 @@ const KIND_VI = { trong_ngay: 'phát sinh trong ngày · cộng dồn', thoi_die
 const fmtNum = (v) => (typeof v === 'number' ? v.toLocaleString('vi-VN') : esc(v ?? ''));
 const viDay = (d) => d.split('-').reverse().join('/');
 let lgUser = '';
+let lgNotes = [];
+const TAG_VI = { khach_hang: 'Khách hàng', ma_hang: 'Mã hàng', xe_giao_hang: 'Xe – giao hàng', gio_giac: 'Giờ giấc', quy_trinh: 'Quy trình', nguoi_lien_he: 'Người liên hệ', ca_nhan: 'Cá nhân', khac: 'Khác' };
+const looseJs = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+function renderNotes() {
+  const q = looseJs($('#lg-q').value.trim()), tg = $('#lg-tagf').value;
+  const list = [...lgNotes].sort((a, b) => Math.max(b.used || 0, b.at || 0) - Math.max(a.used || 0, a.at || 0)).filter((n) => (!tg || (n.tag || 'khac') === tg) && (!q || looseJs(n.text).includes(q)));
+  const shown = list.slice(0, 200);
+  $('#lg-notes').innerHTML = (shown.length ? shown.map((n) => `<li><span><span class="tag">${esc(TAG_VI[n.tag] || 'Khác')}</span> ${esc(n.text)}</span><button class="link" data-del="${esc(n.id)}" title="Xóa">✕</button></li>`).join('') : `<li class="muted"><span>${lgNotes.length ? 'Không thấy điều nào khớp.' : 'Chưa ghi nhớ gì.'}</span></li>`) + (list.length > shown.length ? `<li class="muted"><span>Còn ${list.length - shown.length} điều nữa — gõ chữ để tìm.</span></li>` : '');
+  $$('#lg-notes [data-del]').forEach((b) => (b.onclick = async () => { await api('/api/ledger/note', { body: { u: lgUser, del: b.dataset.del } }); loadLedger(); }));
+}
+$('#lg-q').oninput = renderNotes;
+$('#lg-tagf').onchange = renderNotes;
 async function loadLedger() {
   const month = $('#lg-month').value;
   let r;
@@ -338,9 +350,16 @@ async function loadLedger() {
   lgUser = r.u; $('#lg-month').value = r.month;
   const sel = $('#lg-user');
   sel.hidden = !r.users;
-  if (r.users) sel.innerHTML = r.users.map((x) => `<option value="${esc(x.u)}"${x.u === r.u ? ' selected' : ''}>${esc(x.name || x.u)}${x.dept ? ' · ' + esc(x.dept) : ''}</option>`).join('');
-  $('#lg-notes').innerHTML = r.notes.length ? r.notes.map((n) => `<li><span>${esc(n.text)}</span><button class="link" data-del="${esc(n.id)}" title="Xóa">✕</button></li>`).join('') : '<li class="muted"><span>Chưa ghi nhớ gì.</span></li>';
-  $$('#lg-notes [data-del]').forEach((b) => (b.onclick = async () => { await api('/api/ledger/note', { body: { u: lgUser, del: b.dataset.del } }); loadLedger(); }));
+  const opt = (v, t) => `<option value="${esc(v)}"${v === r.u ? ' selected' : ''}>${esc(t)}</option>`;
+  if (r.users) sel.innerHTML = `<optgroup label="Từng người">${r.users.map((x) => opt(x.u, (x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))).join('')}</optgroup>` + (r.depts?.length ? `<optgroup label="Ghi nhớ chung theo bộ phận">${r.depts.map((d) => opt(d.key, 'Chung · ' + d.name)).join('')}</optgroup>` : '');
+  const tagOpts = r.tags.map((t) => `<option value="${t}">${esc(TAG_VI[t] || t)}</option>`).join('');
+  const keepTag = $('#lg-tagf').value;
+  $('#lg-tagf').innerHTML = '<option value="">Mọi nhãn</option>' + tagOpts; $('#lg-tagf').value = keepTag;
+  if (!$('#f-note').tag.options.length) { $('#f-note').tag.innerHTML = tagOpts; $('#f-note').tag.value = 'khac'; }
+  $('#lg-notes-h').textContent = r.dept ? `Ghi nhớ chung · ${r.dept}` : 'AI đang ghi nhớ';
+  $('#lg-notes-p').textContent = (r.dept ? 'Mọi người trong bộ phận này đều dùng chung. Chỉ quản trị sửa được.' : 'Những điều AI nhớ về tài khoản này để không phải hỏi lại. Bấm ✕ để xóa điều sai.') + ` Đang có ${r.notes.length.toLocaleString('vi-VN')}/${r.limit.toLocaleString('vi-VN')} điều; quá hạn mức thì điều lâu không dùng tự bỏ.`;
+  lgNotes = r.notes; renderNotes();
+  if (r.dept) { $('#lg-books').innerHTML = ''; return; }
   const host = $('#lg-books');
   if (!r.books.length) { host.innerHTML = '<div class="tab card lg-book"><p class="muted">Sổ chưa có số liệu. Khi gửi số báo cáo ngày cho AI (vd ảnh/file Báo cáo bán hàng ngày), AI tự ghi vào đây và tự cộng lũy kế từ đầu tháng.</p></div>'; return; }
   host.innerHTML = r.books.map((b, bi) => {
@@ -365,7 +384,7 @@ $('#lg-user').onchange = (e) => { lgUser = e.target.value; loadLedger(); };
 $('#lg-month').onchange = () => loadLedger();
 $('#f-note').addEventListener('submit', async (e) => {
   e.preventDefault(); const t = e.target.t.value.trim(); if (!t) return;
-  try { await api('/api/ledger/note', { body: { u: lgUser, add: t } }); e.target.reset(); loadLedger(); } catch (err) { toast(err.message); }
+  try { await api('/api/ledger/note', { body: { u: lgUser, add: t, tag: e.target.tag.value } }); e.target.t.value = ''; loadLedger(); } catch (err) { toast(err.message); }
 });
 $('#btn-back').onclick = () => { show('#v-main'); loadUsage(); };
 $$('.tabs button').forEach((b) => (b.onclick = () => {
@@ -380,7 +399,7 @@ async function loadAdmin() {
   const s = await api('/api/admin/settings');
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
-  for (const k of ['modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   $('#img-state').innerHTML = `Gemini: ${s.geminiTail ? `<b>đã có khóa …${esc(s.geminiTail)}</b>` : 'chưa có khóa'} · OpenAI: ${s.openaiTail ? `<b>đã có khóa …${esc(s.openaiTail)}</b>` : 'chưa có khóa'} · Mặc định vẽ bằng <b>${s.imageProvider === 'openai' ? 'OpenAI' : 'Gemini'}</b>, ${s.imagesPerDay} ảnh/người/ngày.`;
 }
 $('#f-key').addEventListener('submit', async (e) => {
@@ -402,7 +421,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   const f = e.target.elements;
   try {
     await api('/api/admin/settings', { body: {
-      modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,

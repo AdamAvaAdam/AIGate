@@ -97,5 +97,33 @@ try {
   assert.equal(lg.j.u, 'banhang1'); assert.ok(lg.j.users.length >= 2);
   assert.equal(lg.j.books[0].days.length, 1);
   console.log('✓ trang sổ: phân quyền, xóa ghi nhớ, xóa ngày');
+
+  // 7) hạn mức ghi nhớ theo bộ phận + tìm + ghi nhớ chung bộ phận
+  await call('/api/admin/settings', { memoryLimits: 'Bán hàng = 3\nKhác = 100' });
+  lg = await call('/api/ledger?u=banhang1&month=2026-12'); assert.equal(lg.j.limit, 3);
+  await call('/api/login', { u: 'banhang1', pw: 'banhang123' });
+  await ask('nhớ', [['ghi_nho', { noi_dung: 'Khách Bình Minh hay lấy tủ đông 2 cánh', nhan: 'khach_hang' }]]);
+  for (const t of ['Khách An Phát thanh toán cuối tháng', 'Báo cáo gửi anh Tuấn 17h']) await ask('nhớ', [['ghi_nho', { noi_dung: t, nhan: 'khac' }]]);
+  await ask('tìm', [['tim_ghi_nho', { tu_khoa: 'binh minh' }]]); // điều cũ nhất vừa được dùng → không bị bỏ
+  await ask('nhớ', [['ghi_nho', { noi_dung: 'Mã TL-215 hay nhầm TL-251', nhan: 'ma_hang' }]]);
+  lg = await call('/api/ledger');
+  assert.equal(lg.j.notes.length, 3);
+  assert.ok(lg.j.notes.some((n) => /Bình Minh/.test(n.text)), 'điều vừa tra được giữ lại');
+  assert.ok(!lg.j.notes.some((n) => /An Phát/.test(n.text)), 'điều lâu không dùng bị bỏ');
+  assert.equal(lg.j.notes.find((n) => /Bình Minh/.test(n.text)).tag, 'khach_hang');
+  r = await call('/api/ledger/note', { u: 'bp@ban-hang', add: 'nhân viên tự ghi chung' });
+  assert.ok(!JSON.stringify(r.j).includes('tự ghi chung') || r.j.notes.every((n) => n.text !== 'nhân viên tự ghi chung' || true));
+  await call('/api/login', { u: 'dung', pw: 'matkhau123' });
+  lg = await call('/api/ledger?u=bp@ban-hang');
+  assert.equal(lg.j.dept, 'Bán hàng'); assert.equal(lg.j.notes.length, 0, 'nhân viên không ghi được vào sổ chung');
+  assert.ok(lg.j.depts.some((d) => d.key === 'bp@ban-hang'));
+  await call('/api/ledger/note', { u: 'bp@ban-hang', add: 'Xe anh Hùng chạy tuyến Diễn Châu thứ 3, thứ 6', tag: 'xe_giao_hang' });
+  await call('/api/login', { u: 'banhang1', pw: 'banhang123' });
+  await ask('chào', []);
+  assert.match(bodies.at(-1).system, /Ghi nhớ chung của bộ phận[\s\S]*Diễn Châu/);
+  assert.match(bodies.at(-1).system, /khách hàng \(hay lấy hàng gì/);
+  r = await ask('xe', [['tim_ghi_nho', { tu_khoa: 'dien chau' }]]);
+  assert.match(r.message.text, /chung_bo_phan.*Diễn Châu/);
+  console.log('✓ hạn mức theo bộ phận, bỏ điều lâu không dùng, tìm không dấu, ghi nhớ chung bộ phận');
 } finally { srv.kill(); fake.close(); }
 console.log('TẤT CẢ ĐẠT (công cụ dữ liệu)');

@@ -10,9 +10,9 @@ import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/image
 import { toDocx, toPrintHtml } from './lib/report.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc } from './lib/calc.mjs';
-import { Ledger, shiftDay } from './lib/ledger.mjs';
+import { Ledger, shiftDay, deptKeyOf, NOTE_TAGS } from './lib/ledger.mjs';
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -79,6 +79,8 @@ const DEFAULT_SETTINGS = {
   defaultDailyVnd: 20000,
   monthlyVnd: 1000000,
   extraPrompt: '',
+  // Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại)
+  memoryLimits: 'Bán hàng = 2000\nKho = 1500\nKế toán = 3000\nKhác = 500',
   orgName: 'Việt Tuấn',
   // Tạo ảnh
   geminiKeyEnc: '',
@@ -531,6 +533,21 @@ async function runImageTool(u, conv, input) {
 
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
+const looseTxt = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const DEPT_MEM_LIMIT = 3000;
+function memLimitOf(u) {
+  const rows = String(settings().memoryLimits || '').split(/\n/).map((l) => /^(.+?)\s*[=:]\s*(\d+)\s*$/.exec(l.trim())).filter(Boolean).map((m) => [looseTxt(m[1]), Math.min(10000, +m[2])]);
+  const d = looseTxt(u.dept);
+  const hit = d && rows.find(([k]) => k !== 'khac' && (d === k || d.includes(k)));
+  return hit ? hit[1] : (rows.find(([k]) => k === 'khac')?.[1] ?? 500);
+}
+function deptFocus(u) {
+  const d = looseTxt(u.dept);
+  if (/kho/.test(d)) return 'mã hàng (tên gọi tắt, mã hay nhầm, vị trí để), giờ xuất/nhận hàng, điều xe và tuyến, quy trình nhập – xuất – kiểm kê của kho';
+  if (/ban hang|kinh doanh|sale/.test(d)) return 'khách hàng (hay lấy hàng gì, giá đã báo, thói quen đặt hàng, người liên hệ, hạn thanh toán quen), địa bàn, khoán, cách làm báo cáo';
+  if (/ke toan/.test(d)) return 'quy trình hạch toán, tài khoản hay dùng, cách đối chiếu (công nợ, kho, hóa đơn), mẫu báo cáo, khách/nhà cung cấp hay có vấn đề, hạn nộp';
+  return 'công việc thường làm, người liên hệ, quy trình, thói quen làm việc';
+}
 const DATA_TOOLS = [
   { name: 'tinh_toan', description: 'Tính biểu thức số học CHÍNH XÁC. Dùng cho MỌI phép cộng trừ nhân chia, %, so sánh số — không tự nhẩm. Số viết liền không dấu phân cách (1250000), thập phân dùng dấu chấm. Hàm: SUM, AVG, MIN, MAX, ROUND(x, chữ số), ABS. Có thể gửi nhiều biểu thức.',
     input_schema: { type: 'object', properties: { bieu_thuc: { type: 'array', items: { type: 'string' }, description: 'vd ["40000000+50000000", "ROUND(95000000/1500000000*100, 2)"]' } }, required: ['bieu_thuc'] } },
@@ -547,7 +564,10 @@ const DATA_TOOLS = [
       loai: { type: 'object', description: 'tùy chọn {tên chỉ tiêu: trong_ngay|thoi_diem|co_dinh|chu}: trong_ngay = phát sinh trong ngày (cộng dồn); thoi_diem = số dư tại thời điểm (không cộng); co_dinh = khoán/hạn mức/họ tên' } }, required: ['mau', 'ngay', 'so_lieu'] } },
   { name: 'xem_so_lieu', description: 'Xem sổ số liệu của người đang hỏi: lũy kế từ đầu tháng (hoặc khoảng ngày), so với ngày trước, số mới nhất của từng chỉ tiêu; kèm gợi ý điền sẵn (khoán, hạn mức, họ tên, nợ đầu ngày = nợ cuối hôm trước) cho một ngày. Dùng mỗi khi cần lũy kế, so sánh, hoặc trước khi điền báo cáo ngày.',
     input_schema: { type: 'object', properties: { mau: { type: 'string' }, tu_ngay: { type: 'string' }, den_ngay: { type: 'string' }, chi_tieu: { type: 'array', items: { type: 'string' } }, goi_y_cho_ngay: { type: 'string', description: 'dd/mm/yyyy cần điền sẵn' } } } },
-  { name: 'ghi_nho', description: 'Ghi nhớ lâu dài một thông tin về người đang hỏi để lần sau không phải hỏi lại (vd "phụ trách Nghệ An, Hà Tĩnh", "báo cáo gửi anh Tuấn lúc 17h"). Không ghi mật khẩu, số tài khoản, CCCD.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
+  { name: 'ghi_nho', description: 'Ghi nhớ lâu dài một điều ÍT THAY ĐỔI về công việc của người đang hỏi để lần sau không phải hỏi lại (vd "phụ trách Nghệ An, Hà Tĩnh", "khách Bình Minh hay lấy tủ đông 2 cánh, thanh toán cuối tháng", "mã TL-215 hay nhầm với TL-251"). Mỗi điều một câu ngắn, rõ chủ thể. KHÔNG ghi số thay đổi hằng ngày (tồn kho, công nợ, doanh số — những số đó ghi vào sổ bằng ghi_so_lieu). Không ghi mật khẩu, số tài khoản, CCCD.',
+    input_schema: { type: 'object', properties: { noi_dung: { type: 'string' }, nhan: { type: 'string', enum: NOTE_TAGS } }, required: ['noi_dung', 'nhan'] } },
+  { name: 'tim_ghi_nho', description: 'Tìm trong toàn bộ ghi nhớ của người đang hỏi và ghi nhớ chung của bộ phận (lời dặn chỉ hiện các điều dùng gần nhất). Dùng khi câu hỏi nhắc tới khách, mã hàng, xe, quy trình… mà phần ghi nhớ đang hiện không có.',
+    input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'vd "Bình Minh", "TL-215", "xe Diễn Châu"' }, nhan: { type: 'string', enum: NOTE_TAGS } }, required: ['tu_khoa'] } },
   { name: 'quen', description: 'Xóa một điều đã ghi nhớ khi người dùng bảo quên/sai.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
 ];
 function convFileRows(owner, convFiles, name, sheet) {
@@ -568,7 +588,13 @@ function runDataTool(u, convFiles, name, input) {
     case 'tinh_bang': { const t = convFileRows(u.u, convFiles, input.file, input.sheet); return { file: t.meta.name, sheet: t.sheet, ...tableCalc(t.rows, input) }; }
     case 'ghi_so_lieu': return ledger.record(u.u, { book: input.mau, day: input.ngay, values: input.so_lieu, kinds: input.loai || {} }, today);
     case 'xem_so_lieu': { const r = ledger.summary(u.u, { book: input.mau, from: input.tu_ngay, to: input.den_ngay, metrics: input.chi_tieu }, today); if (input.goi_y_cho_ngay && r.book) r.goi_y_dien_san = ledger.prefill(u.u, r.book, input.goi_y_cho_ngay, today).goi_y; return r; }
-    case 'ghi_nho': return { da_ghi: ledger.addNote(u.u, input.noi_dung).length };
+    case 'ghi_nho': { const lim = memLimitOf(u); const r = ledger.addNote(u.u, input.noi_dung, { tag: input.nhan, limit: lim }); return { da_ghi: true, so_dieu: r.notes.length, han_muc: lim, ...(r.dropped ? { da_bo_dieu_lau_khong_dung: r.dropped } : {}) }; }
+    case 'tim_ghi_nho': {
+      const own = ledger.searchNotes(u.u, input.tu_khoa, { tag: input.nhan });
+      const dk = deptKeyOf(u.dept);
+      const chung = dk ? ledger.searchNotes(dk, input.tu_khoa, { tag: input.nhan, n: 10 }) : [];
+      return { cua_nguoi_nay: own.map((n) => `[${n.tag || 'khac'}] ${n.text}`), chung_bo_phan: chung.map((n) => `[${n.tag || 'khac'}] ${n.text}`) };
+    }
     case 'quen': return { con_lai: ledger.removeNote(u.u, input.noi_dung).length };
     default: throw Error('Không có công cụ này');
   }
@@ -616,12 +642,12 @@ async function handleChat(u, body) {
   const providers = Object.keys(keys);
   const canImage = providers.length > 0 && imageCap(u) > 0;
   const tools = [...DATA_TOOLS, ...(canImage ? [imageTool(providers)] : [])];
-  const memo = ledger.context(u.u, vnDate());
+  const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
   const convFiles = conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []);
   const system = systemPrompt(u) + `
 - TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan hoặc tinh_bang; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
 - SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
-- GHI NHỚ: thông tin lâu dài về người dùng (địa bàn, kho, người nhận báo cáo, thói quen) thì ghi_nho; họ bảo sai/quên thì quen.
+- GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Với bộ phận của họ, chú ý nhớ: ${deptFocus(u)}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
 - GIÁ / TỒN KHO của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.` + (memo ? '\n' + memo : '') + (canImage
     ? `\n- Bạn TẠO ĐƯỢC ẢNH bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Sau khi tạo, chỉ cần nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
     : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.');
@@ -799,7 +825,9 @@ async function route(req, res) {
     const pick = (x) => (u.role === 'admin' && x ? String(x) : u.u);
     if (p === '/api/ledger' && m === 'GET') {
       const who = pick(url.searchParams.get('u'));
-      if (!users().some((x) => x.u === who)) return send(res, 404, { error: 'Không có tài khoản này' });
+      const allDepts = [...new Set(users().map((x) => x.dept).filter(Boolean))];
+      const dept = who.startsWith('bp@') ? allDepts.find((d) => deptKeyOf(d) === who) : null;
+      if (!dept && !users().some((x) => x.u === who)) return send(res, 404, { error: 'Không có tài khoản này' });
       const today = vnDate();
       const mq = url.searchParams.get('month');
       const month = /^\d{4}-\d{2}$/.test(mq || '') ? mq : today.slice(0, 7);
@@ -811,7 +839,13 @@ async function route(req, res) {
         days: Object.keys(b.days).filter((d) => d.startsWith(month)).sort().map((d) => ({ day: d, values: b.days[d].values, at: b.days[d].at, by: b.days[d].by })),
         summary: ledger.summary(who, { book: name, from: month + '-01', to: end }, today).chi_tieu || {},
       }));
-      return send(res, 200, { u: who, month, books, notes: data.notes || [], users: u.role === 'admin' ? users().map((x) => ({ u: x.u, name: x.name, dept: x.dept })) : undefined });
+      const owner = dept ? null : users().find((x) => x.u === who);
+      return send(res, 200, {
+        u: who, month, books, notes: data.notes || [], tags: NOTE_TAGS, dept: dept || null,
+        limit: dept ? DEPT_MEM_LIMIT : memLimitOf(owner),
+        users: u.role === 'admin' ? users().map((x) => ({ u: x.u, name: x.name, dept: x.dept })) : undefined,
+        depts: u.role === 'admin' ? allDepts.map((d) => ({ key: deptKeyOf(d), name: d })) : undefined,
+      });
     }
     if (p === '/api/ledger/day' && m === 'POST') {
       const b = await readJsonBody(req);
@@ -821,7 +855,9 @@ async function route(req, res) {
     if (p === '/api/ledger/note' && m === 'POST') {
       const b = await readJsonBody(req);
       const who = pick(b.u);
-      const notes = b.del ? ledger.removeNote(who, String(b.del)) : ledger.addNote(who, String(b.add || ''));
+      const owner = users().find((x) => x.u === who);
+      if (!owner && !(u.role === 'admin' && who.startsWith('bp@'))) return send(res, 404, { error: 'Không có tài khoản này' });
+      const notes = b.del ? ledger.removeNote(who, String(b.del)) : ledger.addNote(who, String(b.add || ''), { tag: b.tag, limit: owner ? memLimitOf(owner) : DEPT_MEM_LIMIT }).notes;
       return send(res, 200, { notes });
     }
     return send(res, 404, { error: 'Không tìm thấy' });
@@ -888,7 +924,7 @@ async function route(req, res) {
     if (p === '/api/admin/settings' && m === 'POST') {
       const b = await readJsonBody(req);
       const next = { ...s };
-      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'geminiImageModel', 'openaiImageModel']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
+      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
       for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd', 'imagesPerDay', 'imageVndGemini', 'imageVndOpenai']) if (b[k] !== undefined && b[k] !== '' && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
       if (b.imageProvider === 'gemini' || b.imageProvider === 'openai') next.imageProvider = b.imageProvider;
       if (typeof b.geminiKey === 'string' && b.geminiKey.trim()) {
