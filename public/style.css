@@ -69,6 +69,8 @@ label.check input{width:auto}
 .usage .meter.mid i{background:#c98a1b}
 .usage .meter.high i{background:var(--warn)}
 .usage-note{margin-top:4px}
+.msg-tools{display:flex;gap:12px;margin-top:2px;opacity:.55;font-size:12.5px}
+.msg.ai:hover .msg-tools{opacity:1}
 .side-shade{display:none}
 
 .chat{flex:1;display:flex;flex-direction:column;min-width:0}

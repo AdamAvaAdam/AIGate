@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
+import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 
-const VERSION = '0.3.1';
+const VERSION = '0.4.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -247,7 +248,19 @@ function extractFile(name, buf) {
   if (!kind) throw Object.assign(new Error(`Chưa hỗ trợ loại file .${ext}. Dùng Excel (.xlsx), CSV, Word (.docx), PDF hoặc ảnh.`), { code: 400 });
   let text = '';
   let note = '';
-  if (kind === 'excel') {
+  let fillable = false;
+  if (kind === 'excel' && ext === 'xlsx') {
+    // File vừa phải: gửi AI kèm địa chỉ ô + công thức để điền thẳng vào file gốc (giữ màu, công thức).
+    try {
+      const cells = readCells(buf);
+      const total = cells.reduce((a, s) => a + s.cells.length, 0);
+      if (total && total <= 20000) {
+        const t = cellsToText(cells, 8000);
+        if (t.length <= MAX_TEXT_CHARS) { text = t; fillable = true; note = `${cells.length} sheet · điền được vào file gốc`; }
+      }
+    } catch {}
+  }
+  if (kind === 'excel' && !fillable) {
     const sheets = readXlsx(buf);
     const parts = sheets.map((s) => {
       const t = rowsToText(s.rows);
@@ -266,7 +279,7 @@ function extractFile(name, buf) {
   }
   let truncated = false;
   if (text.length > MAX_TEXT_CHARS) { text = text.slice(0, MAX_TEXT_CHARS); truncated = true; }
-  return { ext, kind, text, note, truncated };
+  return { ext, kind, text, note, truncated, fillable };
 }
 
 function fileBlocks(owner, fileIds) {
@@ -282,7 +295,7 @@ function fileBlocks(owner, fileIds) {
       blocks.push({ type: 'text', text: `(File đính kèm phía trên: ${meta.name})` });
     } else {
       const text = fs.readFileSync(P('files', owner, id + '.txt'), 'utf8');
-      blocks.push({ type: 'text', text: `<file ten="${meta.name}"${meta.truncated ? ' bi_cat="co"' : ''}>\n${text}\n</file>` +
+      blocks.push({ type: 'text', text: `<file ten="${meta.name}"${meta.fillable ? ' dien_duoc_file_goc="co"' : ''}${meta.truncated ? ' bi_cat="co"' : ''}>\n${text}\n</file>` +
         (meta.truncated ? '\n(Lưu ý: file quá dài, chỉ gửi được phần đầu. Hãy nói rõ với người dùng nếu câu trả lời cần phần bị cắt.)' : '') });
     }
   }
@@ -313,6 +326,11 @@ Cách trả lời:
 {"tenFile": "Bao cao ton kho 29-11", "sheets": [{"ten": "Tong hop", "rows": [["Mã hàng", "Tên hàng", "Số lượng"], ["RT38", "Tủ lạnh ...", 12]]}]}
 \`\`\`
   Hệ thống sẽ tự đổi khối này thành file Excel cho người dùng tải. Không giải thích về khối này.
+- Khi người dùng muốn ĐIỀN SỐ VÀO MẪU / FORM đã gửi (file Excel có dien_duoc_file_goc="co"), KHÔNG tạo bảng Excel mới mà trả đúng một khối sau để hệ thống điền thẳng vào file gốc, giữ nguyên màu, khung, công thức:
+\`\`\`dienfile
+{"file": "Tên file gốc.xlsx", "tenFile": "Bao cao thu kho 02-12", "o": [{"sheet": "Tong hop", "o": "B8", "gt": 5}, {"sheet": "Tong hop", "o": "B6", "gt": "Kho Nghệ An"}]}
+\`\`\`
+  Quy tắc: "o" là địa chỉ ô theo nội dung file (cột chữ + số dòng); số để dạng số (không dấu chấm phân cách); KHÔNG điền vào ô đang có công thức (bắt đầu bằng "="), Excel sẽ tự tính; chỉ điền ô nhập liệu; ô chưa có dữ liệu thì bỏ trống, không tự bịa số 0. Ngoài khối, nói ngắn đã điền những gì và những ô còn thiếu số.
 - Khi người dùng cần BÁO CÁO / VĂN BẢN dạng file để gửi (Word, PDF, in ra), viết toàn bộ báo cáo trong đúng một khối như sau (dòng đầu sau chữ baocao là tên file; bên trong dùng Markdown: # tiêu đề, ## mục, bảng |...|, gạch đầu dòng, **đậm**; không lồng dấu \`\`\` bên trong):
 \`\`\`baocao Bao cao ton kho Nghe An 29-11
 # BÁO CÁO ...
@@ -366,9 +384,35 @@ function materializeReports(owner, text) {
   });
 }
 
+// Đổi khối ```dienfile thành bản sao file gốc đã điền số (giữ màu, khung, công thức)
+function materializeFills(owner, text, convFiles = []) {
+  return text.replace(/```dienfile\s*\n([\s\S]*?)(```|$)/g, (all, json) => {
+    try {
+      const spec = JSON.parse(json);
+      const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && m.ext === 'xlsx' && fs.existsSync(P('files', owner, m.id + '.bin')));
+      const want = String(spec.file || '').trim().toLowerCase();
+      const meta = [...metas].reverse().find((m) => m.name.toLowerCase() === want) || [...metas].reverse().find((m) => want && m.name.toLowerCase().includes(want.replace(/\.xlsx$/, ''))) || (metas.length ? metas[metas.length - 1] : null);
+      if (!meta) return '\n_(Không tìm thấy file Excel gốc trong cuộc trò chuyện để điền. Gửi lại file gốc rồi bảo AI điền lại.)_\n';
+      const edits = (spec.o || spec.cells || []).map((c) => ({ sheet: c.sheet ?? c.trang, cell: c.o ?? c.cell, value: c.gt ?? c.value }));
+      const r = fillXlsx(fs.readFileSync(P('files', owner, meta.id + '.bin')), edits);
+      const id = newId();
+      const base = String(spec.tenFile || meta.name.replace(/\.xlsx$/i, '') + ' (da dien)').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80);
+      const fname = base + '.xlsx';
+      fs.mkdirSync(P('out', owner), { recursive: true });
+      fs.writeFileSync(P('out', owner, id + '.xlsx'), r.buf);
+      writeJson(P('out', owner, id + '.json'), { name: fname, at: Date.now(), from: meta.id });
+      const formulaKept = r.skipped.filter((x) => /công thức/.test(x.why)).length;
+      const bad = r.skipped.filter((x) => !/công thức/.test(x.why));
+      return `\n[[file:${id}:${fname}]]\n_Đã điền ${r.applied.length} ô vào file gốc "${meta.name}" (giữ nguyên màu, khung, công thức${formulaKept ? `; ${formulaKept} ô công thức để Excel tự tính` : ''}).${bad.length ? ` Không điền được: ${bad.slice(0, 5).map((x) => `${x.sheet || '?'}!${x.cell || '?'} (${x.why})`).join(', ')}.` : ''}_\n`;
+    } catch (e) {
+      return '\n_(Không điền được vào file gốc: ' + String(e.message || e).slice(0, 120) + '. Bảo AI "điền lại vào file gốc".)_\n';
+    }
+  });
+}
+
 // Đổi khối ```excel thành file tải về
-function materializeExcel(owner, text) {
-  text = materializeReports(owner, text);
+function materializeExcel(owner, text, convFiles) {
+  text = materializeFills(owner, materializeReports(owner, text), convFiles);
   const files = [];
   const out = text.replace(/```excel\s*\n([\s\S]*?)```/g, (all, json) => {
     try {
@@ -571,7 +615,8 @@ async function handleChat(u, body) {
     raw += more;
   }
   raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
-  const { text: shown, files } = materializeExcel(u.u, raw);
+  const convFiles = conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []);
+  const { text: shown, files } = materializeExcel(u.u, raw, convFiles);
   const vnd = totalUsd * s.usdVnd;
   conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
   conv.updated = Date.now();
@@ -683,8 +728,9 @@ async function route(req, res) {
     } else {
       if (!info.text.trim()) return send(res, 400, { error: 'Không đọc được chữ/số nào trong file này' });
       fs.writeFileSync(path.join(dir, id + '.txt'), info.text);
+      if (info.kind === 'excel' || info.kind === 'word') fs.writeFileSync(path.join(dir, id + '.bin'), buf); // giữ file gốc để điền vào
     }
-    const meta = { id, name, ext: info.ext, kind: info.kind, size: buf.length, chars: info.text.length, truncated: info.truncated, note: info.note, at: Date.now() };
+    const meta = { id, name, ext: info.ext, kind: info.kind, size: buf.length, chars: info.text.length, truncated: info.truncated, note: info.note, fillable: !!info.fillable, at: Date.now() };
     writeJson(path.join(dir, id + '.json'), meta);
     return send(res, 200, meta);
   }

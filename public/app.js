@@ -177,6 +177,7 @@ function newChat() {
   $('#msgs').append(welcomeEl.cloneNode(true));
   bindChips();
   $$('.conv').forEach((c) => c.classList.remove('on'));
+  $('#q').value = ''; restoreDraft();
   $('#q').focus();
 }
 const welcomeEl = $('#welcome');
@@ -189,6 +190,7 @@ async function openConv(id, owner) {
   $('#msgs').innerHTML = '';
   c.msgs.forEach(renderMsg);
   $$('.conv').forEach((x) => x.classList.toggle('on', x.dataset.id === id));
+  if (!owner) { $('#q').value = ''; restoreDraft(); }
   scrollEnd();
 }
 
@@ -202,9 +204,14 @@ function renderMsg(m) {
     const q = viewOwner ? '?u=' + encodeURIComponent(viewOwner) : '';
     const imgs = (m.images || []).map((im) => `<img class="gen-img" src="/api/img/${im.id}${q}" alt="Ảnh AI tạo" loading="lazy" onclick="window.open(this.src)">` +
       `<div class="img-actions"><a href="/api/img/${im.id}${q ? q + '&' : '?'}dl=1">⬇ Tải ảnh</a><a href="/api/img/${im.id}${q}" target="_blank">Mở cỡ lớn</a></div>`).join('');
-    el.innerHTML = imgs + `<div class="bubble">${md(m.text || '')}</div>` +
+    el.innerHTML = imgs + `<div class="bubble">${md(m.text || '')}</div>` + `<div class="msg-tools"><button class="link copy-btn" title="Sao chép câu trả lời">⧉ Sao chép</button></div>` +
       `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}${m.vnd !== undefined && me?.role === 'admin' ? '≈ ' + fmtVnd(m.vnd) : ''}</div>`;
   }
+  const cb = el.querySelector('.copy-btn');
+  if (cb) cb.onclick = async () => {
+    const plain = (m.text || '').replace(/\[\[(file|doc):[a-z0-9]+:([^\]]+)\]\]/gi, '[$2]');
+    try { await navigator.clipboard.writeText(plain); cb.textContent = '✓ Đã chép'; setTimeout(() => (cb.textContent = '⧉ Sao chép'), 1500); } catch { toast('Trình duyệt chặn sao chép'); }
+  };
   $('#msgs').append(el);
   return el;
 }
@@ -250,8 +257,21 @@ const q = $('#q');
 function autoSize() { q.style.height = 'auto'; q.style.height = Math.min(200, q.scrollHeight) + 'px'; }
 q.addEventListener('input', autoSize);
 q.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#f-chat').requestSubmit(); }
+  if (e.key !== 'Enter' || e.isComposing) return;
+  if (e.altKey || e.ctrlKey || e.metaKey) {
+    // Alt+Enter / Ctrl+Enter: xuống dòng như Excel/Zalo
+    e.preventDefault();
+    const s = q.selectionStart, en = q.selectionEnd;
+    q.value = q.value.slice(0, s) + '\n' + q.value.slice(en);
+    q.selectionStart = q.selectionEnd = s + 1; autoSize(); return;
+  }
+  if (!e.shiftKey) { e.preventDefault(); $('#f-chat').requestSubmit(); }
 });
+// Giữ bản nháp đang gõ (mất mạng / lỡ tải lại trang không mất chữ)
+const DRAFT_KEY = () => 'aig-draft-' + (me?.u || '') + '-' + (convId || 'new');
+q.addEventListener('input', () => { try { localStorage.setItem(DRAFT_KEY(), q.value); } catch {} });
+function restoreDraft() { try { const v = localStorage.getItem(DRAFT_KEY()); if (v && !q.value) { q.value = v; autoSize(); } } catch {} }
+function clearDraft() { try { localStorage.removeItem(DRAFT_KEY()); } catch {} }
 $('#f-chat').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (busy) return;
@@ -267,7 +287,7 @@ $('#f-chat').addEventListener('submit', async (e) => {
   wait.className = 'msg ai';
   wait.innerHTML = '<div class="typing"><i></i><i></i><i></i></div><div class="meta">Đang đọc và trả lời… file lớn có thể mất 1–2 phút</div>';
   $('#msgs').append(wait); scrollEnd();
-  q.value = ''; autoSize();
+  q.value = ''; autoSize(); clearDraft();
   const sentPending = pending; pending = []; renderAtt();
   try {
     const wantImg = !$('#img-wrap').hidden && $('#mkimg').checked;
