@@ -37,7 +37,11 @@ function inline(s) {
     .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<i>$2</i>')
     .replace(/(^|\s)_([^_\n]+)_(?=\s|$|[.,])/g, '$1<i>$2</i>');
 }
+const b64e = (s) => btoa(unescape(encodeURIComponent(s)));
+const b64d = (s) => decodeURIComponent(escape(atob(s)));
 function md(src) {
+  // Khối đề xuất ảnh → thẻ có nút "Tạo ảnh này"
+  src = String(src).replace(/```taoanh[^\n]*\n([\s\S]*?)```/g, (a, j) => `\n[[taoanh:${b64e(j.trim())}]]\n`);
   const lines = esc(src).split('\n');
   let html = '';
   let i = 0;
@@ -47,6 +51,12 @@ function md(src) {
     if (dm) {
       const q = viewOwner ? 'u=' + encodeURIComponent(viewOwner) + '&' : '';
       html += `<div class="doc-card"><div>📄 <b>${dm[2]}</b></div><div class="row"><a class="dl" href="/api/doc/${dm[1]}?${q}" target="_blank">🖨 Mở bản in / Lưu PDF</a><a class="dl" href="/api/doc/${dm[1]}?${q}fmt=docx" download>⬇ Tải Word</a></div></div>`;
+      i++; continue;
+    }
+    const im = /^\[\[taoanh:([A-Za-z0-9+/=]+)\]\]$/.exec(l.trim());
+    if (im) {
+      let p = {}; try { p = JSON.parse(b64d(im[1])); } catch {}
+      html += `<div class="img-offer"><div><b>🖼 Đề xuất ảnh</b><span>${esc(p.tom_tat || p.mo_ta || '')}${p.ti_le ? ` · khổ ${esc(p.ti_le)}` : ''}</span></div><button class="btn primary img-go" data-p="${im[1]}">Tạo ảnh này</button></div>`;
       i++; continue;
     }
     const fm = /^\[\[file:([a-z0-9]+):(.+)\]\]$/i.exec(l.trim());
@@ -143,7 +153,7 @@ async function loadUsage() {
   try {
     const u = await api('/api/me/usage');
     $('#deep-wrap').hidden = !u.allowDeep;
-    $('#img-wrap').hidden = !u.canImage;
+    $('#img-wrap').hidden = true; // tạo ảnh bằng lời, không cần tích ô
     $('#img-left').textContent = u.canImage ? `(còn ${u.imagesLeft}/${u.imageCap} ảnh hôm nay)` : '';
     renderUsage(u);
   } catch {}
@@ -288,7 +298,7 @@ q.addEventListener('input', () => { try { localStorage.setItem(DRAFT_KEY(), q.va
 function restoreDraft() { try { const v = localStorage.getItem(DRAFT_KEY()); if (v && !q.value) { q.value = v; autoSize(); } } catch {} }
 function clearDraft() { try { localStorage.removeItem(DRAFT_KEY()); } catch {} }
 // ---------- Trả lời dạng stream: chữ hiện dần, trạng thái từng bước ----------
-const hideBlocks = (t) => t.replace(/`{1,3}[a-z]*$/, '').replace(/```(excel|baocao|dienfile)[\s\S]*?(```|$)/g, (all, kind) => `\n\n⏳ **${kind === 'baocao' ? 'Đang soạn file Word…' : kind === 'dienfile' ? 'Đang điền vào file mẫu…' : 'Đang tạo file Excel…'}**\n\n`);
+const hideBlocks = (t) => t.replace(/`{1,3}[a-z]*$/, '').replace(/```(excel|baocao|dienfile|taoanh)[\s\S]*?(```|$)/g, (all, kind, end) => kind === 'taoanh' && end ? all : `\n\n⏳ **${kind === 'baocao' ? 'Đang soạn file Word…' : kind === 'dienfile' ? 'Đang điền vào file mẫu…' : kind === 'taoanh' ? 'Đang chuẩn bị đề xuất ảnh…' : 'Đang tạo file Excel…'}**\n\n`);
 function streamUi(wait) {
   const bubble = $('.bubble', wait), st = $('.live-status', wait), tm = $('.live-time', wait);
   let text = '', raf = 0;
@@ -361,6 +371,17 @@ $('#btn-stop').onclick = async () => {
   await api('/api/chat/stop', { body: { runId } }).catch(() => {});
 };
 let currentWait = null;
+let forceImage = false;
+// Bấm "Tạo ảnh này" ở thẻ đề xuất → gửi luôn, bắt buộc dùng công cụ tạo ảnh
+$('#msgs').addEventListener('click', (e) => {
+  const b = e.target.closest('.img-go'); if (!b) return;
+  if (busy) return toast('Chờ AI trả lời xong câu đang chạy đã');
+  let p = {}; try { p = JSON.parse(b64d(b.dataset.p)); } catch {}
+  b.disabled = true; b.textContent = 'Đã gửi';
+  forceImage = true;
+  q.value = `Tạo ảnh này: ${p.tom_tat || ''}\nMô tả: ${p.mo_ta || ''}${p.ti_le ? `\nKhổ: ${p.ti_le}` : ''}`;
+  $('#f-chat').requestSubmit();
+});
 
 $('#f-chat').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -383,10 +404,9 @@ $('#f-chat').addEventListener('submit', async (e) => {
   q.value = ''; autoSize(); clearDraft();
   const sentPending = pending; pending = []; renderAtt();
   try {
-    const wantImg = !$('#img-wrap').hidden && $('#mkimg').checked;
+    const wantImg = forceImage; forceImage = false;
     if (wantImg) ui.status('Đang vẽ ảnh… thường mất 10–40 giây');
     const r = await chatStream({ runId, convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg }, ui);
-    $('#mkimg').checked = false;
     ui.stop();
     // gộp các bong bóng "Bổ sung" vào lượt hỏi (đã lưu trên máy chủ)
     const isNew = !convId;
@@ -433,9 +453,9 @@ const TAG_VI = { khach_hang: 'Khách hàng', ma_hang: 'Mã hàng', xe_giao_hang:
 const looseJs = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
 function renderNotes() {
   const q = looseJs($('#lg-q').value.trim()), tg = $('#lg-tagf').value;
-  const list = [...lgNotes].sort((a, b) => Math.max(b.used || 0, b.at || 0) - Math.max(a.used || 0, a.at || 0)).filter((n) => (!tg || (n.tag || 'khac') === tg) && (!q || looseJs(n.text).includes(q)));
+  const list = [...lgNotes].sort((a, b) => Math.max(b.used || 0, b.at || 0) - Math.max(a.used || 0, a.at || 0)).filter((n) => (!tg || (TAG_VI[n.tag] || n.tag || 'Khác') === tg) && (!q || looseJs(n.text).includes(q)));
   const shown = list.slice(0, 200);
-  $('#lg-notes').innerHTML = (shown.length ? shown.map((n) => `<li><span><span class="tag">${esc(TAG_VI[n.tag] || 'Khác')}</span> ${esc(n.text)}</span><button class="link" data-del="${esc(n.id)}" title="Xóa">✕</button></li>`).join('') : `<li class="muted"><span>${lgNotes.length ? 'Không thấy điều nào khớp.' : 'Chưa ghi nhớ gì.'}</span></li>`) + (list.length > shown.length ? `<li class="muted"><span>Còn ${list.length - shown.length} điều nữa — gõ chữ để tìm.</span></li>` : '');
+  $('#lg-notes').innerHTML = (shown.length ? shown.map((n) => `<li><span><span class="tag">${esc(TAG_VI[n.tag] || n.tag || 'Khác')}</span> ${esc(n.text)}${n.suggest ? ` <span class="muted">(AI đề xuất nhóm mới: ${esc(n.suggest)})</span>` : ''}</span><button class="link" data-del="${esc(n.id)}" title="Xóa">✕</button></li>`).join('') : `<li class="muted"><span>${lgNotes.length ? 'Không thấy điều nào khớp.' : 'Chưa ghi nhớ gì.'}</span></li>`) + (list.length > shown.length ? `<li class="muted"><span>Còn ${list.length - shown.length} điều nữa — gõ chữ để tìm.</span></li>` : '');
   $$('#lg-notes [data-del]').forEach((b) => (b.onclick = async () => { await api('/api/ledger/note', { body: { u: lgUser, del: b.dataset.del } }); loadLedger(); }));
 }
 $('#lg-q').oninput = renderNotes;
@@ -449,10 +469,10 @@ async function loadLedger() {
   sel.hidden = !r.users;
   const opt = (v, t) => `<option value="${esc(v)}"${v === r.u ? ' selected' : ''}>${esc(t)}</option>`;
   if (r.users) sel.innerHTML = `<optgroup label="Từng người">${r.users.map((x) => opt(x.u, (x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))).join('')}</optgroup>` + (r.depts?.length ? `<optgroup label="Ghi nhớ chung theo bộ phận">${r.depts.map((d) => opt(d.key, 'Chung · ' + d.name)).join('')}</optgroup>` : '');
-  const tagOpts = r.tags.map((t) => `<option value="${t}">${esc(TAG_VI[t] || t)}</option>`).join('');
+  const tagOpts = r.tags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
   const keepTag = $('#lg-tagf').value;
-  $('#lg-tagf').innerHTML = '<option value="">Mọi nhãn</option>' + tagOpts; $('#lg-tagf').value = keepTag;
-  if (!$('#f-note').tag.options.length) { $('#f-note').tag.innerHTML = tagOpts; $('#f-note').tag.value = 'khac'; }
+  $('#lg-tagf').innerHTML = '<option value="">Mọi nhóm</option>' + tagOpts; $('#lg-tagf').value = keepTag;
+  { const keep = $('#f-note').tag.value; $('#f-note').tag.innerHTML = tagOpts; $('#f-note').tag.value = r.tags.includes(keep) ? keep : 'Khác'; }
   $('#lg-notes-h').textContent = r.dept ? `Ghi nhớ chung · ${r.dept}` : 'AI đang ghi nhớ';
   $('#lg-notes-p').textContent = (r.dept ? 'Mọi người trong bộ phận này đều dùng chung. Chỉ quản trị sửa được.' : 'Những điều AI nhớ về tài khoản này để không phải hỏi lại. Bấm ✕ để xóa điều sai.') + ` Đang có ${r.notes.length.toLocaleString('vi-VN')}/${r.limit.toLocaleString('vi-VN')} điều; quá hạn mức thì điều lâu không dùng tự bỏ.`;
   lgNotes = r.notes; renderNotes();
@@ -496,7 +516,8 @@ async function loadAdmin() {
   const s = await api('/api/admin/settings');
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
-  for (const k of ['limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
+  for (const k of ['memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   $('#img-state').innerHTML = `Gemini: ${s.geminiTail ? `<b>đã có khóa …${esc(s.geminiTail)}</b>` : 'chưa có khóa'} · OpenAI: ${s.openaiTail ? `<b>đã có khóa …${esc(s.openaiTail)}</b>` : 'chưa có khóa'} · Mặc định vẽ bằng <b>${s.imageProvider === 'openai' ? 'OpenAI' : 'Gemini'}</b>, ${s.imagesPerDay} ảnh/người/ngày.`;
 }
 $('#f-key').addEventListener('submit', async (e) => {
@@ -518,7 +539,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   const f = e.target.elements;
   try {
     await api('/api/admin/settings', { body: {
-      limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,

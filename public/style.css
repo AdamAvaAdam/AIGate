@@ -121,6 +121,9 @@ label.check input{width:auto}
 .bubble td{font-variant-numeric:tabular-nums}
 .doc-card{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:12px 14px;margin:8px 0;display:flex;flex-direction:column;gap:8px}
 .doc-card .dl{margin:0}
+.img-offer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));background:color-mix(in srgb,var(--accent-soft) 55%,var(--panel));border-radius:12px;padding:12px 14px;margin:8px 0}
+.img-offer>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.img-offer span{font-size:13.5px;color:var(--muted)}
 .msg-tools{display:flex;gap:12px;margin-top:4px;opacity:0;font-size:12.5px;transition:opacity .15s}
 .msg.ai:hover .msg-tools,.msg.ai:focus-within .msg-tools{opacity:1}
 @media (hover:none){.msg-tools{opacity:.7}}

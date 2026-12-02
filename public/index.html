@@ -139,6 +139,8 @@
           <label>Giá ước tính 1 ảnh Gemini (đ)<input name="imageVndGemini" type="number" min="0"></label>
           <label>Giá ước tính 1 ảnh OpenAI (đ)<input name="imageVndOpenai" type="number" min="0"></label>
           <label class="full">Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (mỗi dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại; tối đa 10000)<textarea name="memoryLimits" rows="4"></textarea></label>
+          <label class="full">Nhóm ghi nhớ theo bộ phận (mỗi dòng "Bộ phận: nhóm (gợi ý); nhóm; …" — dòng "Chung" áp cho mọi bộ phận). AI tự xếp mỗi điều vào đúng nhóm; không hợp nhóm nào thì để "Khác" và đề xuất nhóm mới.<textarea name="memoryGroups" rows="6"></textarea></label>
+          <p class="full muted" id="mem-suggest"></p>
           <label class="full">Hướng dẫn thêm cho AI (vd mẫu báo cáo sếp hay dùng)<textarea name="extraPrompt" rows="5"></textarea></label>
           <div class="full"><button class="btn primary">Lưu cài đặt</button> <span class="muted" id="set-out"></span></div>
         </form>

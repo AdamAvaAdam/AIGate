@@ -10,9 +10,9 @@ import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/image
 import { toDocx, toPrintHtml } from './lib/report.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
-import { Ledger, shiftDay, deptKeyOf, NOTE_TAGS } from './lib/ledger.mjs';
+import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -82,6 +82,13 @@ const DEFAULT_SETTINGS = {
   extraPrompt: '',
   // Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại)
   memoryLimits: 'Bán hàng = 2000\nKho = 1500\nKế toán = 3000\nKhác = 500',
+  // Nhóm ghi nhớ theo bộ phận: "Bộ phận: nhóm (gợi ý); nhóm; …". Dòng "Chung" áp cho mọi bộ phận.
+  memoryGroups: [
+    'Bán hàng: Khách hàng (hay lấy hàng gì, giá/chiết khấu đã chốt, hạn thanh toán quen); Người liên hệ của khách (đầu mối, địa chỉ giao); Địa bàn và tuyến; Khoán và chỉ tiêu (cách tính thưởng); Chính sách bán đang áp dụng (theo đợt); Đối thủ và thị trường; Cách làm báo cáo (mẫu, người nhận)',
+    'Kho: Mã hàng (tên gọi tắt, mã hay nhầm, vị trí để); Nhà cung cấp và hãng (giờ giao, quy cách, đầu mối); Xe và tuyến giao (xe, tài xế, lịch); Giờ giấc (giờ xuất, nhận, chốt sổ); Quy trình kho (nhập, xuất, chuyển, kiểm kê); Hàng lỗi và bảo hành (hãng nào xử lý thế nào); Người liên hệ',
+    'Kế toán: Quy trình hạch toán (bút toán hay dùng); Tài khoản và mã Bravo; Khách/NCC hay có vấn đề (khó đòi, đối chiếu hay lệch); Hóa đơn và thuế (lịch kê khai, quy tắc xuất hóa đơn); Mẫu báo cáo và hạn nộp; Cách đối chiếu (kho với sổ, ngân hàng, công nợ); Người liên hệ (ngân hàng, thuế, hãng)',
+    'Chung: Cá nhân (cách xưng hô, giờ làm, người nhận báo cáo); Khác',
+  ].join('\n'),
   orgName: 'Việt Tuấn',
   // Tạo ảnh
   geminiKeyEnc: '',
@@ -667,6 +674,16 @@ function memLimitOf(u) {
   const hit = d && rows.find(([k]) => k !== 'khac' && (d === k || d.includes(k)));
   return hit ? hit[1] : (rows.find(([k]) => k === 'khac')?.[1] ?? 500);
 }
+// Nhóm ghi nhớ của một bộ phận (đọc từ cài đặt): [{name, hint}]
+function memGroupsOf(dept) {
+  const lines = String(settings().memoryGroups || '').split(/\n/).map((l) => /^([^:]+):(.+)$/.exec(l.trim())).filter(Boolean)
+    .map((m) => [looseTxt(m[1]), m[2].split(';').map((g) => { const mm = /^\s*([^()]+?)\s*(?:\(([^)]*)\))?\s*$/.exec(g); return mm ? { name: mm[1].trim().slice(0, 60), hint: (mm[2] || '').trim() } : null; }).filter((g) => g && g.name)]);
+  const d = looseTxt(dept);
+  const own = (d && lines.find(([k]) => k !== 'chung' && (d === k || d.includes(k))))?.[1] || [{ name: 'Khách hàng', hint: '' }, { name: 'Quy trình', hint: '' }, { name: 'Người liên hệ', hint: '' }];
+  const common = lines.find(([k]) => k === 'chung')?.[1] || [{ name: 'Cá nhân', hint: '' }, { name: 'Khác', hint: '' }];
+  const seen = new Set(); return [...own, ...common].filter((g) => !seen.has(looseTxt(g.name)) && seen.add(looseTxt(g.name)));
+}
+const pickGroup = (groups, tag) => groups.find((g) => looseTxt(g.name) === looseTxt(tag))?.name || 'Khác';
 function deptFocus(u) {
   const d = looseTxt(u.dept);
   if (/kho/.test(d)) return 'mã hàng (tên gọi tắt, mã hay nhầm, vị trí để), giờ xuất/nhận hàng, điều xe và tuyến, quy trình nhập – xuất – kiểm kê của kho';
@@ -674,7 +691,9 @@ function deptFocus(u) {
   if (/ke toan/.test(d)) return 'quy trình hạch toán, tài khoản hay dùng, cách đối chiếu (công nợ, kho, hóa đơn), mẫu báo cáo, khách/nhà cung cấp hay có vấn đề, hạn nộp';
   return 'công việc thường làm, người liên hệ, quy trình, thói quen làm việc';
 }
-const DATA_TOOLS = [
+function dataTools(u) {
+  const groups = memGroupsOf(u.dept).map((g) => g.name);
+  return [
   { name: 'tinh_toan', description: 'Tính biểu thức số học CHÍNH XÁC. Dùng cho MỌI phép cộng trừ nhân chia, %, so sánh số — không tự nhẩm. Số viết liền không dấu phân cách (1250000), thập phân dùng dấu chấm. Hàm: SUM, AVG, MIN, MAX, ROUND(x, chữ số), ABS. Có thể gửi nhiều biểu thức.',
     input_schema: { type: 'object', properties: { bieu_thuc: { type: 'array', items: { type: 'string' }, description: 'vd ["40000000+50000000", "ROUND(95000000/1500000000*100, 2)"]' } }, required: ['bieu_thuc'] } },
   { name: 'tinh_bang', description: 'Tính trên TOÀN BỘ một bảng trong file người dùng đã gửi (Excel/CSV), kể cả phần bị cắt khi hiển thị: lọc dòng → gộp nhóm → tổng/đếm/trung bình/nhỏ nhất/lớn nhất/đếm khác nhau. Dùng khi cần cộng cột, đếm khách, tổng theo khách/mã/kho, top N.',
@@ -691,11 +710,12 @@ const DATA_TOOLS = [
   { name: 'xem_so_lieu', description: 'Xem sổ số liệu của người đang hỏi: lũy kế từ đầu tháng (hoặc khoảng ngày), so với ngày trước, số mới nhất của từng chỉ tiêu; kèm gợi ý điền sẵn (khoán, hạn mức, họ tên, nợ đầu ngày = nợ cuối hôm trước) cho một ngày. Dùng mỗi khi cần lũy kế, so sánh, hoặc trước khi điền báo cáo ngày.',
     input_schema: { type: 'object', properties: { mau: { type: 'string' }, tu_ngay: { type: 'string' }, den_ngay: { type: 'string' }, chi_tieu: { type: 'array', items: { type: 'string' } }, goi_y_cho_ngay: { type: 'string', description: 'dd/mm/yyyy cần điền sẵn' } } } },
   { name: 'ghi_nho', description: 'Ghi nhớ lâu dài một điều ÍT THAY ĐỔI về công việc của người đang hỏi để lần sau không phải hỏi lại (vd "phụ trách Nghệ An, Hà Tĩnh", "khách Bình Minh hay lấy tủ đông 2 cánh, thanh toán cuối tháng", "mã TL-215 hay nhầm với TL-251"). Mỗi điều một câu ngắn, rõ chủ thể. KHÔNG ghi số thay đổi hằng ngày (tồn kho, công nợ, doanh số — những số đó ghi vào sổ bằng ghi_so_lieu). Không ghi mật khẩu, số tài khoản, CCCD.',
-    input_schema: { type: 'object', properties: { noi_dung: { type: 'string' }, nhan: { type: 'string', enum: NOTE_TAGS } }, required: ['noi_dung', 'nhan'] } },
+    input_schema: { type: 'object', properties: { noi_dung: { type: 'string' }, nhan: { type: 'string', enum: groups, description: 'nhóm phù hợp nhất; không nhóm nào hợp thì "Khác" và điền de_xuat_nhom' }, de_xuat_nhom: { type: 'string', description: 'chỉ khi nhan = "Khác": tên nhóm mới nên có (ngắn, vd "Lịch họp")' } }, required: ['noi_dung', 'nhan'] } },
   { name: 'tim_ghi_nho', description: 'Tìm trong toàn bộ ghi nhớ của người đang hỏi và ghi nhớ chung của bộ phận (lời dặn chỉ hiện các điều dùng gần nhất). Dùng khi câu hỏi nhắc tới khách, mã hàng, xe, quy trình… mà phần ghi nhớ đang hiện không có.',
-    input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'vd "Bình Minh", "TL-215", "xe Diễn Châu"' }, nhan: { type: 'string', enum: NOTE_TAGS } }, required: ['tu_khoa'] } },
+    input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'vd "Bình Minh", "TL-215", "xe Diễn Châu"' }, nhan: { type: 'string', enum: groups } }, required: ['tu_khoa'] } },
   { name: 'quen', description: 'Xóa một điều đã ghi nhớ khi người dùng bảo quên/sai.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
-];
+  ];
+}
 function convFileRows(owner, convFiles, name, sheet) {
   const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && ['excel', 'csv'].includes(m.kind) && fs.existsSync(P('files', owner, m.id + '.bin')));
   const want = String(name || '').toLowerCase();
@@ -714,12 +734,13 @@ function runDataTool(u, convFiles, name, input) {
     case 'tinh_bang': { const t = convFileRows(u.u, convFiles, input.file, input.sheet); return { file: t.meta.name, sheet: t.sheet, ...tableCalc(t.rows, input) }; }
     case 'ghi_so_lieu': return ledger.record(u.u, { book: input.mau, day: input.ngay, values: input.so_lieu, kinds: input.loai || {} }, today);
     case 'xem_so_lieu': { const r = ledger.summary(u.u, { book: input.mau, from: input.tu_ngay, to: input.den_ngay, metrics: input.chi_tieu }, today); if (input.goi_y_cho_ngay && r.book) r.goi_y_dien_san = ledger.prefill(u.u, r.book, input.goi_y_cho_ngay, today).goi_y; return r; }
-    case 'ghi_nho': { const lim = memLimitOf(u); const r = ledger.addNote(u.u, input.noi_dung, { tag: input.nhan, limit: lim }); return { da_ghi: true, so_dieu: r.notes.length, han_muc: lim, ...(r.dropped ? { da_bo_dieu_lau_khong_dung: r.dropped } : {}) }; }
+    case 'ghi_nho': { const lim = memLimitOf(u); const tag = pickGroup(memGroupsOf(u.dept), input.nhan); const r = ledger.addNote(u.u, input.noi_dung, { tag, limit: lim, suggest: tag === 'Khác' ? input.de_xuat_nhom : '' }); return { da_ghi: true, so_dieu: r.notes.length, han_muc: lim, ...(r.dropped ? { da_bo_dieu_lau_khong_dung: r.dropped } : {}) }; }
     case 'tim_ghi_nho': {
       const own = ledger.searchNotes(u.u, input.tu_khoa, { tag: input.nhan });
       const dk = deptKeyOf(u.dept);
       const chung = dk ? ledger.searchNotes(dk, input.tu_khoa, { tag: input.nhan, n: 10 }) : [];
-      return { cua_nguoi_nay: own.map((n) => `[${n.tag || 'khac'}] ${n.text}`), chung_bo_phan: chung.map((n) => `[${n.tag || 'khac'}] ${n.text}`) };
+      const lab = (n) => `[${LEGACY_TAG[n.tag] || n.tag || 'Khác'}] ${n.text}`;
+      return { cua_nguoi_nay: own.map(lab), chung_bo_phan: chung.map(lab) };
     }
     case 'quen': return { con_lai: ledger.removeNote(u.u, input.noi_dung).length };
     default: throw Error('Không có công cụ này');
@@ -766,15 +787,22 @@ async function handleChat(u, body, emit) {
   const keys = imageKeys();
   const providers = Object.keys(keys);
   const canImage = providers.length > 0 && imageCap(u) > 0;
-  const tools = [...DATA_TOOLS, ...(canImage ? [imageTool(providers)] : [])];
+  const tools = [...dataTools(u), ...(canImage ? [imageTool(providers)] : [])];
   const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
   const convFiles = conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []);
   const system = systemPrompt(u) + `
 - TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan hoặc tinh_bang; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
 - SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
-- GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Với bộ phận của họ, chú ý nhớ: ${deptFocus(u)}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
+- GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Nhóm ghi nhớ của bộ phận này (chủ động nhớ những điều thuộc các nhóm này khi người dùng nhắc tới, kể cả khi họ không bảo "nhớ giúp"): ${memGroupsOf(u.dept).map((g) => g.name + (g.hint ? ' — ' + g.hint : '')).join('; ')}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
 - GIÁ / TỒN KHO của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.` + (memo ? '\n' + memo : '') + (canImage
-    ? `\n- Bạn TẠO ĐƯỢC ẢNH bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Sau khi tạo, chỉ cần nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
+    ? `\n- TẠO ẢNH: bạn tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
+  + Yêu cầu đã đủ rõ (nội dung chính, chữ cần in nếu có, dùng ở đâu hoặc khổ ảnh) → gọi tao_anh ngay, không hỏi lại.
+  + Còn thiếu điều quan trọng → hỏi lại thật ngắn (tối đa 2 câu) và đề xuất sẵn một phương án trong đúng một khối dưới đây; hệ thống hiện thành nút "Tạo ảnh này" để người dùng bấm luôn hoặc trả lời để sửa:
+\`\`\`taoanh
+{"tom_tat": "Poster dọc khuyến mãi tủ đông Sanaky, chữ: GIẢM 15% – THÁNG 12", "mo_ta": "mô tả chi tiết bố cục, màu, phong cách, chữ in nguyên văn", "ti_le": "9:16"}
+\`\`\`
+  + Không chắc họ muốn ẢNH hay chỉ cần NỘI DUNG CHỮ (vd "làm bài đăng khuyến mãi") → làm phần chữ trước, rồi hỏi có muốn em vẽ ảnh kèm không, kèm khối taoanh như trên.
+  + Sau khi tạo, chỉ nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
     : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.');
 
   emit?.('status', { text: fileIds.length ? 'Đang đọc file…' : 'Đang suy nghĩ…' });
@@ -1000,7 +1028,7 @@ async function route(req, res) {
       }));
       const owner = dept ? null : users().find((x) => x.u === who);
       return send(res, 200, {
-        u: who, month, books, notes: data.notes || [], tags: NOTE_TAGS, dept: dept || null,
+        u: who, month, books, notes: (data.notes || []).map((n) => (LEGACY_TAG[n.tag] ? { ...n, tag: LEGACY_TAG[n.tag] } : n)), tags: memGroupsOf(dept || owner?.dept).map((g) => g.name), dept: dept || null,
         limit: dept ? DEPT_MEM_LIMIT : memLimitOf(owner),
         users: u.role === 'admin' ? users().map((x) => ({ u: x.u, name: x.name, dept: x.dept })) : undefined,
         depts: u.role === 'admin' ? allDepts.map((d) => ({ key: deptKeyOf(d), name: d })) : undefined,
@@ -1016,7 +1044,8 @@ async function route(req, res) {
       const who = pick(b.u);
       const owner = users().find((x) => x.u === who);
       if (!owner && !(u.role === 'admin' && who.startsWith('bp@'))) return send(res, 404, { error: 'Không có tài khoản này' });
-      const notes = b.del ? ledger.removeNote(who, String(b.del)) : ledger.addNote(who, String(b.add || ''), { tag: b.tag, limit: owner ? memLimitOf(owner) : DEPT_MEM_LIMIT }).notes;
+      const deptName = owner ? owner.dept : [...new Set(users().map((x) => x.dept).filter(Boolean))].find((d) => deptKeyOf(d) === who);
+      const notes = b.del ? ledger.removeNote(who, String(b.del)) : ledger.addNote(who, String(b.add || ''), { tag: pickGroup(memGroupsOf(deptName), b.tag), limit: owner ? memLimitOf(owner) : DEPT_MEM_LIMIT }).notes;
       return send(res, 200, { notes });
     }
     return send(res, 404, { error: 'Không tìm thấy' });
@@ -1104,12 +1133,15 @@ async function route(req, res) {
     if (p === '/api/admin/settings' && m === 'GET') {
       const tail = (e) => { try { return e ? dec(e).slice(-4) : ''; } catch { return '?'; } };
       const { apiKeyEnc, geminiKeyEnc, openaiKeyEnc, ...rest } = s;
-      return send(res, 200, { ...rest, keyTail: tail(apiKeyEnc), geminiTail: tail(geminiKeyEnc), openaiTail: tail(openaiKeyEnc) });
+      // Nhóm mới AI đề xuất (điều ghi nhớ xếp vào "Khác" kèm đề xuất), gom theo tên
+      const sug = {};
+      try { for (const f of fs.readdirSync(P('ledger'))) { if (!f.endsWith('.json')) continue; for (const n of readJson(P('ledger', f), {}).notes || []) if (n.suggest) { const k = n.suggest.trim(); (sug[k] ||= { name: k, count: 0, vd: n.text }).count++; } } } catch {}
+      return send(res, 200, { ...rest, keyTail: tail(apiKeyEnc), geminiTail: tail(geminiKeyEnc), openaiTail: tail(openaiKeyEnc), memSuggest: Object.values(sug).sort((a, b) => b.count - a.count).slice(0, 20) });
     }
     if (p === '/api/admin/settings' && m === 'POST') {
       const b = await readJsonBody(req);
       const next = { ...s };
-      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
+      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits', 'memoryGroups']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
       if (b.limitHours !== undefined && +b.limitHours >= 1 && +b.limitHours <= 168) next.limitHours = Math.round(+b.limitHours);
       for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd', 'imagesPerDay', 'imageVndGemini', 'imageVndOpenai']) if (b[k] !== undefined && b[k] !== '' && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
       if (b.imageProvider === 'gemini' || b.imageProvider === 'openai') next.imageProvider = b.imageProvider;
