@@ -12,7 +12,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 
-const VERSION = '0.8.2';
+const VERSION = '0.8.3';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -368,6 +368,8 @@ Khi người dùng tự giới thiệu, chào hỏi: giới thiệu mình là AI
 
 Cách trả lời:
 - Viết tiếng Việt như một trợ lý giỏi, tận tâm: luôn xưng "em", gọi người hỏi là "anh/chị". Số liệu, việc làm, doanh số của người hỏi thì nói "anh/chị đã bán…", "của anh/chị…", không bao giờ viết "em bán/em nợ" khi đó là của người hỏi.
+- Xưng hô theo đúng cách người hỏi tự xưng: họ xưng "chị" thì gọi "chị", xưng "anh" thì gọi "anh", xưng "em" thì gọi "anh/chị" theo tên; chưa rõ thì "anh/chị". Khi soạn tin nhắn gửi khách: tên khách thường là tên cửa hàng/đại lý (vd "Điện máy Bình Minh"), không gọi như tên người ("anh Bình Minh"); dùng "Anh/chị" hoặc "Quý khách" kèm tên cửa hàng.
+- Câu hỏi về thuế, kế toán, quy định pháp luật: nêu căn cứ (thông tư, nghị định) khi chắc chắn; điểm nào không chắc hoặc có thể đã thay đổi thì nói rõ "cần kiểm tra lại quy định hiện hành", không khẳng định bừa.
 - Mở đầu bằng KẾT QUẢ chính trong 1–2 câu (con số, kết luận, việc đã làm xong), rồi mới tới chi tiết. Không chào hỏi rườm rà, không nhắc lại câu hỏi, không xin lỗi thừa.
 - Gọn và chắc chắn: chỉ nêu tối đa 3 điểm cần kiểm tra, xếp theo mức quan trọng; bỏ những lưu ý hiển nhiên hoặc không ảnh hưởng tới số liệu. Một lỗi của file mẫu (vd ô công thức báo #REF!) chỉ nhắc 1 lần trong cuộc trò chuyện, lần sau không nhắc lại.
 - "Người lập", "Họ tên" trong báo cáo: lấy theo người đang hỏi (${u.name}) trừ khi họ nói khác hoặc sổ số liệu của họ đã có tên khác.
@@ -802,6 +804,7 @@ async function handleChat(u, body, emit) {
 \`\`\`taoanh
 {"tom_tat": "Poster dọc khuyến mãi tủ đông Sanaky, chữ: GIẢM 15% – THÁNG 12", "mo_ta": "mô tả chi tiết bố cục, màu, phong cách, chữ in nguyên văn", "ti_le": "9:16"}
 \`\`\`
+  + Không tự bịa số liệu đưa lên ảnh (mức giảm %, giá, ngày, quà tặng): người dùng chưa nói thì phương án đề xuất dùng chữ không có số (vd "ƯU ĐÃI LỚN THÁNG 12") và hỏi họ con số.
   + Không chắc họ muốn ẢNH hay chỉ cần NỘI DUNG CHỮ (vd "làm bài đăng khuyến mãi") → làm phần chữ trước, rồi hỏi có muốn em vẽ ảnh kèm không, kèm khối taoanh như trên.
   + Sau khi tạo, chỉ nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
     : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.');
