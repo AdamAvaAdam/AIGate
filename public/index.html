@@ -150,7 +150,26 @@
         </form>
       </div>
       <div id="t-users" class="tab card hidden">
-        <h2>Thêm / sửa tài khoản</h2>
+        <h2>Danh sách tài khoản</h2>
+        <p class="muted">Sửa thẳng trong bảng (ô đã sửa tô vàng), rồi bấm <b>Lưu thay đổi</b> một lần cho tất cả. Muốn đặt cùng một giá trị cho nhiều người: tick các dòng → điền ở thanh dưới → <b>Áp cho dòng đã chọn</b>.</p>
+        <div class="bulk-bar">
+          <b id="bulk-count">Chưa chọn dòng nào</b>
+          <input id="bk-dept" list="depts" placeholder="Bộ phận">
+          <input id="bk-vnd" placeholder="Hạn mức đ/ngày (gõ md = mặc định)">
+          <input id="bk-img" placeholder="Ảnh/ngày (md = mặc định)">
+          <select id="bk-deep"><option value="">Phân tích kỹ: giữ nguyên</option><option value="1">Phân tích kỹ: Có</option><option value="0">Phân tích kỹ: Không</option></select>
+          <button class="btn" type="button" id="bk-apply">Áp cho dòng đã chọn</button>
+        </div>
+        <div class="tblwrap"><table class="tbl utbl" id="tbl-users"></table></div>
+        <div class="row"><button class="btn primary" type="button" id="btn-users-save" disabled>Lưu thay đổi</button><button class="btn" type="button" id="btn-users-undo">Bỏ thay đổi</button><span class="muted" id="users-save-out"></span></div>
+
+        <h2>Thêm nhiều tài khoản</h2>
+        <p class="muted">Dán từ Excel, mỗi dòng một người: <b>Tên đăng nhập | Họ tên | Bộ phận | Mật khẩu</b>. Bỏ trống mật khẩu thì máy tự tạo và hiện ra bên dưới để anh gửi cho từng người.</p>
+        <textarea id="bulk-new" rows="6" placeholder="kho.nghean&#9;Nguyễn Văn A&#9;Kho&#10;bh.hatinh&#9;Trần Thị B&#9;Bán hàng"></textarea>
+        <div class="row"><button class="btn primary" type="button" id="btn-bulk-new">Tạo các tài khoản</button><span class="muted" id="bulk-new-out"></span></div>
+        <pre id="bulk-new-pw" class="log" hidden></pre>
+
+        <h2>Thêm / sửa một tài khoản (đổi mật khẩu)</h2>
         <form id="f-user" class="grid">
           <label>Tên đăng nhập<input name="u" required autocapitalize="none" placeholder="vd: kho.nghean, ketoan.lan"></label>
           <label>Họ tên<input name="name"></label>
@@ -162,8 +181,6 @@
           <label class="check"><input type="checkbox" name="allowDeep"> Được dùng "Phân tích kỹ"</label>
           <div class="full"><button class="btn primary">Lưu tài khoản</button> <span class="muted" id="user-out"></span></div>
         </form>
-        <h2>Danh sách</h2>
-        <table class="tbl" id="tbl-users"></table>
       </div>
       <div id="t-sys" class="tab card hidden">
         <h2>Tình trạng máy chủ</h2>

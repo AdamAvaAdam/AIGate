@@ -12,7 +12,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, NOTE_TAGS } from './lib/ledger.mjs';
 
-const VERSION = '0.5.2';
+const VERSION = '0.5.3';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -531,6 +531,39 @@ async function runImageTool(u, conv, input) {
   }
 }
 
+// ---------- Sửa tài khoản (dùng chung cho sửa một và sửa nhiều) ----------
+const genPw = () => { const a = 'abcdefghjkmnpqrstuvwxyz'; let s = ''; for (let i = 0; i < 4; i++) s += a[crypto.randomInt(a.length)]; return s + String(crypto.randomInt(10000)).padStart(4, '0'); };
+function applyUserEdit(all, b, me) {
+  const uname = String(b.u || '').trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw Error('Tên đăng nhập 3–30 ký tự, không dấu, không cách');
+  let x = all.find((y) => y.u === uname);
+  let created = false;
+  if (!x) {
+    if (String(b.pw || '').length < 8) throw Error('Tài khoản mới cần mật khẩu tối thiểu 8 ký tự');
+    x = { u: uname, role: 'user', created: Date.now() };
+    all.push(x); created = true;
+  }
+  if (b.name !== undefined) x.name = String(b.name).trim().slice(0, 60) || uname;
+  if (b.dept !== undefined) x.dept = String(b.dept).trim().slice(0, 60);
+  if (!x.name) x.name = uname;
+  if (b.pw) { if (String(b.pw).length < 8) throw Error('Mật khẩu tối thiểu 8 ký tự'); Object.assign(x, hashPw(String(b.pw))); }
+  if (b.active !== undefined) {
+    if (x.u === me.u && !b.active) throw Error('Không tự khóa chính mình');
+    x.active = !!b.active;
+  }
+  if (b.allowDeep !== undefined) x.allowDeep = !!b.allowDeep;
+  if (b.imagesPerDay !== undefined) x.imagesPerDay = b.imagesPerDay === null || b.imagesPerDay === '' ? null : Math.max(0, Math.floor(+b.imagesPerDay || 0));
+  if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
+  if (b.role && ['admin', 'user'].includes(b.role) && x.u !== me.u) x.role = b.role;
+  return { x, created, pwChanged: !!b.pw };
+}
+function dropSessionsAfterEdit(list, meU) {
+  const kick = new Set(list.filter((r) => r.x.u !== meU && (r.x.active === false || (r.pwChanged && !r.created))).map((r) => r.x.u));
+  if (!kick.size) return;
+  for (const [k, v] of sessions) if (kick.has(v.u)) sessions.delete(k);
+  saveSessions();
+}
+
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
 const looseTxt = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -975,29 +1008,28 @@ async function route(req, res) {
     if (p === '/api/admin/users' && m === 'POST') {
       const b = await readJsonBody(req);
       const all = users();
-      const uname = String(b.u || '').trim().toLowerCase();
-      if (!/^[a-z0-9._-]{3,30}$/.test(uname)) return send(res, 400, { error: 'Tên đăng nhập 3–30 ký tự, không dấu, không cách' });
-      let x = all.find((y) => y.u === uname);
-      if (!x) {
-        if (String(b.pw || '').length < 8) return send(res, 400, { error: 'Mật khẩu tối thiểu 8 ký tự' });
-        x = { u: uname, role: 'user', created: Date.now() };
-        all.push(x);
-      }
-      if (b.name !== undefined) x.name = String(b.name).slice(0, 60) || uname;
-      if (b.dept !== undefined) x.dept = String(b.dept).trim().slice(0, 60);
-      if (!x.name) x.name = uname;
-      if (b.pw) { if (String(b.pw).length < 8) return send(res, 400, { error: 'Mật khẩu tối thiểu 8 ký tự' }); Object.assign(x, hashPw(String(b.pw))); }
-      if (b.active !== undefined) {
-        if (x.u === u.u && !b.active) return send(res, 400, { error: 'Không tự khóa chính mình' });
-        x.active = !!b.active;
-      }
-      if (b.allowDeep !== undefined) x.allowDeep = !!b.allowDeep;
-      if (b.imagesPerDay !== undefined) x.imagesPerDay = b.imagesPerDay === null || b.imagesPerDay === '' ? null : Math.max(0, Math.floor(+b.imagesPerDay || 0));
-      if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
-      if (b.role && ['admin', 'user'].includes(b.role) && x.u !== u.u) x.role = b.role;
+      let r;
+      try { r = applyUserEdit(all, b, u); } catch (e) { return send(res, 400, { error: e.message }); }
       saveUsers(all);
-      if (x.active === false || b.pw) { for (const [k, v] of sessions) if (v.u === x.u && x.u !== u.u) sessions.delete(k); saveSessions(); }
-      return send(res, 200, { ok: true, user: publicUser(x) });
+      dropSessionsAfterEdit([r], u.u);
+      return send(res, 200, { ok: true, user: publicUser(r.x) });
+    }
+    // Sửa / thêm nhiều tài khoản một lần: kiểm tra hết rồi mới lưu (một dòng lỗi thì không lưu dòng nào)
+    if (p === '/api/admin/users/bulk' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const items = Array.isArray(b.items) ? b.items : [];
+      if (!items.length) return send(res, 400, { error: 'Không có dòng nào' });
+      if (items.length > 300) return send(res, 400, { error: 'Tối đa 300 dòng mỗi lần' });
+      const all = users();
+      const done = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = { ...items[i] };
+        if (it.createIfMissing && !all.some((y) => y.u === String(it.u || '').trim().toLowerCase()) && !it.pw) it.pw = genPw();
+        try { done.push({ ...applyUserEdit(all, it, u), pw: it.createIfMissing ? it.pw : undefined }); } catch (e) { return send(res, 400, { error: `Dòng ${i + 1} (${it.u || 'trống'}): ${e.message}` }); }
+      }
+      saveUsers(all);
+      dropSessionsAfterEdit(done, u.u);
+      return send(res, 200, { ok: true, saved: done.length, created: done.filter((d) => d.created).map((d) => ({ u: d.x.u, name: d.x.name, pw: d.pw })) });
     }
     if (p === '/api/admin/diag' && m === 'GET') {
       let log = '';

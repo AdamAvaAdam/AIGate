@@ -433,15 +433,106 @@ $('#f-set').addEventListener('submit', async (e) => {
 });
 
 let usersCache = [];
+const uDraft = {}; // u → {trường: giá trị mới}
+const U_FIELDS = ['name', 'dept', 'dailyVnd', 'imagesPerDay', 'allowDeep'];
+const uOrig = (u, k) => { const x = usersCache.find((y) => y.u === u); const v = x?.[k]; return k === 'allowDeep' ? !!v : v === null || v === undefined ? '' : String(v); };
 async function loadUsers() {
   usersCache = await api('/api/admin/users');
-  $('#tbl-users').innerHTML = '<tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức/ngày</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
-    usersCache.map((u) => `<tr><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td><td>${esc(u.name)}</td><td>${esc(u.dept || '')}</td>` +
-      `<td>${u.dailyVnd === null ? '<span class="muted">mặc định</span>' : fmtVnd(u.dailyVnd)}</td><td>${u.imagesPerDay === null ? '<span class="muted">mặc định</span>' : u.imagesPerDay === 0 ? 'Tắt' : u.imagesPerDay}</td><td>${u.allowDeep ? 'Có' : '—'}</td>` +
-      `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
-      `<td><button class="link" data-act="edit" data-u="${esc(u.u)}">Sửa</button><button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` +
-      `${u.role !== 'admin' ? `<button class="link" data-act="toggle" data-u="${esc(u.u)}">${u.active ? 'Khóa' : 'Mở khóa'}</button>` : ''}</td></tr>`).join('');
+  for (const k of Object.keys(uDraft)) delete uDraft[k];
+  renderUsers();
 }
+function renderUsers() {
+  const val = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? uDraft[u.u][k] : uOrig(u.u, k));
+  const chg = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? ' class="chg"' : '');
+  $('#tbl-users').innerHTML = '<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức đ/ngày</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
+    usersCache.map((u) => `<tr data-u="${esc(u.u)}"><td><input type="checkbox" class="u-sel"></td><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td>` +
+      `<td${chg(u, 'name')}><input data-k="name" value="${esc(val(u, 'name'))}"></td>` +
+      `<td${chg(u, 'dept')}><input data-k="dept" list="depts" value="${esc(val(u, 'dept'))}" placeholder="— chưa có —"></td>` +
+      `<td${chg(u, 'dailyVnd')}><input data-k="dailyVnd" inputmode="numeric" value="${esc(val(u, 'dailyVnd'))}" placeholder="mặc định"></td>` +
+      `<td${chg(u, 'imagesPerDay')}><input data-k="imagesPerDay" inputmode="numeric" value="${esc(val(u, 'imagesPerDay'))}" placeholder="mặc định"></td>` +
+      `<td${chg(u, 'allowDeep')}><input type="checkbox" data-k="allowDeep"${val(u, 'allowDeep') ? ' checked' : ''}></td>` +
+      `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
+      `<td><button class="link" data-act="edit" data-u="${esc(u.u)}">Đổi mật khẩu</button><button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` +
+      `${u.role !== 'admin' ? `<button class="link" data-act="toggle" data-u="${esc(u.u)}">${u.active ? 'Khóa' : 'Mở khóa'}</button>` : ''}</td></tr>`).join('');
+  updateUsersBar();
+}
+function setDraft(u, k, v) {
+  const norm = k === 'allowDeep' ? !!v : String(v ?? '').trim();
+  uDraft[u] ||= {};
+  if (norm === uOrig(u, k)) delete uDraft[u][k]; else uDraft[u][k] = norm;
+  if (!Object.keys(uDraft[u]).length) delete uDraft[u];
+}
+function updateUsersBar() {
+  const n = Object.values(uDraft).reduce((a, d) => a + Object.keys(d).length, 0);
+  const people = Object.keys(uDraft).length;
+  $('#btn-users-save').disabled = !n;
+  $('#btn-users-save').textContent = n ? `Lưu thay đổi (${people} người)` : 'Lưu thay đổi';
+  const sel = $$('#tbl-users .u-sel:checked').length;
+  $('#bulk-count').textContent = sel ? `Đã chọn ${sel} dòng` : 'Chưa chọn dòng nào';
+  $$('#tbl-users tr[data-u]').forEach((tr) => tr.classList.toggle('sel', $('.u-sel', tr).checked));
+}
+$('#tbl-users').addEventListener('input', (e) => {
+  const inp = e.target.closest('input[data-k]'); if (!inp) return;
+  const u = inp.closest('tr').dataset.u;
+  setDraft(u, inp.dataset.k, inp.type === 'checkbox' ? inp.checked : inp.value);
+  inp.closest('td').classList.toggle('chg', !!(uDraft[u] && inp.dataset.k in uDraft[u]));
+  updateUsersBar();
+});
+$('#tbl-users').addEventListener('change', (e) => {
+  if (e.target.id === 'u-all') $$('#tbl-users .u-sel').forEach((c) => (c.checked = e.target.checked));
+  if (e.target.id === 'u-all' || e.target.classList.contains('u-sel')) updateUsersBar();
+});
+$('#bk-apply').onclick = () => {
+  const rows = $$('#tbl-users tr[data-u]').filter((tr) => $('.u-sel', tr).checked).map((tr) => tr.dataset.u);
+  if (!rows.length) return toast('Tick chọn các dòng cần áp trước');
+  const num = (v) => { v = v.trim(); if (!v) return undefined; if (/^(md|mặc định|mac dinh)$/i.test(v)) return ''; const n = +v.replace(/[.\s,đ]/g, ''); return isFinite(n) && n >= 0 ? String(n) : NaN; };
+  const dept = $('#bk-dept').value.trim(), vnd = num($('#bk-vnd').value), img = num($('#bk-img').value), deep = $('#bk-deep').value;
+  if (Number.isNaN(vnd) || Number.isNaN(img)) return toast('Hạn mức / ảnh phải là số, hoặc gõ md = mặc định');
+  if (!dept && vnd === undefined && img === undefined && !deep) return toast('Điền ít nhất một ô ở thanh áp hàng loạt');
+  for (const u of rows) {
+    if (dept) setDraft(u, 'dept', dept);
+    if (vnd !== undefined) setDraft(u, 'dailyVnd', vnd);
+    if (img !== undefined) setDraft(u, 'imagesPerDay', img);
+    if (deep) setDraft(u, 'allowDeep', deep === '1');
+  }
+  const checked = new Set(rows);
+  renderUsers();
+  $$('#tbl-users tr[data-u]').forEach((tr) => { if (checked.has(tr.dataset.u)) $('.u-sel', tr).checked = true; });
+  updateUsersBar();
+  toast(`Đã áp cho ${rows.length} dòng — nhớ bấm Lưu thay đổi`);
+};
+$('#btn-users-undo').onclick = () => { for (const k of Object.keys(uDraft)) delete uDraft[k]; renderUsers(); };
+$('#btn-users-save').onclick = async () => {
+  const items = Object.entries(uDraft).map(([u, d]) => {
+    const it = { u };
+    for (const [k, v] of Object.entries(d)) it[k] = k === 'allowDeep' ? v : (k === 'dailyVnd' || k === 'imagesPerDay') ? (v === '' ? null : +v) : v;
+    return it;
+  });
+  const bad = items.find((it) => ['dailyVnd', 'imagesPerDay'].some((k) => it[k] !== undefined && it[k] !== null && !(it[k] >= 0)));
+  if (bad) return toast(`${bad.u}: hạn mức / ảnh phải là số (để trống = mặc định)`);
+  $('#btn-users-save').disabled = true;
+  try {
+    const r = await api('/api/admin/users/bulk', { body: { items } });
+    $('#users-save-out').textContent = `Đã lưu ${r.saved} tài khoản`;
+    setTimeout(() => ($('#users-save-out').textContent = ''), 3000);
+    await loadUsers();
+  } catch (err) { toast(err.message); updateUsersBar(); }
+};
+$('#btn-bulk-new').onclick = async () => {
+  const lines = $('#bulk-new').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return toast('Dán danh sách vào ô trước');
+  const items = lines.map((l) => { const c = (l.includes('\t') ? l.split('\t') : l.split(/[;,]/)).map((x) => x.trim()); return { u: c[0], name: c[1] || '', dept: c[2] || '', ...(c[3] ? { pw: c[3] } : {}), createIfMissing: true }; });
+  const exist = items.filter((it) => usersCache.some((x) => x.u === it.u.toLowerCase()));
+  if (exist.length && !confirm(`${exist.map((x) => x.u).join(', ')} đã có — sẽ cập nhật họ tên/bộ phận${exist.some((x) => x.pw) ? ' và mật khẩu' : ''} của những người này. Tiếp tục?`)) return;
+  try {
+    const r = await api('/api/admin/users/bulk', { body: { items } });
+    $('#bulk-new-out').textContent = `Đã tạo ${r.created.length}, cập nhật ${r.saved - r.created.length}`;
+    const out = $('#bulk-new-pw');
+    if (r.created.length) { out.hidden = false; out.textContent = 'Gửi riêng cho từng người (chỉ hiện một lần):\n' + r.created.map((c) => `${c.name}: tên đăng nhập ${c.u} · mật khẩu ${c.pw}`).join('\n'); }
+    $('#bulk-new').value = '';
+    loadUsers();
+  } catch (err) { $('#bulk-new-out').textContent = err.message; }
+};
 $('#tbl-users').addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
@@ -449,7 +540,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
   if (b.dataset.act === 'edit') {
     const f = $('#f-user').elements;
     f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep;
-    f.u.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    f.pw.scrollIntoView({ behavior: 'smooth', block: 'center' }); f.pw.focus();
   } else if (b.dataset.act === 'toggle') {
     await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
     loadUsers();
