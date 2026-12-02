@@ -12,7 +12,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -179,7 +179,8 @@ function cookies(req) {
   return o;
 }
 function currentUser(req) {
-  const t = cookies(req).aig;
+  const auth = /^Bearer ([A-Za-z0-9_-]{20,})$/.exec(req.headers.authorization || '');
+  const t = auth ? auth[1] : cookies(req).aig;
   if (!t) return null;
   const s = sessions.get(t);
   if (!s || s.exp < Date.now()) return null;
@@ -1215,6 +1216,16 @@ async function route(req, res) {
       saveUsers(all);
       dropSessionsAfterEdit(done, u.u);
       return send(res, 200, { ok: true, saved: done.length, created: done.filter((d) => d.created).map((d) => ({ u: d.x.u, name: d.x.name, pw: d.pw })) });
+    }
+    // Quản trị dùng thử với tư cách một nhân viên (phiên 2 giờ, trả mã để gửi kèm header Authorization; không đổi phiên của quản trị)
+    if (p === '/api/admin/as' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const x = users().find((y) => y.u === String(b.u || '') && y.active !== false);
+      if (!x || x.role === 'admin') return send(res, 400, { error: 'Chỉ dùng thử được với tài khoản nhân viên đang mở' });
+      const t = crypto.randomBytes(24).toString('base64url');
+      sessions.set(t, { u: x.u, exp: Date.now() + 2 * 3600000 }); saveSessions();
+      logErr('as', `${u.u} dùng thử với tư cách ${x.u}`);
+      return send(res, 200, { token: t, user: publicUser(x) });
     }
     if (p === '/api/admin/diag' && m === 'GET') {
       let log = '';

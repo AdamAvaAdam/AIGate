@@ -42,6 +42,12 @@ try {
   const k = list.find((x) => x.u === 'kho.nghean');
   assert.equal(k.dailyVnd, 15000); assert.equal(k.imagesPerDay, 0); assert.equal(k.allowDeep, true);
   assert.equal((await call('/api/me/usage')).status, 200, 'quản trị vẫn đăng nhập');
+  const as = await call('/api/admin/as', { u: 'kho.nghean' }); assert.equal(as.status, 200);
+  const me2 = await (await fetch('http://127.0.0.1:5694/api/state', { headers: { authorization: 'Bearer ' + as.j.token } })).json();
+  assert.equal(me2.user.u, 'kho.nghean');
+  assert.equal((await call('/api/admin/users')).status, 200, 'phiên quản trị không đổi');
+  assert.equal((await call('/api/admin/as', { u: 'dung' })).status, 400);
+  console.log('✓ quản trị dùng thử với tư cách nhân viên (không đổi phiên quản trị)');
   r = await call('/api/login', { u: 'kho.nghean', pw: genPw }); assert.equal(r.status, 200);
   console.log('✓ sửa nhiều tài khoản một lần, mật khẩu tự sinh đăng nhập được');
 } finally { srv.kill(); }
