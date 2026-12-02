@@ -12,7 +12,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, NOTE_TAGS } from './lib/ledger.mjs';
 
-const VERSION = '0.5.3';
+const VERSION = '0.6.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -76,7 +76,8 @@ const DEFAULT_SETTINGS = {
     'claude-sonnet-5-5': { in: 2, out: 10 },
   },
   usdVnd: 26500,
-  defaultDailyVnd: 20000,
+  defaultDailyVnd: 20000, // hạn mức tiền mỗi chu kỳ
+  limitHours: 5, // chu kỳ hạn mức (giờ, tính lùi từ hiện tại)
   monthlyVnd: 1000000,
   extraPrompt: '',
   // Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại)
@@ -183,17 +184,27 @@ const clientIp = (req) => (req.headers['x-forwarded-for'] || req.socket.remoteAd
 const newId = () => Date.now().toString(36) + crypto.randomBytes(5).toString('hex');
 const safeId = (s) => /^[a-z0-9]{6,40}$/i.test(s || '');
 const vnDate = (d = new Date()) => new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10);
-// Nhân viên chỉ thấy % hạn mức ngày, không thấy số tiền (quản trị thấy cả tiền).
+// Hạn mức theo CHU KỲ GIỜ (cuộn): tiền đã dùng trong N giờ gần nhất ≤ hạn mức. Nhân viên chỉ thấy %, không thấy tiền.
 const dailyCapOf = (u) => u.dailyVnd ?? settings().defaultDailyVnd;
-const usedTodayOf = (u) => spentVnd((x) => x.u === u.u && x.day === vnDate());
-function usageView(u, used = usedTodayOf(u)) {
+const hoursOf = (u) => Math.max(1, Math.min(168, +(u.limitHours ?? settings().limitHours ?? 24) || 24));
+const hhmm = (ms) => { const d = new Date(ms + 7 * 3600000).toISOString(); return d.slice(0, 10) === vnDate() ? d.slice(11, 16) : `${d.slice(11, 16)} ngày ${d.slice(8, 10)}/${d.slice(5, 7)}`; };
+function windowUse(u, lines = usageLines()) {
+  const h = hoursOf(u), from = Date.now() - h * 3600000;
+  const mine = lines.filter((x) => x.u === u.u && (x.at || 0) >= from && x.vnd).sort((a, b) => a.at - b.at);
+  const used = mine.reduce((s, x) => s + x.vnd, 0);
   const cap = dailyCapOf(u);
-  const v = { limited: cap > 0, usedPct: cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : null };
-  if (u.role === 'admin') Object.assign(v, { usedToday: Math.round(used), dailyCap: cap });
+  let resetAt = null; // lúc dùng tiếp được (khoản cũ trôi ra khỏi chu kỳ)
+  if (cap > 0 && used >= cap * 0.9) { let left = used; for (const x of mine) { left -= x.vnd; if (left < cap * 0.9) { resetAt = x.at + h * 3600000; break; } } }
+  return { used, cap, hours: h, resetAt };
+}
+function usageView(u) {
+  const w = windowUse(u);
+  const v = { limited: w.cap > 0, usedPct: w.cap > 0 ? Math.min(100, Math.round((w.used / w.cap) * 100)) : null, hours: w.hours, resetAt: w.resetAt ? hhmm(w.resetAt) : null };
+  if (u.role === 'admin') Object.assign(v, { used: Math.round(w.used), cap: w.cap });
   return v;
 }
 const hideMoney = (u, msg) => (u.role === 'admin' ? msg : (({ vnd, ...x }) => x)(msg));
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -350,7 +361,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 240000);
+  const timer = setTimeout(() => ctrl.abort(), 600000);
   try {
     const r = await fetch(process.env.ANTHROPIC_URL || 'https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -554,6 +565,7 @@ function applyUserEdit(all, b, me) {
   if (b.allowDeep !== undefined) x.allowDeep = !!b.allowDeep;
   if (b.imagesPerDay !== undefined) x.imagesPerDay = b.imagesPerDay === null || b.imagesPerDay === '' ? null : Math.max(0, Math.floor(+b.imagesPerDay || 0));
   if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
+  if (b.limitHours !== undefined) x.limitHours = b.limitHours === null || b.limitHours === '' ? null : Math.max(1, Math.min(168, Math.round(+b.limitHours || 1)));
   if (b.role && ['admin', 'user'].includes(b.role) && x.u !== me.u) x.role = b.role;
   return { x, created, pwChanged: !!b.pw };
 }
@@ -643,9 +655,8 @@ async function handleChat(u, body) {
 
   // Hạn mức
   const today = vnDate();
-  const dailyCap = u.dailyVnd ?? s.defaultDailyVnd;
-  const usedToday = spentVnd((x) => x.u === u.u && x.day === today);
-  if (dailyCap > 0 && usedToday >= dailyCap) throw Object.assign(new Error(u.role === 'admin' ? 'Hôm nay đã dùng hết 100% lượt AI trong ngày. Xem chi tiết hoặc nâng hạn mức ở Quản trị → Chi phí / Tài khoản.' : 'Hôm nay anh/chị đã dùng hết 100% lượt AI trong ngày. Mai dùng tiếp, hoặc nhờ quản trị nâng hạn mức.'), { code: 429 });
+  const win = windowUse(u);
+  if (win.cap > 0 && win.used >= win.cap) throw Object.assign(new Error(`Đã dùng hết 100% lượt AI trong chu kỳ ${win.hours} giờ.${win.resetAt ? ` Dùng tiếp được từ ${hhmm(win.resetAt)}.` : ''}${u.role === 'admin' ? ' (Nâng hạn mức ở Quản trị → Tài khoản.)' : ' Cần gấp thì nhờ quản trị nâng hạn mức.'}`), { code: 429 });
   const month = today.slice(0, 7);
   if (s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(month)) >= s.monthlyVnd) {
     throw Object.assign(new Error('Cổng đã dùng hết ngân sách tháng này. Báo quản trị.'), { code: 429 });
@@ -693,7 +704,7 @@ async function handleChat(u, body) {
   let imageVnd = 0;
   for (let step = 0; step < 8; step++) {
     j = await callClaude({
-      model, system, messages, maxTokens: deep ? 16000 : 12000, tools,
+      model, system, messages, maxTokens: deep ? 64000 : 32000, tools,
       toolChoice: tools && body.image && step === 0 ? { type: 'tool', name: 'tao_anh' } : undefined,
     });
     totalUsd += costUsd(model, j.usage || {});
@@ -724,10 +735,10 @@ async function handleChat(u, body) {
   }
   let raw = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
   // Câu trả lời bị cắt vì quá dài → tự xin viết tiếp (tối đa 4 lần), nối lại thành một
-  for (let k = 0; k < 4 && j.stop_reason === 'max_tokens'; k++) {
+  for (let k = 0; k < 6 && j.stop_reason === 'max_tokens'; k++) {
     messages.push({ role: 'assistant', content: raw || '...' });
     messages.push({ role: 'user', content: 'Câu trả lời vừa bị cắt vì quá dài. Hãy viết TIẾP từ đúng chữ cuối cùng ở trên (kể cả khi đang ở giữa một câu, một dòng bảng hay một khối ```), không lặp lại, không chào hỏi, không giải thích.' });
-    j = await callClaude({ model, system, messages, maxTokens: deep ? 16000 : 12000, tools });
+    j = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools });
     totalUsd += costUsd(model, j.usage || {});
     for (const kk of Object.keys(usageSum)) usageSum[kk] += j.usage?.[kk] || 0;
     const more = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
@@ -742,7 +753,7 @@ async function handleChat(u, body) {
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
     at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...usageSum, usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
-  return { convId: conv.id, title: conv.title, message: hideMoney(u, conv.msgs[conv.msgs.length - 1]), usage: usageView(u, usedToday + vnd + imageVnd) };
+  return { convId: conv.id, title: conv.title, message: hideMoney(u, conv.msgs[conv.msgs.length - 1]), usage: usageView(u) };
 }
 
 // ---------- Định tuyến ----------
@@ -958,6 +969,7 @@ async function route(req, res) {
       const b = await readJsonBody(req);
       const next = { ...s };
       for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
+      if (b.limitHours !== undefined && +b.limitHours >= 1 && +b.limitHours <= 168) next.limitHours = Math.round(+b.limitHours);
       for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd', 'imagesPerDay', 'imageVndGemini', 'imageVndOpenai']) if (b[k] !== undefined && b[k] !== '' && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
       if (b.imageProvider === 'gemini' || b.imageProvider === 'openai') next.imageProvider = b.imageProvider;
       if (typeof b.geminiKey === 'string' && b.geminiKey.trim()) {
@@ -1093,7 +1105,7 @@ async function route(req, res) {
       const days = {};
       for (const x of lines) if ((x.day || '') >= vnDate(new Date(Date.now() - 29 * 86400000))) days[x.day] = (days[x.day] || 0) + (x.vnd || 0);
       return send(res, 200, {
-        byUser: Object.values(byUser).map((r) => { const usr = users().find((x) => x.u === r.u); const cap = usr ? dailyCapOf(usr) : 0; return { ...r, today: Math.round(r.today), month: Math.round(r.month), all: Math.round(r.all), dailyCap: cap, todayPct: cap > 0 ? Math.round((r.today / cap) * 100) : null }; }),
+        byUser: Object.values(byUser).map((r) => { const usr = users().find((x) => x.u === r.u); const w = usr ? windowUse(usr, lines) : { cap: 0 }; return { ...r, today: Math.round(r.today), month: Math.round(r.month), all: Math.round(r.all), dailyCap: w.cap, hours: w.hours, winUsed: Math.round(w.used || 0), todayPct: w.cap > 0 ? Math.round((w.used / w.cap) * 100) : null }; }),
         days,
         monthTotal: Math.round(lines.filter((x) => (x.day || '').startsWith(month)).reduce((a, x) => a + (x.vnd || 0), 0)),
         recent: lines.slice(-50).reverse().map(({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind }) => ({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind })),

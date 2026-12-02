@@ -132,12 +132,12 @@ function enterMain() {
 function renderUsage(u) {
   if (!u) return;
   const el = $('#me-usage');
-  if (!u.limited) { el.innerHTML = 'Lượt dùng AI hôm nay: không giới hạn'; return; }
+  if (!u.limited) { el.innerHTML = 'Lượt dùng AI: không giới hạn'; return; }
   const pct = u.usedPct ?? 0;
   const lvl = pct >= 90 ? 'high' : pct >= 70 ? 'mid' : 'low';
-  el.innerHTML = `<div class="usage-row"><span>Lượt dùng AI hôm nay</span><b>${pct}%</b></div><div class="meter ${lvl}"><i style="width:${pct}%"></i></div>` +
-    (pct >= 100 ? '<div class="usage-note">Đã hết lượt hôm nay. Mai dùng tiếp hoặc nhờ quản trị nâng hạn mức.</div>' : pct >= 90 ? '<div class="usage-note">Sắp hết lượt hôm nay.</div>' : '') +
-    '';
+  const h = u.hours || 24;
+  el.innerHTML = `<div class="usage-row"><span title="Tính trên ${h} giờ gần nhất; phần dùng cũ hơn tự trả lại">Lượt dùng AI (${h} giờ gần nhất)</span><b>${pct}%</b></div><div class="meter ${lvl}"><i style="width:${pct}%"></i></div>` +
+    (pct >= 100 ? `<div class="usage-note">Đã hết lượt.${u.resetAt ? ` Dùng tiếp được từ ${esc(u.resetAt)}.` : ''}</div>` : pct >= 90 ? `<div class="usage-note">Sắp hết lượt${u.resetAt ? `, hồi lại dần từ ${esc(u.resetAt)}` : ''}.</div>` : '');
 }
 async function loadUsage() {
   try {
@@ -399,7 +399,7 @@ async function loadAdmin() {
   const s = await api('/api/admin/settings');
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
-  for (const k of ['memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   $('#img-state').innerHTML = `Gemini: ${s.geminiTail ? `<b>đã có khóa …${esc(s.geminiTail)}</b>` : 'chưa có khóa'} · OpenAI: ${s.openaiTail ? `<b>đã có khóa …${esc(s.openaiTail)}</b>` : 'chưa có khóa'} · Mặc định vẽ bằng <b>${s.imageProvider === 'openai' ? 'OpenAI' : 'Gemini'}</b>, ${s.imagesPerDay} ảnh/người/ngày.`;
 }
 $('#f-key').addEventListener('submit', async (e) => {
@@ -421,7 +421,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   const f = e.target.elements;
   try {
     await api('/api/admin/settings', { body: {
-      memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,
@@ -434,7 +434,7 @@ $('#f-set').addEventListener('submit', async (e) => {
 
 let usersCache = [];
 const uDraft = {}; // u → {trường: giá trị mới}
-const U_FIELDS = ['name', 'dept', 'dailyVnd', 'imagesPerDay', 'allowDeep'];
+const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep'];
 const uOrig = (u, k) => { const x = usersCache.find((y) => y.u === u); const v = x?.[k]; return k === 'allowDeep' ? !!v : v === null || v === undefined ? '' : String(v); };
 async function loadUsers() {
   usersCache = await api('/api/admin/users');
@@ -444,11 +444,12 @@ async function loadUsers() {
 function renderUsers() {
   const val = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? uDraft[u.u][k] : uOrig(u.u, k));
   const chg = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? ' class="chg"' : '');
-  $('#tbl-users').innerHTML = '<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức đ/ngày</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
+  $('#tbl-users').innerHTML = '<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức đ/chu kỳ</th><th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
     usersCache.map((u) => `<tr data-u="${esc(u.u)}"><td><input type="checkbox" class="u-sel"></td><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td>` +
       `<td${chg(u, 'name')}><input data-k="name" value="${esc(val(u, 'name'))}"></td>` +
       `<td${chg(u, 'dept')}><input data-k="dept" list="depts" value="${esc(val(u, 'dept'))}" placeholder="— chưa có —"></td>` +
       `<td${chg(u, 'dailyVnd')}><input data-k="dailyVnd" inputmode="numeric" value="${esc(val(u, 'dailyVnd'))}" placeholder="mặc định"></td>` +
+      `<td${chg(u, 'limitHours')}><input data-k="limitHours" inputmode="numeric" value="${esc(val(u, 'limitHours'))}" placeholder="mặc định"></td>` +
       `<td${chg(u, 'imagesPerDay')}><input data-k="imagesPerDay" inputmode="numeric" value="${esc(val(u, 'imagesPerDay'))}" placeholder="mặc định"></td>` +
       `<td${chg(u, 'allowDeep')}><input type="checkbox" data-k="allowDeep"${val(u, 'allowDeep') ? ' checked' : ''}></td>` +
       `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
@@ -486,12 +487,13 @@ $('#bk-apply').onclick = () => {
   const rows = $$('#tbl-users tr[data-u]').filter((tr) => $('.u-sel', tr).checked).map((tr) => tr.dataset.u);
   if (!rows.length) return toast('Tick chọn các dòng cần áp trước');
   const num = (v) => { v = v.trim(); if (!v) return undefined; if (/^(md|mặc định|mac dinh)$/i.test(v)) return ''; const n = +v.replace(/[.\s,đ]/g, ''); return isFinite(n) && n >= 0 ? String(n) : NaN; };
-  const dept = $('#bk-dept').value.trim(), vnd = num($('#bk-vnd').value), img = num($('#bk-img').value), deep = $('#bk-deep').value;
-  if (Number.isNaN(vnd) || Number.isNaN(img)) return toast('Hạn mức / ảnh phải là số, hoặc gõ md = mặc định');
-  if (!dept && vnd === undefined && img === undefined && !deep) return toast('Điền ít nhất một ô ở thanh áp hàng loạt');
+  const dept = $('#bk-dept').value.trim(), vnd = num($('#bk-vnd').value), hrs = num($('#bk-hours').value), img = num($('#bk-img').value), deep = $('#bk-deep').value;
+  if (Number.isNaN(vnd) || Number.isNaN(img) || Number.isNaN(hrs) || (hrs !== undefined && hrs !== '' && (+hrs < 1 || +hrs > 168))) return toast('Hạn mức / ảnh phải là số, hoặc gõ md = mặc định');
+  if (!dept && vnd === undefined && hrs === undefined && img === undefined && !deep) return toast('Điền ít nhất một ô ở thanh áp hàng loạt');
   for (const u of rows) {
     if (dept) setDraft(u, 'dept', dept);
     if (vnd !== undefined) setDraft(u, 'dailyVnd', vnd);
+    if (hrs !== undefined) setDraft(u, 'limitHours', hrs);
     if (img !== undefined) setDraft(u, 'imagesPerDay', img);
     if (deep) setDraft(u, 'allowDeep', deep === '1');
   }
@@ -505,10 +507,10 @@ $('#btn-users-undo').onclick = () => { for (const k of Object.keys(uDraft)) dele
 $('#btn-users-save').onclick = async () => {
   const items = Object.entries(uDraft).map(([u, d]) => {
     const it = { u };
-    for (const [k, v] of Object.entries(d)) it[k] = k === 'allowDeep' ? v : (k === 'dailyVnd' || k === 'imagesPerDay') ? (v === '' ? null : +v) : v;
+    for (const [k, v] of Object.entries(d)) it[k] = k === 'allowDeep' ? v : (k === 'dailyVnd' || k === 'imagesPerDay' || k === 'limitHours') ? (v === '' ? null : +v) : v;
     return it;
   });
-  const bad = items.find((it) => ['dailyVnd', 'imagesPerDay'].some((k) => it[k] !== undefined && it[k] !== null && !(it[k] >= 0)));
+  const bad = items.find((it) => ['dailyVnd', 'imagesPerDay', 'limitHours'].some((k) => it[k] !== undefined && it[k] !== null && !(it[k] >= 0)));
   if (bad) return toast(`${bad.u}: hạn mức / ảnh phải là số (để trống = mặc định)`);
   $('#btn-users-save').disabled = true;
   try {
@@ -539,7 +541,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
   const u = usersCache.find((x) => x.u === b.dataset.u);
   if (b.dataset.act === 'edit') {
     const f = $('#f-user').elements;
-    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep;
+    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep;
     f.pw.scrollIntoView({ behavior: 'smooth', block: 'center' }); f.pw.focus();
   } else if (b.dataset.act === 'toggle') {
     await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
@@ -555,7 +557,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
 $('#f-user').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value };
+  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value };
   if (f.pw.value) body.pw = f.pw.value;
   try {
     await api('/api/admin/users', { body });
@@ -569,8 +571,8 @@ async function loadUsageAdmin() {
   const r = await api('/api/admin/usage');
   const names = Object.fromEntries((usersCache.length ? usersCache : await api('/api/admin/users')).map((u) => [u.u, u.name]));
   $('#usage-sum').innerHTML = `Tháng này cả cổng: <b>${fmtVnd(r.monthTotal)}</b> <span class="muted">(ước tính theo bảng giá trong cài đặt; số chính xác xem trên Claude Console)</span>`;
-  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>% hạn mức hôm nay</th><th>Tháng này</th><th>Số câu hỏi tháng</th><th>Số ảnh tháng</th><th>Từ trước tới nay</th></tr>' +
-    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${x.todayPct === null ? '<span class="muted">không giới hạn</span>' : x.todayPct + '% / ' + fmtVnd(x.dailyCap)}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}</td><td>${x.monthImages || 0}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
+  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>% hạn mức (chu kỳ hiện tại)</th><th>Tháng này</th><th>Số câu hỏi tháng</th><th>Số ảnh tháng</th><th>Từ trước tới nay</th></tr>' +
+    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${x.todayPct === null ? '<span class="muted">không giới hạn</span>' : x.todayPct + '% · ' + fmtVnd(x.winUsed) + ' / ' + fmtVnd(x.dailyCap) + ' trong ' + x.hours + ' giờ'}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}</td><td>${x.monthImages || 0}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
   const days = [];
   for (let i = 29; i >= 0; i--) {
     const d = new Date(Date.now() + 7 * 3600000 - i * 86400000).toISOString().slice(0, 10);

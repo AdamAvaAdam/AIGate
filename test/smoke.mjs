@@ -106,16 +106,19 @@ try {
   r = await call('/api/chat', { text: 'a' });
   assert.equal(r.status, 200);
   assert.equal(r.j.message.vnd, undefined, 'nhân viên không thấy tiền từng câu');
-  assert.equal(r.j.usage.usedToday, undefined); assert.equal(r.j.usage.dailyCap, undefined);
+  assert.equal(r.j.usage.used, undefined); assert.equal(r.j.usage.cap, undefined); assert.equal(r.j.usage.hours, 5);
   assert.equal(r.j.usage.usedPct, 100); assert.equal(r.j.usage.limited, true);
   const mine = await call('/api/me/usage');
-  assert.equal(mine.j.usedToday, undefined); assert.equal(mine.j.usedPct, 100);
+  assert.equal(mine.j.used, undefined); assert.ok(mine.j.resetAt, 'báo giờ dùng tiếp'); assert.equal(mine.j.usedPct, 100);
   const cv = await call('/api/convs/' + r.j.convId);
   assert.ok(cv.j.msgs.every((x) => x.vnd === undefined));
   console.log('✓ nhân viên chỉ thấy %, không thấy tiền');
   r = await call('/api/chat', { text: 'b' });
   assert.equal(r.status, 429); // hết hạn mức 1đ
-  assert.doesNotMatch(r.j.error, /đ\b|\d+đ/); assert.match(r.j.error, /100%/);
+  assert.doesNotMatch(r.j.error, /\d+đ/); assert.match(r.j.error, /100%[\s\S]*chu kỳ 5 giờ[\s\S]*Dùng tiếp được từ \d\d:\d\d/);
+  cookie = adminCookie; await call('/api/admin/users', { u: 'thukho1', limitHours: 1 }); cookie = '';
+  await call('/api/login', { u: 'thukho1', pw: 'thukho123' });
+  r = await call('/api/me/usage'); assert.equal(r.j.hours, 1);
   console.log('✓ phân quyền + hạn mức');
   cookie = adminCookie;
   for (let i = 0; i < 6; i++) await call('/api/login', { u: 'thukho1', pw: 'sai' });

@@ -134,7 +134,8 @@
         <form id="f-set" class="grid">
           <label>Mô hình thường<input name="modelFast"></label>
           <label>Mô hình "Phân tích kỹ"<input name="modelDeep"></label>
-          <label>Hạn mức mặc định / người / ngày (đ, 0 = không giới hạn; nhân viên chỉ thấy %)<input name="defaultDailyVnd" type="number" min="0" step="1000"></label>
+          <label>Hạn mức mặc định / người / chu kỳ (đ, 0 = không giới hạn; nhân viên chỉ thấy %)<input name="defaultDailyVnd" type="number" min="0" step="1000"></label>
+          <label>Chu kỳ hạn mức mặc định (giờ, 1–168; tính lùi từ lúc hỏi — vd 5 = tiền dùng trong 5 giờ gần nhất)<input name="limitHours" type="number" min="1" max="168"></label>
           <label>Ngân sách cả cổng / tháng (đ, 0 = không giới hạn)<input name="monthlyVnd" type="number" min="0"></label>
           <label>Tỷ giá USD → VNĐ<input name="usdVnd" type="number" min="0"></label>
           <label>Tên công ty<input name="orgName"></label>
@@ -155,7 +156,8 @@
         <div class="bulk-bar">
           <b id="bulk-count">Chưa chọn dòng nào</b>
           <input id="bk-dept" list="depts" placeholder="Bộ phận">
-          <input id="bk-vnd" placeholder="Hạn mức đ/ngày (gõ md = mặc định)">
+          <input id="bk-vnd" placeholder="Hạn mức đ/chu kỳ (md = mặc định)">
+          <input id="bk-hours" placeholder="Chu kỳ giờ (md = mặc định)">
           <input id="bk-img" placeholder="Ảnh/ngày (md = mặc định)">
           <select id="bk-deep"><option value="">Phân tích kỹ: giữ nguyên</option><option value="1">Phân tích kỹ: Có</option><option value="0">Phân tích kỹ: Không</option></select>
           <button class="btn" type="button" id="bk-apply">Áp cho dòng đã chọn</button>
@@ -176,7 +178,8 @@
           <label>Bộ phận<input name="dept" list="depts" placeholder="vd: Kho Nghệ An, Kế toán, Bán hàng"></label>
           <datalist id="depts"><option>Kho</option><option>Bán hàng</option><option>Kế toán</option><option>Hành chính – Nhân sự</option><option>Kỹ thuật – Bảo hành</option><option>Ban Giám đốc</option></datalist>
           <label>Mật khẩu (để trống nếu không đổi)<input name="pw" type="text" autocomplete="off"></label>
-          <label>Hạn mức tiền/ngày (đ, trống = mặc định; nhân viên chỉ thấy thanh %)<input name="dailyVnd" type="number" min="0" step="1000"></label>
+          <label>Hạn mức tiền / chu kỳ (đ, trống = mặc định; nhân viên chỉ thấy thanh %)<input name="dailyVnd" type="number" min="0" step="1000"></label>
+          <label>Chu kỳ (giờ, trống = mặc định)<input name="limitHours" type="number" min="1" max="168"></label>
           <label>Ảnh/ngày (trống = mặc định, 0 = không cho tạo ảnh)<input name="imagesPerDay" type="number" min="0"></label>
           <label class="check"><input type="checkbox" name="allowDeep"> Được dùng "Phân tích kỹ"</label>
           <div class="full"><button class="btn primary">Lưu tài khoản</button> <span class="muted" id="user-out"></span></div>
