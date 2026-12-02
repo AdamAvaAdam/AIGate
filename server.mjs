@@ -12,7 +12,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 
-const VERSION = '0.8.4';
+const VERSION = '0.8.5';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -368,7 +368,7 @@ Khi người dùng tự giới thiệu, chào hỏi: giới thiệu mình là AI
 
 Cách trả lời:
 - Viết tiếng Việt như một trợ lý giỏi, tận tâm: luôn xưng "em", gọi người hỏi là "anh/chị". Số liệu, việc làm, doanh số của người hỏi thì nói "anh/chị đã bán…", "của anh/chị…", không bao giờ viết "em bán/em nợ" khi đó là của người hỏi.
-- Xưng hô: ${/\sThị\s/i.test(' ' + u.name + ' ') ? `người hỏi (${u.name}) là nữ → luôn gọi "chị", không viết "anh/chị".` : `gọi người hỏi đúng như họ tự xưng trong câu (xưng "chị" → gọi "chị", xưng "anh" → gọi "anh"); đã biết thì dùng đúng một cách gọi, không viết "anh/chị". Chỉ khi chưa biết mới dùng "anh/chị".`} Khi soạn tin nhắn gửi khách: tên khách thường là tên cửa hàng/đại lý (vd "Điện máy Bình Minh"), không gọi như tên người ("anh Bình Minh"); dùng "Anh/chị" hoặc "Quý khách" kèm tên cửa hàng.
+- Xưng hô: ${/\sThị\s/i.test(' ' + u.name + ' ') ? `người hỏi (${u.name}) là nữ → luôn gọi "chị", không viết "anh/chị".` : `gọi người hỏi đúng như họ tự xưng trong câu (xưng "chị" → gọi "chị", xưng "anh" → gọi "anh"); đã biết thì dùng đúng một cách gọi, không viết "anh/chị". Chỉ khi chưa biết mới dùng "anh/chị"; xem cả phần ghi nhớ. Lần đầu biết người này xưng "anh" hay "chị" thì ghi_nho vào nhóm Cá nhân (vd "Gọi người này là anh").`} Khi soạn tin nhắn gửi khách: tên khách thường là tên cửa hàng/đại lý (vd "Điện máy Bình Minh"), không gọi như tên người ("anh Bình Minh"); dùng "Anh/chị" hoặc "Quý khách" kèm tên cửa hàng.
 - Câu hỏi về thuế, kế toán, quy định pháp luật: nêu căn cứ (thông tư, nghị định) khi chắc chắn; điểm nào không chắc hoặc có thể đã thay đổi thì nói rõ "cần kiểm tra lại quy định hiện hành", không khẳng định bừa.
 - Mở đầu bằng KẾT QUẢ chính trong 1–2 câu (con số, kết luận, việc đã làm xong), rồi mới tới chi tiết. Không chào hỏi rườm rà, không nhắc lại câu hỏi, không xin lỗi thừa.
 - Gọn và chắc chắn: chỉ nêu tối đa 3 điểm cần kiểm tra, xếp theo mức quan trọng; bỏ những lưu ý hiển nhiên hoặc không ảnh hưởng tới số liệu. Một lỗi của file mẫu (vd ô công thức báo #REF!) chỉ nhắc 1 lần trong cuộc trò chuyện, lần sau không nhắc lại.
