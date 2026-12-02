@@ -12,7 +12,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, NOTE_TAGS } from './lib/ledger.mjs';
 
-const VERSION = '0.7.0';
+const VERSION = '0.7.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -442,6 +442,9 @@ async function readClaudeStream(r, onText) {
         const b = msg.content[ev.index];
         if (ev.delta.type === 'text_delta') { b.text = (b.text || '') + ev.delta.text; try { onText(ev.delta.text); } catch {} }
         else if (ev.delta.type === 'input_json_delta') json[ev.index] += ev.delta.partial_json;
+        else if (ev.delta.type === 'thinking_delta') b.thinking = (b.thinking || '') + ev.delta.thinking;
+        else if (ev.delta.type === 'signature_delta') b.signature = (b.signature || '') + ev.delta.signature;
+        else if (ev.delta.type === 'citations_delta') (b.citations ||= []).push(ev.delta.citation);
       } else if (ev.type === 'content_block_stop') { if (json[ev.index] !== undefined) { try { msg.content[ev.index].input = JSON.parse(json[ev.index] || '{}'); } catch { msg.content[ev.index].input = {}; } } }
       else if (ev.type === 'message_delta') { if (ev.delta?.stop_reason) msg.stop_reason = ev.delta.stop_reason; Object.assign(msg.usage, ev.usage || {}); }
       else if (ev.type === 'error') throw Object.assign(new Error('Lỗi từ máy chủ AI: ' + (ev.error?.message || 'không rõ')), { code: 502 });

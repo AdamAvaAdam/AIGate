@@ -17,16 +17,23 @@ const fake = http.createServer((req, res) => {
     if (!body.stream) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ content: [{ type: 'text', text: 'json' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 2 } })); }
     if (!isResult) return sse(res, [
       { type: 'message_start', message: { usage: { input_tokens: 100, output_tokens: 1 } } },
-      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Để em tính.' } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Cần cộng ' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hai số.' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'SIG123' } },
       { type: 'content_block_stop', index: 0 },
-      { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tu1', name: 'tinh_toan', input: {} } },
-      { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"bieu_thuc": ["40000' } },
-      { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '000+55000000"]}' } },
+      { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Để em tính.' } },
       { type: 'content_block_stop', index: 1 },
+      { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'tu1', name: 'tinh_toan', input: {} } },
+      { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"bieu_thuc": ["40000' } },
+      { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '000+55000000"]}' } },
+      { type: 'content_block_stop', index: 2 },
       { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 30 } },
       { type: 'message_stop' },
     ]);
+    const prev = body.messages.at(-2).content;
+    if (prev[0].type !== 'thinking' || prev[0].thinking !== 'Cần cộng hai số.' || prev[0].signature !== 'SIG123') { res.writeHead(400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'each thinking block must contain thinking' } })); }
     const r = JSON.parse(last.content[0].content)[0].ket_qua;
     return sse(res, [
       { type: 'message_start', message: { usage: { input_tokens: 150, output_tokens: 1 } } },
