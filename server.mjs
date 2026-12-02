@@ -13,7 +13,7 @@ import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 
-const VERSION = '0.9.1';
+const VERSION = '0.9.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -815,7 +815,7 @@ async function handleChat(u, body, emit) {
   const providers = Object.keys(keys);
   const canImage = providers.length > 0 && imageCap(u) > 0;
   const web = s.webSearch !== 'off';
-  const tools = [...dataTools(u), ...(canImage ? [imageTool(providers)] : []), ...(web ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: s.webSearchMax || 3, user_location: { type: 'approximate', country: 'VN', timezone: 'Asia/Ho_Chi_Minh' } }] : [])];
+  const tools = [...dataTools(u), ...(canImage ? [imageTool(providers)] : []), ...(web ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: s.webSearchMax || 3 }] : [])];
   const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
   // Kiến thức công ty liên quan tới câu hỏi (đã duyệt / tài liệu gốc) — đưa sẵn cho AI, không cần gọi công cụ
   let kbCtx = '';
@@ -864,7 +864,15 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
   const call = async (opts) => {
     if (run?.adds.length) applyAdds();
     if (run) run.ctrl = new AbortController();
-    const x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts });
+    let x;
+    try { x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts }); }
+    catch (e) {
+      // Tra mạng bị từ chối (vùng, model, tài khoản) → bỏ công cụ tra mạng và trả lời tiếp, không làm hỏng câu hỏi
+      const wi = tools.findIndex((t) => t.name === 'web_search');
+      if (wi < 0 || !/web_search|server.?tool/i.test(e.message)) throw e;
+      logErr('web_search', e.message); tools.splice(wi, 1);
+      x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts });
+    }
     for (const b of x.content || []) {
       if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const r of b.content) if (r.url) webSeen.set(r.url, r.title || r.url);
       if (b.type === 'text') for (const c of b.citations || []) if (c.url) webCited.set(c.url, c.title || c.url);
