@@ -9,10 +9,10 @@ import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
-import { evalExpr, tableCalc } from './lib/calc.mjs';
+import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, NOTE_TAGS } from './lib/ledger.mjs';
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -235,6 +235,33 @@ const KINDS = {
 };
 const IMG_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 
+// Bảng lớn: chỉ gửi AI tên cột + thống kê từng cột + dòng đầu/cuối; mọi phép tính dùng tinh_bang trên toàn bộ file.
+const SAMPLE_FROM_ROWS = 200, SAMPLE_HEAD = 120, SAMPLE_TAIL = 10;
+function colLetter(i) { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+function sampleTable(rows) {
+  const all = rows.filter((r) => r && r.some((c) => String(c ?? '').trim() !== ''));
+  if (all.length <= SAMPLE_FROM_ROWS) return null;
+  const header = all[0].map((x) => String(x ?? '').trim());
+  const data = all.slice(1);
+  const ncol = Math.max(header.length, ...data.slice(0, 500).map((r) => r.length));
+  const cols = [];
+  for (let i = 0; i < ncol; i++) {
+    const vals = data.map((r) => String(r[i] ?? '').trim()).filter(Boolean);
+    if (!vals.length) continue;
+    const nums = vals.map(parseNumber).filter((x) => x !== null);
+    const name = `${colLetter(i)} "${header[i] || '(không tên)'}"`;
+    if (nums.length >= vals.length * 0.9) {
+      const sum = nums.reduce((a, b) => a + b, 0);
+      cols.push(`${name}: số, ${vals.length} ô có giá trị, tổng ${Math.round(sum * 100) / 100}, nhỏ nhất ${Math.min(...nums)}, lớn nhất ${Math.max(...nums)}`);
+    } else {
+      const uniq = [...new Set(vals)];
+      cols.push(`${name}: chữ, ${vals.length} ô có giá trị, ${uniq.length} giá trị khác nhau${uniq.length <= 15 ? ': ' + uniq.map((v) => v.slice(0, 40)).join(' | ') : ` (vd: ${uniq.slice(0, 5).map((v) => v.slice(0, 40)).join(' | ')})`}`);
+    }
+  }
+  const body = rowsToText([all[0], ...data.slice(0, SAMPLE_HEAD)]) + `\n… (bỏ qua ${data.length - SAMPLE_HEAD - SAMPLE_TAIL} dòng ở giữa) …\n` + rowsToText(data.slice(-SAMPLE_TAIL));
+  return `[BẢNG LỚN: ${data.length} dòng dữ liệu × ${ncol} cột. Dưới đây CHỈ là tên cột, thống kê từng cột và ${SAMPLE_HEAD} dòng đầu + ${SAMPLE_TAIL} dòng cuối. Mọi phép cộng/đếm/lọc/xếp hạng/tìm dòng phải dùng công cụ tinh_bang (nó đọc đủ ${data.length} dòng); không suy ra số từ phần mẫu.]\nThống kê cột:\n- ${cols.join('\n- ')}\n\nMẫu dữ liệu:\n${body}`;
+}
+
 function rowsToText(rows) {
   // Bỏ dòng trống và dòng mẫu chỉ có công thức (giữ 1 dòng mẫu đầu tiên để AI biết công thức)
   const lines = [];
@@ -271,22 +298,26 @@ function extractFile(name, buf) {
       const total = cells.reduce((a, s) => a + s.cells.length, 0);
       if (total && total <= 20000) {
         const t = cellsToText(cells, 8000);
-        if (t.length <= MAX_TEXT_CHARS) { text = t; fillable = true; note = `${cells.length} sheet · điền được vào file gốc`; }
+        if (t.length <= 40000) { text = t; fillable = true; note = `${cells.length} sheet · điền được vào file gốc`; }
       }
     } catch {}
   }
   if (kind === 'excel' && !fillable) {
     const sheets = readXlsx(buf);
+    let sampled = 0;
     const parts = sheets.map((s) => {
+      const sm = sampleTable(s.rows);
+      if (sm) { sampled++; return `### Sheet "${s.name}"\n${sm}`; }
       const t = rowsToText(s.rows);
       return t ? `### Sheet "${s.name}" (${s.rows.length} dòng)\n${t}` : '';
     }).filter(Boolean);
     text = parts.join('\n\n');
-    note = `${sheets.length} sheet`;
+    note = `${sheets.length} sheet` + (sampled ? ' · bảng lớn: AI tính trên toàn bộ' : '');
   } else if (kind === 'csv') {
     const rows = parseCsv(buf.toString('utf8'));
-    text = rowsToText(rows);
-    note = `${rows.length} dòng`;
+    const sm = sampleTable(rows);
+    text = sm || rowsToText(rows);
+    note = `${rows.length} dòng` + (sm ? ' · bảng lớn: AI tính trên toàn bộ' : '');
   } else if (kind === 'text') {
     text = buf.toString('utf8');
   } else if (kind === 'word') {
@@ -328,7 +359,11 @@ Người đang hỏi: ${u.name}${u.dept ? ` — bộ phận ${u.dept}` : ''}. H�
 Khi người dùng tự giới thiệu, chào hỏi: giới thiệu mình là AI nội bộ ${s.orgName}, sẵn sàng hỗ trợ mọi bộ phận; không tự nhận là trợ lý riêng của một bộ phận nào.
 
 Cách trả lời:
-- Viết tiếng Việt, ngắn gọn, dễ hiểu, xưng "em", gọi người hỏi là "anh/chị".
+- Viết tiếng Việt như một trợ lý giỏi, tận tâm: luôn xưng "em", gọi người hỏi là "anh/chị". Số liệu, việc làm, doanh số của người hỏi thì nói "anh/chị đã bán…", "của anh/chị…", không bao giờ viết "em bán/em nợ" khi đó là của người hỏi.
+- Mở đầu bằng KẾT QUẢ chính trong 1–2 câu (con số, kết luận, việc đã làm xong), rồi mới tới chi tiết. Không chào hỏi rườm rà, không nhắc lại câu hỏi, không xin lỗi thừa.
+- Gọn và chắc chắn: chỉ nêu tối đa 3 điểm cần kiểm tra, xếp theo mức quan trọng; bỏ những lưu ý hiển nhiên hoặc không ảnh hưởng tới số liệu. Một lỗi của file mẫu (vd ô công thức báo #REF!) chỉ nhắc 1 lần trong cuộc trò chuyện, lần sau không nhắc lại.
+- "Người lập", "Họ tên" trong báo cáo: lấy theo người đang hỏi (${u.name}) trừ khi họ nói khác hoặc sổ số liệu của họ đã có tên khác.
+- Kết thúc bằng 1 gợi ý bước tiếp theo hữu ích khi có (vd "Anh/chị gửi số mục 5 là em điền nốt"), không hỏi kiểu "anh/chị cần gì thêm không".
 - Khi có file đính kèm: đọc kỹ toàn bộ file TRƯỚC, tự suy ra file là gì và đang yêu cầu gì, rồi mới trả lời. Không hỏi lại những điều file đã thể hiện.
   + File là mẫu báo cáo/biểu mẫu còn trống (có tiêu đề, cột, hướng dẫn, công thức nhưng chưa có số) thì đó chính là yêu cầu của sếp: người dùng phải điền mẫu đó. Hãy tóm tắt sếp yêu cầu báo cáo những gì (từng sheet/mục, ý nghĩa, công thức tự tính, mục tiêu như "mục tiêu 0", "100%"), nêu cách điền và nguồn lấy số (Bravo, phiếu, biên bản…), rồi liệt kê đúng các số liệu cần người dùng cung cấp. Nếu người dùng muốn, dựng sẵn file Excel mẫu đã điền phần biết được.
   + File có quy định, văn bản, tin nhắn của sếp thì tóm tắt yêu cầu chính, hạn, việc cần làm, rồi đề xuất bản phản hồi.
@@ -356,7 +391,7 @@ Cách trả lời:
 - Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
 }
 
-async function callClaude({ model, system, messages, maxTokens, tools, toolChoice }) {
+async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText }) {
   const s = settings();
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
@@ -367,8 +402,9 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}) }),
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}), ...(onText ? { stream: true } : {}) }),
     });
+    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const msg = j?.error?.message || `HTTP ${r.status}`;
@@ -385,6 +421,36 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
     throw e;
   } finally { clearTimeout(timer); }
 }
+
+// Đọc câu trả lời dạng stream (chữ hiện dần) và dựng lại thành đúng dạng như trả lời thường
+async function readClaudeStream(r, onText) {
+  const msg = { content: [], stop_reason: null, usage: {} };
+  const json = {};
+  let buf = '';
+  const dec = new TextDecoder();
+  for await (const chunk of r.body) {
+    buf += dec.decode(chunk, { stream: true });
+    let k;
+    while ((k = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, k); buf = buf.slice(k + 2);
+      const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+      if (!data) continue;
+      let ev; try { ev = JSON.parse(data); } catch { continue; }
+      if (ev.type === 'message_start') Object.assign(msg.usage, ev.message?.usage || {});
+      else if (ev.type === 'content_block_start') { msg.content[ev.index] = { ...ev.content_block }; if (ev.content_block.type === 'tool_use') { json[ev.index] = ''; msg.content[ev.index].input = {}; } }
+      else if (ev.type === 'content_block_delta') {
+        const b = msg.content[ev.index];
+        if (ev.delta.type === 'text_delta') { b.text = (b.text || '') + ev.delta.text; try { onText(ev.delta.text); } catch {} }
+        else if (ev.delta.type === 'input_json_delta') json[ev.index] += ev.delta.partial_json;
+      } else if (ev.type === 'content_block_stop') { if (json[ev.index] !== undefined) { try { msg.content[ev.index].input = JSON.parse(json[ev.index] || '{}'); } catch { msg.content[ev.index].input = {}; } } }
+      else if (ev.type === 'message_delta') { if (ev.delta?.stop_reason) msg.stop_reason = ev.delta.stop_reason; Object.assign(msg.usage, ev.usage || {}); }
+      else if (ev.type === 'error') throw Object.assign(new Error('Lỗi từ máy chủ AI: ' + (ev.error?.message || 'không rõ')), { code: 502 });
+    }
+  }
+  msg.content = msg.content.filter(Boolean);
+  return msg;
+}
+const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -645,7 +711,7 @@ function runDataTool(u, convFiles, name, input) {
   }
 }
 
-async function handleChat(u, body) {
+async function handleChat(u, body, emit) {
   const s = settings();
   const text = String(body.text || '').trim().slice(0, 20000);
   const fileIds = Array.isArray(body.fileIds) ? body.fileIds.filter(safeId).slice(0, 10) : [];
@@ -696,6 +762,8 @@ async function handleChat(u, body) {
     ? `\n- Bạn TẠO ĐƯỢC ẢNH bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Sau khi tạo, chỉ cần nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
     : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.');
 
+  emit?.('status', { text: fileIds.length ? 'Đang đọc file…' : 'Đang suy nghĩ…' });
+  const onText = emit ? (t) => emit('delta', { text: t }) : undefined;
   let totalUsd = 0;
   const usageSum = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   const images = [];
@@ -705,7 +773,7 @@ async function handleChat(u, body) {
   for (let step = 0; step < 8; step++) {
     j = await callClaude({
       model, system, messages, maxTokens: deep ? 64000 : 32000, tools,
-      toolChoice: tools && body.image && step === 0 ? { type: 'tool', name: 'tao_anh' } : undefined,
+      toolChoice: tools && body.image && step === 0 ? { type: 'tool', name: 'tao_anh' } : undefined, onText,
     });
     totalUsd += costUsd(model, j.usage || {});
     for (const k of Object.keys(usageSum)) usageSum[k] += j.usage?.[k] || 0;
@@ -713,7 +781,9 @@ async function handleChat(u, body) {
     if (j.stop_reason !== 'tool_use' || !calls.length || step === 7) break;
     messages.push({ role: 'assistant', content: j.content });
     const results = [];
+    emit?.('reset', {});
     for (const c of calls) {
+      emit?.('status', { text: TOOL_STATUS[c.name] || 'Đang xử lý…' });
       if (c.name !== 'tao_anh') {
         try {
           const out = runDataTool(u, convFiles, c.name, c.input || {});
@@ -732,13 +802,14 @@ async function handleChat(u, body) {
       }
     }
     messages.push({ role: 'user', content: results });
+    emit?.('status', { text: 'Đang viết câu trả lời…' });
   }
   let raw = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
   // Câu trả lời bị cắt vì quá dài → tự xin viết tiếp (tối đa 4 lần), nối lại thành một
   for (let k = 0; k < 6 && j.stop_reason === 'max_tokens'; k++) {
     messages.push({ role: 'assistant', content: raw || '...' });
     messages.push({ role: 'user', content: 'Câu trả lời vừa bị cắt vì quá dài. Hãy viết TIẾP từ đúng chữ cuối cùng ở trên (kể cả khi đang ở giữa một câu, một dòng bảng hay một khối ```), không lặp lại, không chào hỏi, không giải thích.' });
-    j = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools });
+    j = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText });
     totalUsd += costUsd(model, j.usage || {});
     for (const kk of Object.keys(usageSum)) usageSum[kk] += j.usage?.[kk] || 0;
     const more = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
@@ -920,7 +991,21 @@ async function route(req, res) {
   }
   if (p === '/api/chat' && m === 'POST') {
     const b = await readJsonBody(req);
-    return send(res, 200, await handleChat(u, b));
+    if (!b.stream) return send(res, 200, await handleChat(u, b));
+    // Trả lời dạng stream: chữ hiện dần + trạng thái công cụ; lỗi trước khi bắt đầu vẫn trả JSON như cũ
+    let started = false, ping = null;
+    const emit = (ev, data) => {
+      if (!started) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+        started = true; ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 15000);
+      }
+      try { res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); } catch {}
+    };
+    try { const out = await handleChat(u, b, emit); emit('done', out); }
+    catch (e) { if (!started) throw e; if (!e.code || e.code >= 500) logErr('chat', e); emit('error', { error: e.message }); }
+    finally { clearInterval(ping); }
+    if (started) res.end();
+    return;
   }
   if ((mm = /^\/api\/doc\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
     const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;

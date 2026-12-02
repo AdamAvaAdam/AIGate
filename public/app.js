@@ -272,6 +272,55 @@ const DRAFT_KEY = () => 'aig-draft-' + (me?.u || '') + '-' + (convId || 'new');
 q.addEventListener('input', () => { try { localStorage.setItem(DRAFT_KEY(), q.value); } catch {} });
 function restoreDraft() { try { const v = localStorage.getItem(DRAFT_KEY()); if (v && !q.value) { q.value = v; autoSize(); } } catch {} }
 function clearDraft() { try { localStorage.removeItem(DRAFT_KEY()); } catch {} }
+// ---------- Trả lời dạng stream: chữ hiện dần, trạng thái từng bước ----------
+const hideBlocks = (t) => t.replace(/`{1,3}[a-z]*$/, '').replace(/```(excel|baocao|dienfile)[\s\S]*?(```|$)/g, (all, kind) => `\n\n⏳ **${kind === 'baocao' ? 'Đang soạn file Word…' : kind === 'dienfile' ? 'Đang điền vào file mẫu…' : 'Đang tạo file Excel…'}**\n\n`);
+function streamUi(wait) {
+  const bubble = $('.bubble', wait), st = $('.live-status', wait), tm = $('.live-time', wait);
+  let text = '', raf = 0;
+  const t0 = Date.now();
+  const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); tm.textContent = s >= 4 ? ` · ${s} giây` : ''; }, 1000);
+  const nearBottom = () => { const m = $('#msgs'); return m.scrollHeight - m.scrollTop - m.clientHeight < 140; };
+  const paint = () => { raf = 0; const stick = nearBottom(); bubble.hidden = !text; bubble.innerHTML = md(hideBlocks(text)); if (stick) scrollEnd(); };
+  return {
+    delta(t) { text += t; st.textContent = 'Đang viết…'; if (!raf) raf = requestAnimationFrame(paint); },
+    status(t) { st.textContent = t; },
+    reset() { text = ''; if (!raf) raf = requestAnimationFrame(paint); },
+    stop() { clearInterval(tick); if (raf) cancelAnimationFrame(raf); },
+  };
+}
+async function chatStream(body, ui) {
+  const r = await fetch('/api/chat', { method: 'POST', headers: { 'x-aig': '1', 'content-type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }) });
+  if (!(r.headers.get('content-type') || '').includes('event-stream')) {
+    const j = await r.json().catch(() => ({ error: 'Máy chủ trả lời không hợp lệ (' + r.status + ')' }));
+    if (r.status === 401) { showAuth(false); throw new Error(j.error || 'Hết phiên, đăng nhập lại'); }
+    if (!r.ok) throw new Error(j.error || 'Lỗi ' + r.status);
+    return j;
+  }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let buf = '', result = null;
+  for (;;) {
+    let chunk;
+    try { chunk = await reader.read(); } catch { break; }
+    if (chunk.done) break;
+    buf += dec.decode(chunk.value, { stream: true });
+    let k;
+    while ((k = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, k); buf = buf.slice(k + 2);
+      let ev = 'message', data = '';
+      for (const l of block.split('\n')) { if (l.startsWith('event:')) ev = l.slice(6).trim(); else if (l.startsWith('data:')) data += l.slice(5).trim(); }
+      if (!data) continue;
+      const d = JSON.parse(data);
+      if (ev === 'delta') ui.delta(d.text);
+      else if (ev === 'status') ui.status(d.text);
+      else if (ev === 'reset') ui.reset();
+      else if (ev === 'done') result = d;
+      else if (ev === 'error') throw new Error(d.error);
+    }
+  }
+  if (!result) throw new Error('Mất kết nối giữa chừng. Câu trả lời vẫn được lưu — mở lại cuộc trò chuyện ở danh sách bên trái để xem.');
+  return result;
+}
+
 $('#f-chat').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (busy) return;
@@ -285,16 +334,17 @@ $('#f-chat').addEventListener('submit', async (e) => {
   renderMsg({ role: 'user', text, files });
   const wait = document.createElement('div');
   wait.className = 'msg ai';
-  wait.innerHTML = '<div class="typing"><i></i><i></i><i></i></div><div class="meta">Đang đọc và trả lời… file lớn có thể mất 1–2 phút</div>';
+  wait.innerHTML = '<div class="bubble streaming" hidden></div><div class="live"><div class="typing"><i></i><i></i><i></i></div><span class="live-status">Đang suy nghĩ…</span><span class="live-time muted"></span></div>';
   $('#msgs').append(wait); scrollEnd();
+  const ui = streamUi(wait);
   q.value = ''; autoSize(); clearDraft();
   const sentPending = pending; pending = []; renderAtt();
   try {
     const wantImg = !$('#img-wrap').hidden && $('#mkimg').checked;
-    if (wantImg) wait.querySelector('.meta').textContent = 'Đang vẽ ảnh… thường mất 10–40 giây';
-    const r = await api('/api/chat', { body: { convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg } });
+    if (wantImg) ui.status('Đang vẽ ảnh… thường mất 10–40 giây');
+    const r = await chatStream({ convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg }, ui);
     $('#mkimg').checked = false;
-    wait.remove();
+    ui.stop(); wait.remove();
     const isNew = !convId;
     convId = r.convId;
     $('#chat-title').textContent = r.title;
@@ -302,7 +352,9 @@ $('#f-chat').addEventListener('submit', async (e) => {
     if (isNew) loadConvs();
     if (r.usage) renderUsage(r.usage); loadUsage();
   } catch (err) {
+    ui.stop();
     wait.innerHTML = `<div class="bubble"><p class="err">⚠ ${esc(err.message)}</p></div>`;
+    loadConvs();
     if (!q.value) q.value = text; autoSize();
     pending = sentPending; renderAtt();
   }

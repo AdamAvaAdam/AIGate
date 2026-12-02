@@ -97,6 +97,11 @@ label.check input{width:auto}
 .bubble table,.tbl{border-collapse:collapse;font-size:13.5px;width:100%}
 .bubble th,.bubble td,.tbl th,.tbl td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
 .bubble th,.tbl th{background:var(--bg);font-weight:600}
+.live{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);padding:2px 2px 6px}
+.live .typing{padding:0}
+.live-status{color:var(--accent);font-weight:500}
+.bubble.streaming>:last-child::after{content:'';display:inline-block;width:7px;height:15px;margin-left:3px;vertical-align:-2px;background:var(--accent);border-radius:1px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
 .typing{display:inline-flex;gap:4px;padding:8px 0}
 .typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:b 1.2s infinite}
 .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
