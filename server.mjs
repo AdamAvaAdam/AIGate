@@ -9,8 +9,10 @@ import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
+import { evalExpr, tableCalc } from './lib/calc.mjs';
+import { Ledger, shiftDay } from './lib/ledger.mjs';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -20,7 +22,7 @@ const OPS_ACTIONS = ['status', 'logs-aigate', 'start', 'stop', 'restart', 'setup
 const MAX_TEXT_CHARS = 180000; // giới hạn chữ trích từ 1 file gửi cho AI
 const HISTORY_MSGS = 24;
 
-for (const d of ['', 'convs', 'files', 'out', 'ops/queue', 'ops/results']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
+for (const d of ['', 'convs', 'files', 'out', 'ledger', 'ops/queue', 'ops/results']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
 const STARTED = Date.now();
 function logErr(where, e) {
   const line = `${new Date().toISOString()} [${where}] ${e && e.stack ? e.stack : e}\n`;
@@ -296,7 +298,7 @@ function fileBlocks(owner, fileIds) {
     } else {
       const text = fs.readFileSync(P('files', owner, id + '.txt'), 'utf8');
       blocks.push({ type: 'text', text: `<file ten="${meta.name}"${meta.fillable ? ' dien_duoc_file_goc="co"' : ''}${meta.truncated ? ' bi_cat="co"' : ''}>\n${text}\n</file>` +
-        (meta.truncated ? '\n(Lưu ý: file quá dài, chỉ gửi được phần đầu. Hãy nói rõ với người dùng nếu câu trả lời cần phần bị cắt.)' : '') });
+        (meta.truncated ? `\n(Lưu ý: file quá dài, chỉ hiển thị phần đầu.${['excel', 'csv'].includes(meta.kind) ? ' Cần cộng/đếm/lọc trên toàn bộ bảng thì dùng công cụ tinh_bang (nó đọc đủ mọi dòng).' : ' Hãy nói rõ với người dùng nếu câu trả lời cần phần bị cắt.'})` : '') });
     }
   }
   return blocks;
@@ -527,6 +529,51 @@ async function runImageTool(u, conv, input) {
   }
 }
 
+// ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
+const ledger = new Ledger(P('ledger'));
+const DATA_TOOLS = [
+  { name: 'tinh_toan', description: 'Tính biểu thức số học CHÍNH XÁC. Dùng cho MỌI phép cộng trừ nhân chia, %, so sánh số — không tự nhẩm. Số viết liền không dấu phân cách (1250000), thập phân dùng dấu chấm. Hàm: SUM, AVG, MIN, MAX, ROUND(x, chữ số), ABS. Có thể gửi nhiều biểu thức.',
+    input_schema: { type: 'object', properties: { bieu_thuc: { type: 'array', items: { type: 'string' }, description: 'vd ["40000000+50000000", "ROUND(95000000/1500000000*100, 2)"]' } }, required: ['bieu_thuc'] } },
+  { name: 'tinh_bang', description: 'Tính trên TOÀN BỘ một bảng trong file người dùng đã gửi (Excel/CSV), kể cả phần bị cắt khi hiển thị: lọc dòng → gộp nhóm → tổng/đếm/trung bình/nhỏ nhất/lớn nhất/đếm khác nhau. Dùng khi cần cộng cột, đếm khách, tổng theo khách/mã/kho, top N.',
+    input_schema: { type: 'object', properties: {
+      file: { type: 'string', description: 'tên file đã gửi' }, sheet: { type: 'string' },
+      dong_tieu_de: { type: 'integer', description: 'số dòng chứa tên cột (mặc định 1)' },
+      loc: { type: 'array', items: { type: 'object', properties: { cot: { type: 'string' }, phep: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'chua', 'khong_chua', 'bat_dau', 'trong', 'trong_trong', 'khac_trong'] }, gia_tri: {} }, required: ['cot'] } },
+      nhom_theo: { type: 'array', items: { type: 'string' }, description: 'tên cột (hoặc chữ cột A, B…)' },
+      tinh: { type: 'array', items: { type: 'object', properties: { cot: { type: 'string' }, phep: { type: 'string', enum: ['tong', 'dem', 'dem_so', 'trung_binh', 'nho_nhat', 'lon_nhat', 'dem_khac_nhau'] }, ten: { type: 'string' } }, required: ['phep'] } },
+      sap_xep: { type: 'object', properties: { cot: { type: 'string' }, giam: { type: 'boolean' } } }, gioi_han: { type: 'integer' } }, required: ['tinh'] } },
+  { name: 'ghi_so_lieu', description: 'Ghi số liệu báo cáo NGÀY của người đang hỏi vào sổ riêng của họ (mỗi lần họ gửi số báo cáo ngày đều phải ghi). Gửi lại cùng ngày thì thay số cũ. Ghi đúng tên chỉ tiêu như trong mẫu (vd "Doanh thu hôm nay (đ)"). KHÔNG ghi ô công thức (máy tự tính).',
+    input_schema: { type: 'object', properties: { mau: { type: 'string', description: 'tên mẫu báo cáo, vd "Báo cáo bán hàng ngày"' }, ngay: { type: 'string', description: 'dd/mm/yyyy' }, so_lieu: { type: 'object', description: '{tên chỉ tiêu: giá trị}' },
+      loai: { type: 'object', description: 'tùy chọn {tên chỉ tiêu: trong_ngay|thoi_diem|co_dinh|chu}: trong_ngay = phát sinh trong ngày (cộng dồn); thoi_diem = số dư tại thời điểm (không cộng); co_dinh = khoán/hạn mức/họ tên' } }, required: ['mau', 'ngay', 'so_lieu'] } },
+  { name: 'xem_so_lieu', description: 'Xem sổ số liệu của người đang hỏi: lũy kế từ đầu tháng (hoặc khoảng ngày), so với ngày trước, số mới nhất của từng chỉ tiêu; kèm gợi ý điền sẵn (khoán, hạn mức, họ tên, nợ đầu ngày = nợ cuối hôm trước) cho một ngày. Dùng mỗi khi cần lũy kế, so sánh, hoặc trước khi điền báo cáo ngày.',
+    input_schema: { type: 'object', properties: { mau: { type: 'string' }, tu_ngay: { type: 'string' }, den_ngay: { type: 'string' }, chi_tieu: { type: 'array', items: { type: 'string' } }, goi_y_cho_ngay: { type: 'string', description: 'dd/mm/yyyy cần điền sẵn' } } } },
+  { name: 'ghi_nho', description: 'Ghi nhớ lâu dài một thông tin về người đang hỏi để lần sau không phải hỏi lại (vd "phụ trách Nghệ An, Hà Tĩnh", "báo cáo gửi anh Tuấn lúc 17h"). Không ghi mật khẩu, số tài khoản, CCCD.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
+  { name: 'quen', description: 'Xóa một điều đã ghi nhớ khi người dùng bảo quên/sai.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
+];
+function convFileRows(owner, convFiles, name, sheet) {
+  const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && ['excel', 'csv'].includes(m.kind) && fs.existsSync(P('files', owner, m.id + '.bin')));
+  const want = String(name || '').toLowerCase();
+  const meta = [...metas].reverse().find((m) => m.name.toLowerCase() === want) || [...metas].reverse().find((m) => want && m.name.toLowerCase().includes(want.replace(/\.(xlsx|csv)$/, ''))) || metas.at(-1);
+  if (!meta) throw Error('Không có file Excel/CSV nào trong cuộc trò chuyện (file gửi trước bản 0.5.0 cần gửi lại).');
+  const buf = fs.readFileSync(P('files', owner, meta.id + '.bin'));
+  if (meta.kind === 'csv') return { meta, sheet: '', rows: parseCsv(buf.toString('utf8')) };
+  const sheets = readXlsx(buf);
+  const sh = sheets.find((s) => s.name === sheet) || sheets.find((s) => sheet && s.name.toLowerCase().includes(String(sheet).toLowerCase())) || sheets.find((s) => s.rows.length > 1) || sheets[0];
+  return { meta, sheet: sh.name, rows: sh.rows };
+}
+function runDataTool(u, convFiles, name, input) {
+  const today = vnDate();
+  switch (name) {
+    case 'tinh_toan': return (input.bieu_thuc || []).slice(0, 30).map((e) => { try { return { bieu_thuc: e, ket_qua: evalExpr(e) }; } catch (err) { return { bieu_thuc: e, loi: err.message }; } });
+    case 'tinh_bang': { const t = convFileRows(u.u, convFiles, input.file, input.sheet); return { file: t.meta.name, sheet: t.sheet, ...tableCalc(t.rows, input) }; }
+    case 'ghi_so_lieu': return ledger.record(u.u, { book: input.mau, day: input.ngay, values: input.so_lieu, kinds: input.loai || {} }, today);
+    case 'xem_so_lieu': { const r = ledger.summary(u.u, { book: input.mau, from: input.tu_ngay, to: input.den_ngay, metrics: input.chi_tieu }, today); if (input.goi_y_cho_ngay && r.book) r.goi_y_dien_san = ledger.prefill(u.u, r.book, input.goi_y_cho_ngay, today).goi_y; return r; }
+    case 'ghi_nho': return { da_ghi: ledger.addNote(u.u, input.noi_dung).length };
+    case 'quen': return { con_lai: ledger.removeNote(u.u, input.noi_dung).length };
+    default: throw Error('Không có công cụ này');
+  }
+}
+
 async function handleChat(u, body) {
   const s = settings();
   const text = String(body.text || '').trim().slice(0, 20000);
@@ -568,8 +615,14 @@ async function handleChat(u, body) {
   const keys = imageKeys();
   const providers = Object.keys(keys);
   const canImage = providers.length > 0 && imageCap(u) > 0;
-  const tools = canImage ? [imageTool(providers)] : undefined;
-  const system = systemPrompt(u) + (canImage
+  const tools = [...DATA_TOOLS, ...(canImage ? [imageTool(providers)] : [])];
+  const memo = ledger.context(u.u, vnDate());
+  const convFiles = conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []);
+  const system = systemPrompt(u) + `
+- TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan hoặc tinh_bang; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
+- SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
+- GHI NHỚ: thông tin lâu dài về người dùng (địa bàn, kho, người nhận báo cáo, thói quen) thì ghi_nho; họ bảo sai/quên thì quen.
+- GIÁ / TỒN KHO của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.` + (memo ? '\n' + memo : '') + (canImage
     ? `\n- Bạn TẠO ĐƯỢC ẢNH bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Sau khi tạo, chỉ cần nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
     : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.');
 
@@ -579,7 +632,7 @@ async function handleChat(u, body) {
   const notes = [];
   let j;
   let imageVnd = 0;
-  for (let step = 0; step < 3; step++) {
+  for (let step = 0; step < 8; step++) {
     j = await callClaude({
       model, system, messages, maxTokens: deep ? 16000 : 12000, tools,
       toolChoice: tools && body.image && step === 0 ? { type: 'tool', name: 'tao_anh' } : undefined,
@@ -587,11 +640,18 @@ async function handleChat(u, body) {
     totalUsd += costUsd(model, j.usage || {});
     for (const k of Object.keys(usageSum)) usageSum[k] += j.usage?.[k] || 0;
     const calls = (j.content || []).filter((b) => b.type === 'tool_use');
-    if (j.stop_reason !== 'tool_use' || !calls.length || step === 2) break;
+    if (j.stop_reason !== 'tool_use' || !calls.length || step === 7) break;
     messages.push({ role: 'assistant', content: j.content });
     const results = [];
     for (const c of calls) {
-      if (c.name !== 'tao_anh') { results.push({ type: 'tool_result', tool_use_id: c.id, content: 'Không có công cụ này', is_error: true }); continue; }
+      if (c.name !== 'tao_anh') {
+        try {
+          const out = runDataTool(u, convFiles, c.name, c.input || {});
+          if (c.name === 'ghi_so_lieu') notes.push(`[Đã ghi sổ "${out.book}" ngày ${out.day.split('-').reverse().join('/')}: ${out.changed.length} chỉ tiêu${out.warnings.length ? '; cảnh báo: ' + out.warnings.join(' ') : ''}]`);
+          results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(out).slice(0, 30000) });
+        } catch (e) { results.push({ type: 'tool_result', tool_use_id: c.id, content: e.message, is_error: true }); }
+        continue;
+      }
       const r = await runImageTool(u, conv, c.input || {});
       if (r.image) {
         images.push(r.image); imageVnd += r.vnd;
@@ -608,14 +668,13 @@ async function handleChat(u, body) {
   for (let k = 0; k < 4 && j.stop_reason === 'max_tokens'; k++) {
     messages.push({ role: 'assistant', content: raw || '...' });
     messages.push({ role: 'user', content: 'Câu trả lời vừa bị cắt vì quá dài. Hãy viết TIẾP từ đúng chữ cuối cùng ở trên (kể cả khi đang ở giữa một câu, một dòng bảng hay một khối ```), không lặp lại, không chào hỏi, không giải thích.' });
-    j = await callClaude({ model, system, messages, maxTokens: deep ? 16000 : 12000 });
+    j = await callClaude({ model, system, messages, maxTokens: deep ? 16000 : 12000, tools });
     totalUsd += costUsd(model, j.usage || {});
     for (const kk of Object.keys(usageSum)) usageSum[kk] += j.usage?.[kk] || 0;
     const more = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
     raw += more;
   }
   raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
-  const convFiles = conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []);
   const { text: shown, files } = materializeExcel(u.u, raw, convFiles);
   const vnd = totalUsd * s.usdVnd;
   conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
@@ -728,11 +787,44 @@ async function route(req, res) {
     } else {
       if (!info.text.trim()) return send(res, 400, { error: 'Không đọc được chữ/số nào trong file này' });
       fs.writeFileSync(path.join(dir, id + '.txt'), info.text);
-      if (info.kind === 'excel' || info.kind === 'word') fs.writeFileSync(path.join(dir, id + '.bin'), buf); // giữ file gốc để điền vào
+      if (info.kind === 'excel' || info.kind === 'word' || info.kind === 'csv') fs.writeFileSync(path.join(dir, id + '.bin'), buf); // giữ file gốc: điền vào + tính trên toàn bộ bảng
     }
     const meta = { id, name, ext: info.ext, kind: info.kind, size: buf.length, chars: info.text.length, truncated: info.truncated, note: info.note, fillable: !!info.fillable, at: Date.now() };
     writeJson(path.join(dir, id + '.json'), meta);
     return send(res, 200, meta);
+  }
+
+  // --- Sổ số liệu: nhân viên xem sổ của mình; quản trị xem sổ của bất kỳ ai ---
+  if (p.startsWith('/api/ledger')) {
+    const pick = (x) => (u.role === 'admin' && x ? String(x) : u.u);
+    if (p === '/api/ledger' && m === 'GET') {
+      const who = pick(url.searchParams.get('u'));
+      if (!users().some((x) => x.u === who)) return send(res, 404, { error: 'Không có tài khoản này' });
+      const today = vnDate();
+      const mq = url.searchParams.get('month');
+      const month = /^\d{4}-\d{2}$/.test(mq || '') ? mq : today.slice(0, 7);
+      const end = month === today.slice(0, 7) ? today : shiftDay(shiftDay(month + '-01', 32).slice(0, 8) + '01', -1);
+      const data = ledger.load(who);
+      const books = Object.entries(data.books).map(([name, b]) => ({
+        name, metrics: b.metrics,
+        months: [...new Set(Object.keys(b.days).map((d) => d.slice(0, 7)))].sort(),
+        days: Object.keys(b.days).filter((d) => d.startsWith(month)).sort().map((d) => ({ day: d, values: b.days[d].values, at: b.days[d].at, by: b.days[d].by })),
+        summary: ledger.summary(who, { book: name, from: month + '-01', to: end }, today).chi_tieu || {},
+      }));
+      return send(res, 200, { u: who, month, books, notes: data.notes || [], users: u.role === 'admin' ? users().map((x) => ({ u: x.u, name: x.name, dept: x.dept })) : undefined });
+    }
+    if (p === '/api/ledger/day' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const ok = ledger.removeDay(pick(b.u), String(b.book || ''), String(b.day || ''), vnDate());
+      return ok ? send(res, 200, { ok }) : send(res, 404, { error: 'Không thấy ngày này trong sổ' });
+    }
+    if (p === '/api/ledger/note' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const who = pick(b.u);
+      const notes = b.del ? ledger.removeNote(who, String(b.del)) : ledger.addNote(who, String(b.add || ''));
+      return send(res, 200, { notes });
+    }
+    return send(res, 404, { error: 'Không tìm thấy' });
   }
 
   if (p === '/api/convs' && m === 'GET') return send(res, 200, listConvs(u.u));

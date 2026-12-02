@@ -18,7 +18,7 @@ const fake = http.createServer((req, res) => {
       const body = JSON.parse(b); claudeCalls.push(body);
       const last = body.messages[body.messages.length - 1];
       const isResult = Array.isArray(last.content) && last.content[0]?.type === 'tool_result';
-      if (!isResult && body.tools) {
+      if (!isResult && body.tools?.some((t) => t.name === 'tao_anh')) {
         return res.end(JSON.stringify({ content: [{ type: 'tool_use', id: 'tu1', name: 'tao_anh', input: { mo_ta: 'Poster khuyến mại tủ lạnh', ti_le: '9:16' } }], stop_reason: 'tool_use', usage: { input_tokens: 1000, output_tokens: 50 } }));
       }
       const msg = isResult ? (last.content[0].is_error ? 'Lỗi: ' + last.content[0].content : 'Em đã tạo ảnh poster.') : 'Chưa bật ảnh';
@@ -56,7 +56,7 @@ try {
   // Chưa có khóa ảnh → không gửi công cụ
   let r = await call('/api/chat', { text: 'vẽ poster' });
   assert.equal(r.status, 200);
-  assert.equal(claudeCalls.at(-1).tools, undefined);
+  assert.ok(!claudeCalls.at(-1).tools.some((t) => t.name === 'tao_anh'));
   r = await call('/api/me/usage');
   assert.equal(r.j.canImage, false);
 
@@ -98,7 +98,7 @@ try {
   console.log('✓ hạn mức ảnh/ngày');
   await call('/api/admin/users', { u: 'dung', imagesPerDay: 0 });
   await call('/api/chat', { text: 'vẽ' });
-  assert.equal(claudeCalls.at(-1).tools, undefined);
+  assert.ok(!claudeCalls.at(-1).tools.some((t) => t.name === 'tao_anh'));
   console.log('✓ tắt tạo ảnh theo người');
 } finally {
   srv.kill(); fake.close();

@@ -35,6 +35,7 @@
         <div id="me-usage" class="usage"></div>
         <div class="me-row">
           <span id="me-name"></span>
+          <button class="link" id="btn-ledger">Sổ số liệu</button>
           <button class="link" id="btn-admin" hidden>Quản trị</button>
           <button class="link" id="btn-pw">Đổi mật khẩu</button>
           <button class="link" id="btn-logout">Thoát</button>
@@ -79,6 +80,24 @@
   </section>
 
   <!-- Quản trị -->
+  <section id="v-ledger" class="admin hidden">
+    <div class="admin-head">
+      <button class="btn" id="btn-ledger-back">← Về trò chuyện</button>
+      <h1>Sổ số liệu</h1>
+      <select id="lg-user" hidden style="width:auto"></select>
+      <input type="month" id="lg-month" style="width:auto">
+    </div>
+    <div class="admin-body">
+      <div class="tab card">
+        <h2>AI đang ghi nhớ</h2>
+        <p class="muted">Những điều AI nhớ về tài khoản này để không phải hỏi lại. Bấm ✕ để xóa điều sai.</p>
+        <ul id="lg-notes" class="notes"></ul>
+        <form id="f-note" class="row"><input name="t" placeholder="Thêm điều cần nhớ, vd: phụ trách Nghệ An – Hà Tĩnh" maxlength="300"><button class="btn">Thêm</button></form>
+      </div>
+      <div id="lg-books"></div>
+    </div>
+  </section>
+
   <section id="v-admin" class="admin hidden">
     <header class="admin-head">
       <button class="btn" id="btn-back">← Về trò chuyện</button>

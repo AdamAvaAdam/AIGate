@@ -81,7 +81,7 @@ function md(src) {
 
 // ---------- Màn hình ----------
 function show(id) {
-  for (const v of ['#v-auth', '#v-main', '#v-admin']) $(v).classList.toggle('hidden', v !== id);
+  for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger']) $(v).classList.toggle('hidden', v !== id);
 }
 let setupMode = false;
 function showAuth(setup) {
@@ -326,6 +326,47 @@ $('#f-pw').addEventListener('submit', async (e) => {
 
 // ---------- Quản trị ----------
 $('#btn-admin').onclick = () => { show('#v-admin'); loadAdmin(); };
+// ---------- Sổ số liệu ----------
+const KIND_VI = { trong_ngay: 'phát sinh trong ngày · cộng dồn', thoi_diem: 'số dư tại thời điểm', co_dinh: 'cố định · tự điền lại', chu: 'ghi chú' };
+const fmtNum = (v) => (typeof v === 'number' ? v.toLocaleString('vi-VN') : esc(v ?? ''));
+const viDay = (d) => d.split('-').reverse().join('/');
+let lgUser = '';
+async function loadLedger() {
+  const month = $('#lg-month').value;
+  let r;
+  try { r = await api('/api/ledger?' + new URLSearchParams({ ...(lgUser ? { u: lgUser } : {}), ...(month ? { month } : {}) })); } catch (e) { return toast(e.message); }
+  lgUser = r.u; $('#lg-month').value = r.month;
+  const sel = $('#lg-user');
+  sel.hidden = !r.users;
+  if (r.users) sel.innerHTML = r.users.map((x) => `<option value="${esc(x.u)}"${x.u === r.u ? ' selected' : ''}>${esc(x.name || x.u)}${x.dept ? ' · ' + esc(x.dept) : ''}</option>`).join('');
+  $('#lg-notes').innerHTML = r.notes.length ? r.notes.map((n) => `<li><span>${esc(n.text)}</span><button class="link" data-del="${esc(n.id)}" title="Xóa">✕</button></li>`).join('') : '<li class="muted"><span>Chưa ghi nhớ gì.</span></li>';
+  $$('#lg-notes [data-del]').forEach((b) => (b.onclick = async () => { await api('/api/ledger/note', { body: { u: lgUser, del: b.dataset.del } }); loadLedger(); }));
+  const host = $('#lg-books');
+  if (!r.books.length) { host.innerHTML = '<div class="tab card lg-book"><p class="muted">Sổ chưa có số liệu. Khi gửi số báo cáo ngày cho AI (vd ảnh/file Báo cáo bán hàng ngày), AI tự ghi vào đây và tự cộng lũy kế từ đầu tháng.</p></div>'; return; }
+  host.innerHTML = r.books.map((b, bi) => {
+    const ms = Object.keys(b.metrics);
+    const flows = ms.filter((m) => b.metrics[m] === 'trong_ngay' && b.summary[m]?.tong !== undefined).slice(0, 6);
+    const sumCell = (m) => { const s = b.summary[m] || {}; return b.metrics[m] === 'trong_ngay' ? fmtNum(s.tong) : fmtNum(s.moi_nhat); };
+    return `<div class="tab card lg-book"><h2>${esc(b.name)} <span class="muted">· ${b.days.length} ngày trong tháng ${esc(r.month.split('-').reverse().join('/'))}</span></h2>
+      ${flows.length ? `<div class="lg-sum">${flows.map((m) => `<div><small>${esc(m)} · lũy kế tháng</small><b>${fmtNum(b.summary[m].tong)}</b></div>`).join('')}</div>` : ''}
+      ${b.days.length ? `<div class="lg-wrap"><table class="lg-tbl"><thead><tr><th>Chỉ tiêu</th><th>Lũy kế / mới nhất</th>${b.days.map((d) => `<th>${viDay(d.day)}<button class="x" data-b="${bi}" data-day="${d.day}" title="Xóa số ngày này">✕</button></th>`).join('')}</tr></thead>
+      <tbody>${ms.map((m) => `<tr><td>${esc(m)}<span class="kind">${KIND_VI[b.metrics[m]] || ''}</span></td><td class="sum">${sumCell(m)}</td>${b.days.map((d) => `<td>${fmtNum(d.values[m])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="muted">Tháng này chưa có số.</p>'}
+    </div>`;
+  }).join('');
+  $$('#lg-books [data-day]').forEach((x) => (x.onclick = async () => {
+    const b = r.books[+x.dataset.b];
+    if (!confirm(`Xóa số ngày ${viDay(x.dataset.day)} khỏi sổ "${b.name}"?`)) return;
+    try { await api('/api/ledger/day', { body: { u: lgUser, book: b.name, day: x.dataset.day } }); loadLedger(); } catch (e) { toast(e.message); }
+  }));
+}
+$('#btn-ledger').onclick = () => { lgUser = ''; $('#lg-month').value = ''; show('#v-ledger'); $('#v-main').classList.remove('open'); loadLedger(); };
+$('#btn-ledger-back').onclick = () => show('#v-main');
+$('#lg-user').onchange = (e) => { lgUser = e.target.value; loadLedger(); };
+$('#lg-month').onchange = () => loadLedger();
+$('#f-note').addEventListener('submit', async (e) => {
+  e.preventDefault(); const t = e.target.t.value.trim(); if (!t) return;
+  try { await api('/api/ledger/note', { body: { u: lgUser, add: t } }); e.target.reset(); loadLedger(); } catch (err) { toast(err.message); }
+});
 $('#btn-back').onclick = () => { show('#v-main'); loadUsage(); };
 $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
