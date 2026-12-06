@@ -32,6 +32,7 @@ Kiểm thử: `node test/images.mjs`.
 
 ## Tài sản công ty (0.10.0)
 Mục **Tài sản** ở thanh bên: sổ máy tính, laptop, máy in, điện thoại… của công ty.
+- **Hai bên xác nhận (0.10.1):** biên bản cấp phát / thu hồi chỉ có hiệu lực khi nhân viên bấm xác nhận trên tài khoản của họ (giao: "đã nhận đủ và chịu trách nhiệm"; thu: "đã trả đủ, tình trạng đúng"). Chưa xác nhận: máy "Chờ xác nhận", không lập biên bản khác được. Nhân viên bấm "Không đúng" kèm lý do → biên bản không hiệu lực, máy về như trước, quản trị được báo. Quản trị hủy được biên bản lập nhầm. Người đã khóa TK thì thu hồi có hiệu lực ngay. Biên bản in ghi giờ xác nhận điện tử của hai bên, vẫn ký giấy.
 - Quản trị: thêm từng máy hoặc **Nhập từ Excel** (tải file mẫu, xem trước rồi mới nhập; một dòng lỗi thì không nhập dòng nào), **Cấp phát / Thu hồi** → tự lập biên bản (số BG-/TH-năm-số) để in ký, **In tem QR** (A4, 3×8 tem), **Xuất Excel**.
 - Mỗi máy có mã `VT-<loại>-0001` (LT laptop, PC máy tính bàn, MH màn hình, MI máy in, DT điện thoại, MB máy tính bảng, TB thiết bị mạng, KH khác). Quét tem bằng điện thoại → đăng nhập → mở thẳng máy đó.
 - Quyền (Quản trị → Tài khoản → cột "Quyền tài sản"): nhân viên xem máy mình giữ; trưởng bộ phận xem máy của bộ phận; kế toán xem tất cả kèm giá mua. Người khác quét tem chỉ thấy tên máy, ai đang giữ.

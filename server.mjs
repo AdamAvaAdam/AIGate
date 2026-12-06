@@ -15,7 +15,7 @@ import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS } from './lib/assets.mjs';
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 
-const VERSION = '0.10.0';
+const VERSION = '0.10.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -701,6 +701,16 @@ function assetView(x, caps, um, full = false) {
   if (full) v.history = (history || []).map((h) => ({ ...h, byName: um[h.by]?.name || h.by }));
   return v;
 }
+const hoState = (h) => h.state || 'da_xac_nhan';
+const hoSummary = (h) => ({ id: h.id, kind: h.kind, day: h.day, at: h.at, state: hoState(h), user: h.user, by: h.by, n: h.items.length, ids: h.items.map((x) => x.id), confirmAt: h.confirm?.at || null, reject: h.reject ? { at: h.reject.at, reason: h.reject.reason } : null, seen: !!h.seen });
+const hoFull = (h) => ({ ...hoSummary(h), condition: h.condition, note: h.note, after: h.after, items: h.items.map(({ prev, ...x }) => x) });
+// Việc tài sản đang chờ người này: biên bản chờ họ xác nhận; quản trị thêm biên bản bị báo sai chưa xem + máy ở chỗ TK đã khóa
+function assetTodo(u) {
+  const hos = assets.handovers();
+  const mine = hos.filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).length;
+  if (u.role !== 'admin') return { mine, admin: 0 };
+  return { mine, admin: hos.filter((h) => hoState(h) === 'tu_choi' && !h.seen).length + assetOrphans(userMapOf()).length };
+}
 // Máy còn nằm ở chỗ người đã khóa tài khoản (nghỉ việc) → cần thu hồi
 const assetOrphans = (um) => assets.all().filter((x) => x.holder && x.status !== 'thanh_ly' && !um[x.holder]?.active);
 const vnDay = (d) => (d ? d.split('-').reverse().join('/') : '');
@@ -708,11 +718,13 @@ function assetSearch(u, input) {
   const caps = assetCaps(u), um = userMapOf();
   const kw = looseTxt(input.tu_khoa);
   let list = assets.all().filter((x) => canSeeAsset(u, caps, x, um));
-  if (input.cua_toi || !kw) list = list.filter((x) => x.holder === u.u);
+  const mine = input.cua_toi || !kw;
+  if (mine) list = list.filter((x) => x.holder === u.u);
   else list = list.filter((x) => looseTxt([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.sim, x.dept, x.location, um[x.holder]?.name, x.holder, ASSET_TYPES[x.type], ASSET_STATUS[x.status]].join(' ')).includes(kw)
     || kw.split(' ').every((w) => looseTxt([x.id, x.name, x.brand, x.model, x.serial, um[x.holder]?.name, x.dept, x.location, ASSET_TYPES[x.type]].join(' ')).includes(w)));
   const today = vnDate();
   return {
+    ...(mine ? { bien_ban_cho_nguoi_hoi_xac_nhan: assets.handovers().filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).map((h) => `${h.id} (${h.kind === 'giao' ? 'nhận' : 'trả'} ${h.items.length} máy) — vào mục Tài sản bấm xác nhận`) } : {}),
     pham_vi: caps.all ? 'toàn công ty' : caps.dept ? 'bộ phận ' + caps.dept + ' và máy người hỏi giữ' : 'chỉ máy người hỏi đang giữ',
     tong: list.length,
     may: list.slice(0, 30).map((x) => ({ ma: x.id, ten: x.name, loai: ASSET_TYPES[x.type], hang_model: [x.brand, x.model].filter(Boolean).join(' '), serial: x.serial || undefined, imei: x.imei || undefined,
@@ -1021,9 +1033,12 @@ async function assetRoutes(req, res, u, url) {
 
   if (p === '/api/assets' && m === 'GET') {
     const items = assets.all().filter((x) => canSeeAsset(u, caps, x, um)).map((x) => assetView(x, caps, um));
-    const hos = assets.handovers().filter((h) => caps.all || h.user.u === u.u).slice(-200).reverse().map((h) => ({ id: h.id, kind: h.kind, day: h.day, user: h.user, by: h.by, n: h.items.length, ids: h.items.map((x) => x.id) }));
+    const all = assets.handovers();
+    const hos = all.filter((h) => caps.all || h.user.u === u.u).slice(-200).reverse().map(hoSummary);
     return send(res, 200, {
-      caps, items, handovers: hos, types: ASSET_TYPES, statuses: ASSET_STATUS, fields: ASSET_FIELDS, today: vnDate(),
+      caps, items, handovers: hos,
+      mine: all.filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).map(hoFull),
+      alerts: caps.edit ? all.filter((h) => hoState(h) === 'tu_choi' && !h.seen).map(hoSummary) : [], types: ASSET_TYPES, statuses: ASSET_STATUS, fields: ASSET_FIELDS, today: vnDate(),
       orphans: caps.all ? assetOrphans(um).map((x) => ({ id: x.id, name: x.name, holder: x.holder, holderName: um[x.holder]?.name || x.holder })) : [],
       users: caps.edit ? users().filter((x) => x.active !== false).map((x) => ({ u: x.u, name: x.name, dept: x.dept || '' })) : undefined,
     });
@@ -1035,7 +1050,7 @@ async function assetRoutes(req, res, u, url) {
       // Ai quét tem cũng biết máy là gì, ai đang giữ — không thấy giá, lịch sử
       return send(res, 200, { limited: true, item: { id: x.id, name: x.name, type: x.type, brand: x.brand || '', model: x.model || '', status: x.status, location: x.location || '', dept: x.dept || '', holderName: x.holder ? um[x.holder]?.name || x.holder : '' } });
     }
-    const hos = assets.handovers().filter((h) => h.items.some((y) => y.id === x.id) && (caps.all || h.user.u === u.u)).reverse().map((h) => ({ id: h.id, kind: h.kind, day: h.day, user: h.user, by: h.by }));
+    const hos = assets.handovers().filter((h) => h.items.some((y) => y.id === x.id) && (caps.all || h.user.u === u.u)).reverse().map(hoSummary);
     return send(res, 200, { item: assetView(x, caps, um, true), handovers: hos });
   }
   if (p === '/api/assets/save' && m === 'POST') {
@@ -1065,8 +1080,27 @@ async function assetRoutes(req, res, u, url) {
     const person = um[who] || { name: who, dept: '' };
     try {
       const rec = assets.handoverDo({ kind: b.kind, ids, user: { u: who, name: person.name, dept: person.dept }, by: { u: u.u, name: u.name, dept: u.dept || '' }, day: b.day, condition: b.condition, after: b.after, note: b.note });
-      return send(res, 200, { record: { id: rec.id, kind: rec.kind, n: rec.items.length } });
+      // Người trả đã khóa TK (nghỉ việc) thì không xác nhận được → thu hồi có hiệu lực ngay
+      if (rec.kind === 'thu' && !um[who]?.active) assets.handoverForce(rec.id, u.u, 'người trả đã nghỉ việc (tài khoản đã khóa), quản trị nhận lại một mình');
+      const fresh = assets.handover(rec.id);
+      rec.state = fresh.state;
+      return send(res, 200, { record: { id: rec.id, kind: rec.kind, n: rec.items.length, state: rec.state, user: rec.user } });
     } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  // Người nhận / người trả xác nhận (hoặc báo không đúng) trên tài khoản của mình
+  if (p === '/api/assets/answer' && m === 'POST') {
+    const b = await readJsonBody(req);
+    try {
+      const rec = assets.handoverAnswer(String(b.id || ''), u.u, { ok: b.ok === true, reason: b.reason, ip: clientIp(req), ua: req.headers['user-agent'] || '' });
+      logErr('assets', `${u.u} ${rec.state === 'da_xac_nhan' ? 'xác nhận' : 'báo không đúng'} biên bản ${rec.id}`);
+      return send(res, 200, { record: hoSummary(rec) });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if ((p === '/api/assets/cancel' || p === '/api/assets/seen') && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    try { return send(res, 200, { record: hoSummary(p.endsWith('cancel') ? assets.handoverCancel(String(b.id || ''), u.u) : assets.handoverSeen(String(b.id || ''))) }); }
+    catch (e) { return send(res, 400, { error: e.message }); }
   }
   if (p === '/api/assets/bb' && m === 'GET') {
     const rec = assets.handover(String(url.searchParams.get('id') || ''));
@@ -1206,7 +1240,7 @@ async function route(req, res) {
     const today = vnDate();
     const cap = imageCap(u);
     const canImage = cap > 0 && Object.keys(imageKeys()).length > 0;
-    return send(res, 200, { ...usageView(u), allowDeep: !!u.allowDeep || u.role === 'admin', canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap });
+    return send(res, 200, { ...usageView(u), assetTodo: assetTodo(u), allowDeep: !!u.allowDeep || u.role === 'admin', canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap });
   }
 
   if (p === '/api/upload' && m === 'POST') {

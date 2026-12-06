@@ -37,7 +37,7 @@
         <div id="me-usage" class="usage"></div>
         <div class="me-row">
           <span id="me-name"></span>
-          <button class="link" id="btn-assets">Tài sản</button>
+          <button class="link" id="btn-assets">Tài sản<span id="as-badge" class="badge" hidden></span></button>
           <button class="link" id="btn-ledger">Sổ số liệu</button>
           <button class="link" id="btn-admin" hidden>Quản trị</button>
           <button class="link" id="btn-pw">Đổi mật khẩu</button>
@@ -52,6 +52,7 @@
         <button class="icon-btn" id="btn-menu" aria-label="Danh sách">☰</button>
         <h1 id="chat-title">Cuộc trò chuyện mới</h1>
       </header>
+      <button type="button" id="as-pend" class="as-pend" hidden></button>
       <div id="msgs" class="msgs">
       </div>
       <form id="f-chat" class="composer">
@@ -106,6 +107,8 @@
       </div>
     </div>
     <div class="admin-body">
+      <div id="as-mine"></div>
+      <div id="as-alerts" class="as-alert" hidden></div>
       <div id="as-orphans" class="as-alert" hidden></div>
       <div id="as-stats" class="as-stats"></div>
       <div class="tab card" id="as-list-card">
@@ -344,7 +347,7 @@
       <label class="full">Ghi chú trên biên bản<input name="note" maxlength="500"></label>
     </div>
     <p class="err" id="ho-err"></p>
-    <div class="row"><button class="btn primary" value="ok" id="ho-ok">Lập biên bản</button><span class="muted">Lập xong mở bản in để hai bên ký.</span></div>
+    <div class="row"><button class="btn primary" value="ok" id="ho-ok">Lập biên bản</button><span class="muted">Lập xong, nhân viên bấm xác nhận trên tài khoản của họ thì mới có hiệu lực.</span></div>
   </form>
 </dialog>
 <dialog id="dlg-import" class="as-dlg">

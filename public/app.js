@@ -159,7 +159,15 @@ async function loadUsage() {
     $('#img-wrap').hidden = true; // tạo ảnh bằng lời, không cần tích ô
     $('#img-left').textContent = u.canImage ? `(còn ${u.imagesLeft}/${u.imageCap} ảnh hôm nay)` : '';
     renderUsage(u);
+    renderAssetTodo(u.assetTodo);
   } catch {}
+}
+function renderAssetTodo(t) {
+  if (!t) return;
+  const n = (t.mine || 0) + (t.admin || 0);
+  $('#as-badge').hidden = !n; $('#as-badge').textContent = n;
+  $('#as-pend').hidden = !t.mine;
+  $('#as-pend').innerHTML = t.mine ? `📋 Anh/chị có <b>${t.mine} biên bản tài sản</b> chờ xác nhận — <u>bấm để xem và xác nhận</u>` : '';
 }
 
 async function loadConvs() {
@@ -863,7 +871,7 @@ $('#btn-update').onclick = async () => {
 let AS = null; // {caps, items, handovers, types, statuses, users, orphans, today}
 const asSel = new Set();
 const AS_ICON = { LT: '💻', PC: '🖥️', MH: '🖵', MI: '🖨️', DT: '📱', MB: '📱', TB: '📡', KH: '📦' };
-const AS_TONE = { dang_dung: 'ok', trong_kho: '', dang_sua: 'mid', hong: 'bad', mat: 'bad', thanh_ly: 'off' };
+const AS_TONE = { cho_xac_nhan: 'mid', dang_dung: 'ok', trong_kho: '', dang_sua: 'mid', hong: 'bad', mat: 'bad', thanh_ly: 'off' };
 const daysTo = (d) => (d ? Math.round((Date.parse(d) - Date.parse(AS.today)) / 86400000) : null);
 const asStatusTag = (s) => `<span class="st ${AS_TONE[s] || ''}">${esc(AS.statuses[s] || s)}</span>`;
 function asWarranty(x) {
@@ -894,10 +902,14 @@ async function loadAssets() {
   $('#as-title').textContent = c.all ? 'Tài sản công ty' : c.dept ? `Tài sản · ${c.dept}` : 'Thiết bị đang giữ';
   const keep = (sel, html) => { const v = sel.value; sel.innerHTML = html; sel.value = [...sel.options].some((o) => o.value === v) ? v : ''; };
   keep($('#as-ftype'), '<option value="">Mọi loại</option>' + Object.entries(AS.types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(''));
-  keep($('#as-fstatus'), '<option value="">Mọi tình trạng</option><option value="!thanh_ly">Trừ đã thanh lý</option><option value="bh30">Sắp/đã hết bảo hành</option>' + Object.entries(AS.statuses).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(''));
+  keep($('#as-fstatus'), '<option value="">Mọi tình trạng</option><option value="!thanh_ly">Trừ đã thanh lý</option><option value="bh30">Sắp/đã hết bảo hành</option><option value="pending">Chờ nhân viên xác nhận</option>' + Object.entries(AS.statuses).filter(([k]) => k !== 'cho_xac_nhan').map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(''));
   const depts = [...new Set(AS.items.map((x) => x.dept).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
   keep($('#as-fdept'), '<option value="">Mọi bộ phận</option>' + depts.map((d) => `<option>${esc(d)}</option>`).join(''));
   $('#as-filters').hidden = !(c.all || c.dept);
+  renderMine();
+  $('#as-alerts').hidden = !AS.alerts.length;
+  $('#as-alerts').innerHTML = AS.alerts.map((h) => `<div class="as-al"><span><b>${esc(h.id)}</b> bị <b>${esc(h.user.name)}</b> báo không đúng: “${esc(h.reject.reason)}”. Máy đã trở về như trước; sửa lại rồi lập biên bản mới.</span><button class="btn" data-seen="${esc(h.id)}">Đã xem</button></div>`).join('');
+  renderAssetTodo({ mine: AS.mine.length, admin: AS.caps.edit ? AS.alerts.length + AS.orphans.length : 0 });
   $('#as-orphans').hidden = !AS.orphans.length;
   if (AS.orphans.length) {
     const by = {}; for (const o of AS.orphans) (by[o.holderName] ||= []).push(o.id);
@@ -905,10 +917,10 @@ async function loadAssets() {
   }
   const live = AS.items.filter((x) => x.status !== 'thanh_ly');
   const cnt = (f) => live.filter(f).length;
-  const st = [['', 'Tổng thiết bị', live.length], ['dang_dung', 'Đang dùng', cnt((x) => x.status === 'dang_dung')], ['trong_kho', 'Chưa giao', cnt((x) => x.status === 'trong_kho')], ['hongsua', 'Hỏng / đang sửa', cnt((x) => ['hong', 'dang_sua', 'mat'].includes(x.status))], ['bh30', 'Hết BH trong 30 ngày', cnt((x) => x.warrantyUntil && daysTo(x.warrantyUntil) <= 30)]];
+  const st = [['', 'Tổng thiết bị', live.length], ['dang_dung', 'Đang dùng', cnt((x) => x.status === 'dang_dung')], ['trong_kho', 'Chưa giao', cnt((x) => x.status === 'trong_kho')], ['pending', 'Chờ xác nhận', cnt((x) => !!x.pending)], ['hongsua', 'Hỏng / đang sửa', cnt((x) => ['hong', 'dang_sua', 'mat'].includes(x.status))], ['bh30', 'Hết BH trong 30 ngày', cnt((x) => x.warrantyUntil && daysTo(x.warrantyUntil) <= 30)]];
   $('#as-stats').innerHTML = (c.all || c.dept) && AS.items.length ? st.map(([k, t, n]) => `<button class="as-stat${n && k === 'bh30' ? ' warn' : ''}" data-f="${k}"><small>${t}</small><b>${n}</b></button>`).join('') : '';
   $('#as-ho-card').hidden = !AS.handovers.length;
-  $('#as-ho').innerHTML = '<tr><th>Số</th><th>Ngày</th><th>Loại</th><th>Người nhận / trả</th><th>Số máy</th><th></th></tr>' + AS.handovers.slice(0, 30).map((h) => `<tr><td>${esc(h.id)}</td><td>${viDay(h.day)}</td><td>${h.kind === 'giao' ? 'Bàn giao' : 'Thu hồi'}</td><td>${esc(h.user.name)}${h.user.dept ? ` <span class="muted">· ${esc(h.user.dept)}</span>` : ''}</td><td>${h.n}</td><td><a href="/api/assets/bb?id=${encodeURIComponent(h.id)}" target="_blank">🖨 Biên bản</a></td></tr>`).join('');
+  $('#as-ho').innerHTML = '<tr><th>Số</th><th>Ngày</th><th>Loại</th><th>Người nhận / trả</th><th>Số máy</th><th>Xác nhận của nhân viên</th><th></th></tr>' + AS.handovers.slice(0, 50).map((h) => `<tr><td>${esc(h.id)}</td><td>${viDay(h.day)}</td><td>${h.kind === 'giao' ? 'Bàn giao' : 'Thu hồi'}</td><td>${esc(h.user.name)}${h.user.dept ? ` <span class="muted">· ${esc(h.user.dept)}</span>` : ''}</td><td>${h.n}</td><td>${hoStateHtml(h)}</td><td class="nowrap"><a href="/api/assets/bb?id=${encodeURIComponent(h.id)}" target="_blank">🖨 Biên bản</a>${AS.caps.edit && h.state === 'cho_xac_nhan' ? ` · <button class="link" data-cancel="${esc(h.id)}">Hủy</button>` : ''}</td></tr>`).join('');
   renderAssets();
 }
 $('#as-stats').addEventListener('click', (e) => {
@@ -916,12 +928,60 @@ $('#as-stats').addEventListener('click', (e) => {
   const f = b.dataset.f;
   $('#as-fstatus').value = f === 'hongsua' ? 'hong' : f; renderAssets();
 });
+function hoStateHtml(h) {
+  const t = (ms) => new Date(ms).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+  if (h.state === 'cho_xac_nhan') return '<span class="st mid">Chờ xác nhận</span>';
+  if (h.state === 'tu_choi') return `<span class="st bad" title="${esc(h.reject?.reason || '')}">Báo không đúng</span>`;
+  if (h.state === 'huy') return '<span class="st off">Đã hủy</span>';
+  return `<span class="st ok">Đã xác nhận</span>${h.confirmAt ? `<small>${t(h.confirmAt)}</small>` : ''}`;
+}
+// Biên bản chờ chính người đang đăng nhập xác nhận
+function renderMine() {
+  $('#as-mine').innerHTML = AS.mine.map((h) => {
+    const giao = h.kind === 'giao';
+    return `<div class="as-mine card" data-id="${esc(h.id)}">
+      <h2>${giao ? '📥 Biên bản bàn giao chờ anh/chị xác nhận đã nhận' : '📤 Biên bản thu hồi chờ anh/chị xác nhận đã trả'}</h2>
+      <p class="muted">Số ${esc(h.id)} · ngày ${viDay(h.day)} · ${giao ? 'người giao' : 'người nhận lại'}: <b>${esc(h.by.name)}</b> · <a href="/api/assets/bb?id=${encodeURIComponent(h.id)}" target="_blank">xem bản in</a></p>
+      <div class="tblwrap"><table class="tbl"><tr><th>Mã</th><th>Thiết bị</th><th>Serial / IMEI</th></tr>${h.items.map((x) => `<tr><td class="code">${esc(x.id)}</td><td>${esc(x.name)}${x.brand || x.model ? `<small>${esc([x.brand, x.model].filter(Boolean).join(' '))}</small>` : ''}</td><td>${esc(x.serial || '')}${x.imei ? ' ' + esc(x.imei) : ''}</td></tr>`).join('')}</table></div>
+      <p>Tình trạng ghi trên biên bản: <b>${esc(h.condition || (giao ? 'Hoạt động bình thường' : '(không ghi)'))}</b>${!giao ? ` · sau khi trả máy là <b>${esc(AS.statuses[h.after] || '')}</b>` : ''}${h.note ? `<br>Ghi chú: ${esc(h.note)}` : ''}</p>
+      <p class="as-promise">${giao ? 'Bấm xác nhận nghĩa là anh/chị đã nhận đủ các máy trên đúng tình trạng ghi, và từ lúc này chịu trách nhiệm bảo quản, sử dụng đúng mục đích, báo ngay khi hỏng hoặc mất, hoàn trả khi nghỉ việc hoặc khi công ty yêu cầu.' : 'Bấm xác nhận nghĩa là anh/chị đã trả đủ các máy trên và đồng ý với tình trạng ghi trong biên bản.'}</p>
+      <div class="row"><button class="btn primary" data-ans="ok">${giao ? '✓ Tôi đã nhận đủ và chịu trách nhiệm' : '✓ Tôi xác nhận đã trả đủ, tình trạng đúng'}</button><button class="btn" data-ans="no">Không đúng…</button></div>
+      <div class="as-no" hidden><textarea rows="2" maxlength="500" placeholder="Ghi rõ chỗ không đúng: thiếu sạc, sai serial, máy vỡ màn hình…"></textarea><div class="row"><button class="btn" data-ans="send">Gửi báo không đúng</button><span class="muted">Biên bản sẽ không có hiệu lực, người quản lý tài sản nhận được báo để sửa.</span></div></div>
+    </div>`;
+  }).join('');
+}
+$('#as-mine').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-ans]'); if (!b) return;
+  const box = b.closest('.as-mine'), id = box.dataset.id, h = AS.mine.find((x) => x.id === id);
+  if (b.dataset.ans === 'no') { $('.as-no', box).hidden = false; return $('textarea', box).focus(); }
+  let body;
+  if (b.dataset.ans === 'ok') {
+    if (!confirm(h.kind === 'giao' ? `Xác nhận đã nhận đủ ${h.n} máy trong biên bản ${id}?\nTừ lúc này anh/chị chịu trách nhiệm bảo quản các máy này.` : `Xác nhận đã trả đủ ${h.n} máy trong biên bản ${id}, tình trạng đúng như ghi?`)) return;
+    body = { id, ok: true };
+  } else body = { id, ok: false, reason: $('textarea', box).value.trim() };
+  b.disabled = true;
+  try {
+    await api('/api/assets/answer', { body });
+    toast(body.ok ? (h.kind === 'giao' ? 'Đã xác nhận nhận máy. Cảm ơn anh/chị!' : 'Đã xác nhận trả máy.') : 'Đã gửi báo không đúng cho người quản lý tài sản.');
+    await loadAssets(); loadUsage();
+  } catch (err) { toast(err.message); b.disabled = false; }
+});
+$('#as-pend').onclick = () => openAssets();
+$('#as-alerts').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-seen]'); if (!b) return;
+  try { await api('/api/assets/seen', { body: { id: b.dataset.seen } }); loadAssets(); } catch (err) { toast(err.message); }
+});
+$('#as-ho').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-cancel]'); if (!b) return;
+  if (!confirm(`Hủy biên bản ${b.dataset.cancel}? Các máy trong biên bản trở về như trước khi lập.`)) return;
+  try { await api('/api/assets/cancel', { body: { id: b.dataset.cancel } }); toast('Đã hủy biên bản'); loadAssets(); } catch (err) { toast(err.message); }
+});
 $('#as-orphans').addEventListener('click', (e) => { const a = e.target.closest('[data-open]'); if (a) { e.preventDefault(); openAsset(a.dataset.open); } });
 for (const id of ['#as-q', '#as-ftype', '#as-fstatus', '#as-fdept']) $(id).addEventListener('input', () => renderAssets());
 function asFiltered() {
   const q = looseJs($('#as-q').value.trim()), t = $('#as-ftype').value, s = $('#as-fstatus').value, d = $('#as-fdept').value;
   return AS.items.filter((x) => (!t || x.type === t)
-    && (!s || (s === '!thanh_ly' ? x.status !== 'thanh_ly' : s === 'bh30' ? x.status !== 'thanh_ly' && x.warrantyUntil && daysTo(x.warrantyUntil) <= 30 : s === 'hong' ? ['hong', 'dang_sua', 'mat'].includes(x.status) : x.status === s))
+    && (!s || (s === 'pending' ? !!x.pending : s === '!thanh_ly' ? x.status !== 'thanh_ly' : s === 'bh30' ? x.status !== 'thanh_ly' && x.warrantyUntil && daysTo(x.warrantyUntil) <= 30 : s === 'hong' ? ['hong', 'dang_sua', 'mat'].includes(x.status) : x.status === s))
     && (!d || x.dept === d)
     && (!q || q.split(/\s+/).every((w) => looseJs([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.holderName, x.holder, x.dept, x.location, AS.types[x.type]].join(' ')).includes(w))));
 }
@@ -932,7 +992,7 @@ function renderAssets() {
     list.map((x) => `<tr data-id="${esc(x.id)}"${asSel.has(x.id) ? ' class="sel"' : ''}>${sel ? `<td><input type="checkbox" class="as-sel"${asSel.has(x.id) ? ' checked' : ''}></td>` : ''}<td class="code">${esc(x.id)}</td>` +
       `<td><span class="ic">${AS_ICON[x.type] || ''}</span>${esc(x.name)}${x.brand || x.model || x.serial ? `<small>${esc([x.brand, x.model].filter(Boolean).join(' '))}${x.serial ? ` · SN ${esc(x.serial)}` : ''}</small>` : ''}</td>` +
       `<td>${x.holder ? esc(x.holderName) + (x.holderLocked ? ' <span class="tag off">TK đã khóa</span>' : '') : '<span class="muted">—</span>'}</td>` +
-      `<td class="mh">${esc(x.dept || '')}${x.location ? `<small>${esc(x.location)}</small>` : ''}</td><td>${asStatusTag(x.status)}</td><td class="mh">${asWarranty(x)}</td>${c.money ? `<td class="n mh">${x.price ? (+x.price).toLocaleString('vi-VN') : ''}</td>` : ''}</tr>`).join('');
+      `<td class="mh">${esc(x.dept || '')}${x.location ? `<small>${esc(x.location)}</small>` : ''}</td><td>${asStatusTag(x.status)}${x.pending && x.status !== 'cho_xac_nhan' ? '<small>chờ xác nhận trả</small>' : ''}</td><td class="mh">${asWarranty(x)}</td>${c.money ? `<td class="n mh">${x.price ? (+x.price).toLocaleString('vi-VN') : ''}</td>` : ''}</tr>`).join('');
   const em = $('#as-empty');
   em.hidden = !!list.length;
   em.innerHTML = AS.items.length ? 'Không có thiết bị nào khớp bộ lọc.' : c.edit ? 'Sổ chưa có thiết bị nào. Bấm <b>＋ Thêm thiết bị</b> để nhập từng máy, hoặc <b>Nhập từ Excel</b> để nhập cả danh sách (có file mẫu).' : c.all || c.dept ? 'Chưa có thiết bị nào trong phạm vi anh/chị được xem.' : 'Anh/chị chưa giữ thiết bị nào của công ty. Nếu đang dùng máy công ty mà chưa thấy ở đây, báo người quản lý tài sản.';
@@ -971,7 +1031,7 @@ async function openAsset(id) {
   const f = $('#f-asset'), el = f.elements, c = AS.caps;
   $('#fa-err').textContent = ''; $('#fa-more').innerHTML = '';
   el.type.innerHTML = Object.entries(AS.types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
-  el.status.innerHTML = Object.entries(AS.statuses).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  el.status.innerHTML = Object.entries(AS.statuses).filter(([k]) => k !== 'cho_xac_nhan' || r?.item?.status === k).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   let r = null;
   if (id) {
     try { r = await api('/api/assets/item?id=' + encodeURIComponent(id)); } catch (e) { return toast(e.message); }
@@ -1000,8 +1060,10 @@ async function openAsset(id) {
     $('#fa-holder').innerHTML += `<dl class="as-dl">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="muted">Máy hỏng, thất lạc hoặc cần đổi thì báo người quản lý tài sản.</p>`;
   }
   $('#fa-save').hidden = !c.edit;
-  $('#fa-give').hidden = isNew || !c.edit || !!x.holder || x.status === 'thanh_ly';
-  $('#fa-take').hidden = isNew || !c.edit || !x.holder;
+  $('#fa-give').hidden = isNew || !c.edit || !!x.holder || x.status === 'thanh_ly' || !!x.pending;
+  $('#fa-take').hidden = isNew || !c.edit || !x.holder || !!x.pending;
+  if (c.edit) el.status.disabled = !!x.pending;
+  if (x.pending) $('#fa-holder').innerHTML += `<p class="as-wait">⏳ Đang chờ ${esc(x.holderName || '')} xác nhận biên bản <a href="/api/assets/bb?id=${encodeURIComponent(x.pending)}" target="_blank">${esc(x.pending)}</a>. Lập nhầm thì hủy ở bảng "Biên bản gần đây".</p>`;
   $('#fa-label').hidden = isNew || !c.edit;
   faPhone();
   if (!isNew) {
@@ -1038,6 +1100,8 @@ let hoKind = 'giao', hoIds = [];
 function openHo(kind, ids) {
   const items = ids.map((id) => AS.items.find((x) => x.id === id)).filter(Boolean);
   if (!items.length) return toast('Chưa chọn máy nào');
+  const pend = items.filter((x) => x.pending);
+  if (pend.length) return toast(`${pend.map((x) => x.id).join(', ')} đang chờ xác nhận biên bản — chờ xác nhận xong hoặc hủy biên bản đó`);
   if (kind === 'giao') {
     const busy = items.filter((x) => x.holder || x.status === 'thanh_ly');
     if (busy.length) return toast(`${busy.map((x) => x.id).join(', ')} đang ở chỗ người khác hoặc đã thanh lý — bỏ chọn hoặc thu hồi trước`);
@@ -1079,7 +1143,8 @@ $('#f-ho').addEventListener('submit', async (e) => {
   try {
     const r = await api('/api/assets/handover', { body: { kind: hoKind, ids: hoIds, user, day: el.day.value, condition: el.condition.value, after: el.after.value, note: el.note.value } });
     $('#ho-ok').hidden = true;
-    $('#ho-err').innerHTML = `<span class="ok-line">✓ Đã lập biên bản <b>${esc(r.record.id)}</b> (${r.record.n} máy). <a class="dl" href="/api/assets/bb?id=${encodeURIComponent(r.record.id)}" target="_blank">🖨 Mở biên bản để in, ký</a></span>`;
+    const waitTxt = r.record.state === 'cho_xac_nhan' ? ` Chờ <b>${esc(r.record.user.name)}</b> đăng nhập AI nội bộ bấm xác nhận thì mới có hiệu lực.` : ' Người trả đã nghỉ việc nên biên bản có hiệu lực ngay.';
+    $('#ho-err').innerHTML = `<span class="ok-line">✓ Đã lập biên bản <b>${esc(r.record.id)}</b> (${r.record.n} máy).${waitTxt} <a class="dl" href="/api/assets/bb?id=${encodeURIComponent(r.record.id)}" target="_blank">🖨 Mở biên bản để in, ký</a></span>`;
     asSel.clear();
     loadAssets();
   } catch (err) { $('#ho-err').textContent = err.message; $('#ho-ok').disabled = false; }

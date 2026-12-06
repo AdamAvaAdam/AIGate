@@ -83,21 +83,46 @@ try {
   assert.equal(r.j.item.location, 'Kho Nghệ An'); assert.match(r.j.item.history.at(-1).text, /Giá mua: 18\.500\.000đ → 19\.000\.000đ/);
   console.log('✓ thêm / sửa tay, lịch sử ghi rõ thay đổi');
 
-  // Cấp phát → biên bản
+  // Cấp phát → biên bản chờ người nhận xác nhận
   r = await call('/api/assets/handover', { kind: 'giao', ids: ['VT-LT-0002', 'VT-DT-0001'], user: 'kho.nv', condition: 'Bình thường, có sạc', day: '2026-12-07' });
-  assert.equal(r.status, 200, JSON.stringify(r.j)); assert.equal(r.j.record.id, 'BG-2026-0001'); assert.equal(r.j.record.n, 2);
-  assert.equal((await call('/api/assets/handover', { kind: 'giao', ids: ['VT-LT-0002'], user: 'bh.ha' })).status, 400, 'đang ở chỗ người khác thì không giao');
+  assert.equal(r.status, 200, JSON.stringify(r.j)); assert.equal(r.j.record.id, 'BG-2026-0001'); assert.equal(r.j.record.n, 2); assert.equal(r.j.record.state, 'cho_xac_nhan');
+  let x = (await call('/api/assets/item?id=VT-LT-0002')).j.item;
+  assert.equal(x.holder, 'kho.nv'); assert.equal(x.status, 'cho_xac_nhan'); assert.equal(x.holderSince, null); assert.equal(x.pending, 'BG-2026-0001'); assert.equal(x.price, 19000000);
+  assert.equal((await call('/api/assets/handover', { kind: 'giao', ids: ['VT-LT-0002'], user: 'bh.ha' })).status, 400, 'đang chờ xác nhận thì không lập biên bản khác');
+  assert.equal((await call('/api/assets/save', { id: 'VT-LT-0002', status: 'Hỏng' })).status, 400, 'đang chờ thì không đổi tình trạng tay');
   r = await call('/api/assets/bb?id=BG-2026-0001');
   assert.equal(r.status, 200); assert.match(r.text, /BIÊN BẢN BÀN GIAO TÀI SẢN/); assert.match(r.text, /Thủ kho Nam/); assert.match(r.text, /VT-DT-0001/); assert.match(r.text, /CÔNG TY TNHH THƯƠNG MẠI VIỆT TUẤN/);
-  let x = (await call('/api/assets/item?id=VT-LT-0002')).j.item;
-  assert.equal(x.holder, 'kho.nv'); assert.equal(x.status, 'dang_dung'); assert.equal(x.price, 19000000);
-  console.log('✓ cấp phát nhiều máy một biên bản, in biên bản, chặn giao trùng');
+  assert.match(r.text, /Đang chờ Thủ kho Nam xác nhận/); assert.match(r.text, /Chưa xác nhận trên AI nội bộ/); assert.match(r.text, /Lập và xác nhận trên AI nội bộ lúc/);
+  // Lập nhầm → quản trị hủy, máy trở về như trước
+  r = await call('/api/assets/handover', { kind: 'giao', ids: ['VT-MI-0001'], user: 'bh.ha' }); assert.equal(r.j.record.id, 'BG-2026-0002');
+  assert.equal((await call('/api/assets/cancel', { id: 'BG-2026-0002' })).j.record.state, 'huy');
+  x = (await call('/api/assets/item?id=VT-MI-0001')).j.item;
+  assert.equal(x.holder, null); assert.equal(x.status, 'dang_dung'); assert.equal(x.dept, 'Kho'); assert.equal(x.pending, null);
+  assert.match((await call('/api/assets/bb?id=BG-2026-0002')).text, /BIÊN BẢN ĐÃ HỦY/);
+  console.log('✓ cấp phát → chờ người nhận xác nhận; chặn biên bản chồng; hủy biên bản lập nhầm');
+
+  // Người nhận xác nhận trên tài khoản của mình
+  await as('bh.ha', 'banhang123');
+  assert.equal((await call('/api/assets/answer', { id: 'BG-2026-0001', ok: true })).status, 400, 'người khác không xác nhận hộ');
+  assert.equal((await call('/api/assets/answer', { id: 'BG-2026-0002', ok: true })).status, 400, 'biên bản đã hủy');
+  await as('kho.nv', 'khonv1234');
+  assert.deepEqual((await call('/api/me/usage')).j.assetTodo, { mine: 1, admin: 0 });
+  r = await call('/api/assets'); assert.equal(r.j.mine.length, 1); assert.equal(r.j.mine[0].items.length, 2); assert.equal(r.j.mine[0].items[0].prev, undefined);
+  assert.equal((await call('/api/assets/answer', { id: 'BG-2026-0001', ok: false, reason: '' })).status, 400, 'báo sai phải ghi lý do');
+  r = await call('/api/assets/answer', { id: 'BG-2026-0001', ok: true });
+  assert.equal(r.status, 200, JSON.stringify(r.j)); assert.equal(r.j.record.state, 'da_xac_nhan');
+  assert.equal((await call('/api/assets/answer', { id: 'BG-2026-0001', ok: true })).status, 400, 'không xác nhận 2 lần');
+  x = (await call('/api/assets/item?id=VT-LT-0002')).j.item;
+  assert.equal(x.status, 'dang_dung'); assert.ok(x.holderSince > 0); assert.equal(x.pending, null); assert.match(x.history.at(-1).text, /xác nhận đã nhận .* chịu trách nhiệm/);
+  assert.match((await call('/api/assets/bb?id=BG-2026-0001')).text, /✓ Đã xác nhận trên AI nội bộ lúc[\s\S]*kho\.nv/);
+  assert.deepEqual((await call('/api/me/usage')).j.assetTodo, { mine: 0, admin: 0 });
+  console.log('✓ người nhận bấm xác nhận mới có hiệu lực; biên bản in ghi giờ xác nhận của hai bên');
 
   // Quyền xem
   await as('kho.nv', 'khonv1234');
   r = await call('/api/assets');
   assert.deepEqual(r.j.items.map((y) => y.id).sort(), ['VT-DT-0001', 'VT-LT-0002']); assert.equal(r.j.items[0].price, undefined, 'nhân viên không thấy giá');
-  assert.equal(r.j.handovers.length, 1); assert.equal((await call('/api/assets/bb?id=BG-2026-0001')).status, 200, 'người nhận xem được biên bản của mình');
+  assert.equal(r.j.handovers.length, 1); assert.equal(r.j.mine.length, 0); assert.equal((await call('/api/assets/bb?id=BG-2026-0001')).status, 200, 'người nhận xem được biên bản của mình');
   r = await call('/api/assets/item?id=VT-LT-0001'); assert.equal(r.j.limited, true); assert.equal(r.j.item.holderName, 'Trần Thị Hà'); assert.equal(r.j.item.price, undefined);
   assert.equal((await call('/api/assets/save', { id: 'VT-LT-0002', note: 'x' })).status, 403);
   assert.equal((await call('/api/assets/handover', { kind: 'thu', ids: ['VT-LT-0002'] })).status, 403);
@@ -119,27 +144,50 @@ try {
   script.push([['tra_tai_san', { cua_toi: true }]]);
   r = await call('/api/chat', { text: 'laptop em đang giữ còn bảo hành không?' });
   assert.equal(r.status, 200, JSON.stringify(r.j));
-  assert.match(r.j.message.text, /VT-LT-0002/); assert.match(r.j.message.text, /01\/05\/2027/); assert.doesNotMatch(r.j.message.text, /gia_mua/);
+  assert.match(r.j.message.text, /VT-LT-0002/); assert.match(r.j.message.text, /01\/05\/2027/); assert.doesNotMatch(r.j.message.text, /gia_mua/); assert.match(r.j.message.text, /bien_ban_cho_nguoi_hoi_xac_nhan/);
   script.push([['tra_tai_san', { tu_khoa: 'Canon' }]]);
   r = await call('/api/chat', { text: 'máy in canon ai giữ' });
   assert.match(r.j.message.text, /"tong":0/, 'nhân viên không tra được máy ngoài phạm vi');
   console.log('✓ AI tra máy mình giữ, không lộ máy ngoài phạm vi, không lộ giá');
 
-  // Thu hồi + khóa TK → nhắc thu hồi
+  // Thu hồi: người trả cũng phải xác nhận; báo không đúng thì biên bản treo
   await as('dung', 'matkhau123');
   assert.equal((await call('/api/assets/handover', { kind: 'thu', ids: ['VT-LT-0002', 'VT-LT-0001'] })).status, 400, 'hai người giữ khác nhau');
   r = await call('/api/assets/handover', { kind: 'thu', ids: ['VT-LT-0002'], after: 'hong', condition: 'Vỡ bản lề', day: '2026-12-08' });
-  assert.equal(r.j.record.id, 'TH-2026-0002');
+  assert.equal(r.j.record.id, 'TH-2026-0003'); assert.equal(r.j.record.state, 'cho_xac_nhan');
   x = (await call('/api/assets/item?id=VT-LT-0002')).j.item;
-  assert.equal(x.holder, null); assert.equal(x.status, 'hong'); assert.equal(x.history.length, 4);
-  assert.match((await call('/api/assets/bb?id=TH-2026-0002')).text, /BIÊN BẢN THU HỒI TÀI SẢN[\s\S]*Vỡ bản lề[\s\S]*Hỏng/);
+  assert.equal(x.holder, 'kho.nv', 'chưa xác nhận thì máy vẫn tính ở chỗ người trả'); assert.equal(x.status, 'dang_dung'); assert.equal(x.pending, 'TH-2026-0003');
+  await as('kho.nv', 'khonv1234');
+  r = await call('/api/assets/answer', { id: 'TH-2026-0003', ok: false, reason: 'Bản lề không vỡ, chỉ lỏng' });
+  assert.equal(r.j.record.state, 'tu_choi');
+  await as('dung', 'matkhau123');
+  x = (await call('/api/assets/item?id=VT-LT-0002')).j.item;
+  assert.equal(x.holder, 'kho.nv'); assert.equal(x.status, 'dang_dung'); assert.equal(x.pending, null);
+  r = await call('/api/assets'); assert.deepEqual(r.j.alerts.map((h) => h.id), ['TH-2026-0003']); assert.equal(r.j.alerts[0].reject.reason, 'Bản lề không vỡ, chỉ lỏng');
+  assert.equal((await call('/api/me/usage')).j.assetTodo.admin, 1);
+  assert.match((await call('/api/assets/bb?id=TH-2026-0003')).text, /KHÔNG CÓ HIỆU LỰC[\s\S]*Bản lề không vỡ/);
+  await call('/api/assets/seen', { id: 'TH-2026-0003' });
+  assert.equal((await call('/api/assets')).j.alerts.length, 0);
+  r = await call('/api/assets/handover', { kind: 'thu', ids: ['VT-LT-0002'], after: 'hong', condition: 'Bản lề lỏng', day: '2026-12-08' });
+  assert.equal(r.j.record.id, 'TH-2026-0004');
+  await as('kho.nv', 'khonv1234');
+  assert.equal((await call('/api/assets/answer', { id: 'TH-2026-0004', ok: true })).j.record.state, 'da_xac_nhan');
+  await as('dung', 'matkhau123');
+  x = (await call('/api/assets/item?id=VT-LT-0002')).j.item;
+  assert.equal(x.holder, null); assert.equal(x.status, 'hong');
+  assert.match((await call('/api/assets/bb?id=TH-2026-0004')).text, /BIÊN BẢN THU HỒI TÀI SẢN[\s\S]*Bản lề lỏng[\s\S]*Hỏng[\s\S]*Đã xác nhận trên AI nội bộ/);
+  console.log('✓ thu hồi chờ người trả xác nhận; báo không đúng → biên bản treo, quản trị được báo, lập lại');
+
+  // Khóa TK người nghỉ việc → nhắc thu hồi; thu hồi có hiệu lực ngay vì họ không đăng nhập được nữa
   r = await call('/api/admin/users', { u: 'bh.ha', active: false });
   assert.deepEqual(r.j.heldAssets, ['VT-LT-0001']);
   r = await call('/api/assets');
   assert.deepEqual(r.j.orphans.map((o) => o.id), ['VT-LT-0001']); assert.equal(r.j.items.find((y) => y.id === 'VT-LT-0001').holderLocked, true);
-  r = await call('/api/assets/handover', { kind: 'thu', ids: ['VT-LT-0001'] }); assert.equal(r.status, 200, 'thu hồi được từ TK đã khóa');
+  r = await call('/api/assets/handover', { kind: 'thu', ids: ['VT-LT-0001'] });
+  assert.equal(r.status, 200, 'thu hồi được từ TK đã khóa'); assert.equal(r.j.record.state, 'da_xac_nhan');
   assert.equal((await call('/api/assets')).j.orphans.length, 0);
-  console.log('✓ thu hồi kèm biên bản; khóa TK báo máy còn giữ; thu hồi xong hết cảnh báo');
+  assert.match((await call('/api/assets/bb?id=' + r.j.record.id)).text, /Không xác nhận được: người trả đã nghỉ việc/);
+  console.log('✓ khóa TK báo máy còn giữ; thu hồi từ người đã nghỉ có hiệu lực ngay, ghi rõ trên biên bản');
 
   // Tem QR
   r = await call('/api/assets/labels?ids=VT-MI-0001,VT-DT-0001');
