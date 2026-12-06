@@ -12,8 +12,10 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
+import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS } from './lib/assets.mjs';
+import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 
-const VERSION = '0.9.3';
+const VERSION = '0.10.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -93,6 +95,7 @@ const DEFAULT_SETTINGS = {
     'Chung: Cá nhân (cách xưng hô, giờ làm, người nhận báo cáo); Khác',
   ].join('\n'),
   orgName: 'Việt Tuấn',
+  legalName: 'Công ty TNHH Thương mại Việt Tuấn', // tên in trên biên bản bàn giao tài sản
   // Tạo ảnh
   geminiKeyEnc: '',
   openaiKeyEnc: '',
@@ -215,7 +218,7 @@ function usageView(u) {
   return v;
 }
 const hideMoney = (u, msg) => (u.role === 'admin' ? msg : (({ vnd, ...x }) => x)(msg));
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null, assetRole: u.assetRole || '' });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -478,7 +481,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   return msg;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
-const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
+const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -661,6 +664,7 @@ function applyUserEdit(all, b, me) {
   if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
   if (b.limitHours !== undefined) x.limitHours = b.limitHours === null || b.limitHours === '' ? null : Math.max(1, Math.min(168, Math.round(+b.limitHours || 1)));
   if (b.role && ['admin', 'user'].includes(b.role) && x.u !== me.u) x.role = b.role;
+  if (b.assetRole !== undefined) { if (!['', 'ketoan', 'truongbp'].includes(b.assetRole ?? '')) throw Error('Quyền tài sản không đúng'); x.assetRole = b.assetRole || ''; }
   return { x, created, pwChanged: !!b.pw };
 }
 function dropSessionsAfterEdit(list, meU) {
@@ -673,6 +677,49 @@ function dropSessionsAfterEdit(list, meU) {
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
 const kb = new Knowledge(P('kb'));
+
+// ---------- Tài sản công ty (máy tính, laptop, máy in, điện thoại…) ----------
+const assets = new Assets(P('assets'));
+// Quyền xem: quản trị toàn quyền; kế toán xem hết kèm giá; trưởng bộ phận xem máy của bộ phận mình; nhân viên xem máy mình giữ
+function assetCaps(u) {
+  if (u.role === 'admin') return { role: 'admin', all: true, money: true, edit: true };
+  if (u.assetRole === 'ketoan') return { role: 'ketoan', all: true, money: true, edit: false };
+  if (u.assetRole === 'truongbp' && u.dept) return { role: 'truongbp', dept: u.dept, money: false, edit: false };
+  return { role: 'user', money: false, edit: false };
+}
+const userMapOf = () => Object.fromEntries(users().map((x) => [x.u, { name: x.name, dept: x.dept || '', active: x.active !== false }]));
+function canSeeAsset(u, caps, x, um) {
+  if (caps.all || x.holder === u.u) return true;
+  if (caps.dept) { const d = looseTxt(caps.dept); return looseTxt(x.dept) === d || (!!x.holder && looseTxt(um[x.holder]?.dept) === d); }
+  return false;
+}
+function assetView(x, caps, um, full = false) {
+  const { history, ...v } = x;
+  v.holderName = x.holder ? um[x.holder]?.name || x.holder : '';
+  v.holderLocked = !!x.holder && !(um[x.holder]?.active);
+  if (!caps.money) for (const k of MONEY_FIELDS) delete v[k];
+  if (full) v.history = (history || []).map((h) => ({ ...h, byName: um[h.by]?.name || h.by }));
+  return v;
+}
+// Máy còn nằm ở chỗ người đã khóa tài khoản (nghỉ việc) → cần thu hồi
+const assetOrphans = (um) => assets.all().filter((x) => x.holder && x.status !== 'thanh_ly' && !um[x.holder]?.active);
+const vnDay = (d) => (d ? d.split('-').reverse().join('/') : '');
+function assetSearch(u, input) {
+  const caps = assetCaps(u), um = userMapOf();
+  const kw = looseTxt(input.tu_khoa);
+  let list = assets.all().filter((x) => canSeeAsset(u, caps, x, um));
+  if (input.cua_toi || !kw) list = list.filter((x) => x.holder === u.u);
+  else list = list.filter((x) => looseTxt([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.sim, x.dept, x.location, um[x.holder]?.name, x.holder, ASSET_TYPES[x.type], ASSET_STATUS[x.status]].join(' ')).includes(kw)
+    || kw.split(' ').every((w) => looseTxt([x.id, x.name, x.brand, x.model, x.serial, um[x.holder]?.name, x.dept, x.location, ASSET_TYPES[x.type]].join(' ')).includes(w)));
+  const today = vnDate();
+  return {
+    pham_vi: caps.all ? 'toàn công ty' : caps.dept ? 'bộ phận ' + caps.dept + ' và máy người hỏi giữ' : 'chỉ máy người hỏi đang giữ',
+    tong: list.length,
+    may: list.slice(0, 30).map((x) => ({ ma: x.id, ten: x.name, loai: ASSET_TYPES[x.type], hang_model: [x.brand, x.model].filter(Boolean).join(' '), serial: x.serial || undefined, imei: x.imei || undefined,
+      tinh_trang: ASSET_STATUS[x.status], nguoi_giu: x.holder ? um[x.holder]?.name || x.holder : 'chưa giao ai', giu_tu: x.holderSince ? vnDay(vnDate(new Date(x.holderSince))) : undefined, bo_phan: x.dept || undefined, vi_tri: x.location || undefined,
+      bao_hanh_den: x.warrantyUntil ? vnDay(x.warrantyUntil) + (x.warrantyUntil < today ? ' (đã hết)' : '') : 'chưa ghi', ngay_mua: x.buyDate ? vnDay(x.buyDate) : undefined, ...(caps.money && x.price ? { gia_mua: x.price } : {}) })),
+  };
+}
 // Người này được thấy kiến thức phạm vi nào: toàn công ty + bộ phận của mình (vd "Kho" thấy cả khi bộ phận là "Kho Nghệ An")
 const kbSeeFor = (u) => (sc) => { const a = looseTxt(sc), d = looseTxt(u.dept); return a === looseTxt(SCOPE_ALL) || (!!d && !!a && (d === a || d.includes(a))); };
 const looseTxt = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -726,6 +773,8 @@ function dataTools(u) {
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'từ khóa chính, vd "bảo hành tủ đông Sanaky", "quy trình kiểm kê"' } }, required: ['tu_khoa'] } },
   { name: 'de_xuat_kien_thuc', description: 'Đề xuất đưa một điều vào kho kiến thức chung (quản trị duyệt rồi mới dùng cho người khác). Dùng khi người dùng dạy hoặc đính chính một điều ĐÚNG và CÓ ÍCH cho người khác (quy định, quy trình, chính sách, đặc điểm mã hàng, cách làm đúng). Không đề xuất chuyện riêng tư, số liệu hằng ngày, ý kiến cá nhân, điều chưa chắc.',
     input_schema: { type: 'object', properties: { noi_dung: { type: 'string', description: 'một câu kiến thức hoàn chỉnh, rõ chủ thể, đọc riêng vẫn hiểu' }, pham_vi: { type: 'string', enum: ['toan_cong_ty', 'bo_phan'], description: 'bo_phan = chỉ bộ phận của người đang hỏi' } }, required: ['noi_dung', 'pham_vi'] } },
+  { name: 'tra_tai_san', description: 'Tra SỔ TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại… công ty cấp): máy người đang hỏi đang giữ, tình trạng, bảo hành đến khi nào, ai đang giữ máy nào — trong phạm vi quyền của người hỏi. Chỉ đọc; cấp phát, thu hồi, sửa do quản trị làm ở mục Tài sản.',
+    input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã tài sản, tên máy, serial, tên người giữ, bộ phận… Để trống = máy người hỏi đang giữ' }, cua_toi: { type: 'boolean', description: 'true = chỉ máy người hỏi đang giữ' } } } },
   { name: 'quen', description: 'Xóa một điều đã ghi nhớ khi người dùng bảo quên/sai.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
   ];
 }
@@ -756,6 +805,7 @@ function runDataTool(u, convFiles, name, input, convId) {
       return { cua_nguoi_nay: own.map(lab), chung_bo_phan: chung.map(lab) };
     }
     case 'quen': return { con_lai: ledger.removeNote(u.u, input.noi_dung).length };
+    case 'tra_tai_san': return assetSearch(u, input);
     case 'tra_kien_thuc': { const r = kb.search(input.tu_khoa, { canSee: kbSeeFor(u), n: 8 }); return r.length ? r.map(({ nguon, text }) => ({ nguon, noi_dung: text })) : 'Kho kiến thức chưa có gì về việc này.'; }
     case 'de_xuat_kien_thuc': { const it = kb.add({ text: input.noi_dung, scope: input.pham_vi === 'bo_phan' && u.dept ? u.dept : SCOPE_ALL, status: 'cho_duyet', src: { u: u.u, kind: 'ai', conv: convId } }); return { da_gui_duyet: true, trang_thai: it.status }; }
     default: throw Error('Không có công cụ này');
@@ -828,7 +878,8 @@ async function handleChat(u, body, emit) {
 - GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Nhóm ghi nhớ của bộ phận này (chủ động nhớ những điều thuộc các nhóm này khi người dùng nhắc tới, kể cả khi họ không bảo "nhớ giúp"): ${memGroupsOf(u.dept).map((g) => g.name + (g.hint ? ' — ' + g.hint : '')).join('; ')}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
 - GIÁ / TỒN KHO của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.
 ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính sách bảo hành của hãng, giá thị trường tham khảo, quy định pháp luật, thuế, tin tức, thông tin đối thủ) thì TỰ tìm bằng web_search, KHÔNG bắt người dùng cung cấp hay tự đi tra. Ưu tiên trang chính thức của hãng / cơ quan nhà nước. Khi dùng, ghi nguồn ngắn gọn (tên trang) và lưu ý thông tin có thể đã thay đổi. Giá trên mạng chỉ là giá thị trường tham khảo, KHÔNG phải giá bán của công ty. Thông tin NỘI BỘ (giá bán, chiết khấu, tồn kho, công nợ, khách hàng của công ty) không có trên mạng: không tìm, không đoán. Thứ tự tin cậy: kiến thức công ty đã duyệt > trang chính thức > nguồn khác.
-` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.` + (memo ? '\n' + memo : '') + kbCtx + (canImage
+` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
+- TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" bên trái.` + (memo ? '\n' + memo : '') + kbCtx + (canImage
     ? `\n- TẠO ẢNH: bạn tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
   + Yêu cầu đã đủ rõ (nội dung chính, chữ cần in nếu có, dùng ở đâu hoặc khổ ảnh) → gọi tao_anh ngay, không hỏi lại.
   + Còn thiếu điều quan trọng → hỏi lại thật ngắn (tối đa 2 câu) và đề xuất sẵn một phương án trong đúng một khối dưới đây; hệ thống hiện thành nút "Tạo ảnh này" để người dùng bấm luôn hoặc trả lời để sửa:
@@ -952,6 +1003,124 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
     at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
+}
+
+// ---------- API tài sản ----------
+function tableFromUpload(name, buf) {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  if (ext === 'csv' || ext === 'tsv' || ext === 'txt') return [parseCsv(buf.toString('utf8'))];
+  if (ext === 'xlsx' || ext === 'xlsm') return readXlsx(buf).map((sh) => sh.rows);
+  throw Object.assign(Error('Nhận file Excel (.xlsx) hoặc CSV'), { code: 400 });
+}
+const baseUrl = (req) => `${isHttps(req) ? 'https' : 'http'}://${String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1').replace(/[^A-Za-z0-9.:-]/g, '')}`;
+async function assetRoutes(req, res, u, url) {
+  const p = url.pathname, m = req.method;
+  const caps = assetCaps(u);
+  const um = userMapOf();
+  const admin = () => { if (!caps.edit) throw Object.assign(Error('Chỉ quản trị làm được việc này'), { code: 403 }); };
+
+  if (p === '/api/assets' && m === 'GET') {
+    const items = assets.all().filter((x) => canSeeAsset(u, caps, x, um)).map((x) => assetView(x, caps, um));
+    const hos = assets.handovers().filter((h) => caps.all || h.user.u === u.u).slice(-200).reverse().map((h) => ({ id: h.id, kind: h.kind, day: h.day, user: h.user, by: h.by, n: h.items.length, ids: h.items.map((x) => x.id) }));
+    return send(res, 200, {
+      caps, items, handovers: hos, types: ASSET_TYPES, statuses: ASSET_STATUS, fields: ASSET_FIELDS, today: vnDate(),
+      orphans: caps.all ? assetOrphans(um).map((x) => ({ id: x.id, name: x.name, holder: x.holder, holderName: um[x.holder]?.name || x.holder })) : [],
+      users: caps.edit ? users().filter((x) => x.active !== false).map((x) => ({ u: x.u, name: x.name, dept: x.dept || '' })) : undefined,
+    });
+  }
+  if (p === '/api/assets/item' && m === 'GET') {
+    const x = assets.get(url.searchParams.get('id'));
+    if (!x) return send(res, 404, { error: 'Không có tài sản mã này trong sổ' });
+    if (!canSeeAsset(u, caps, x, um)) {
+      // Ai quét tem cũng biết máy là gì, ai đang giữ — không thấy giá, lịch sử
+      return send(res, 200, { limited: true, item: { id: x.id, name: x.name, type: x.type, brand: x.brand || '', model: x.model || '', status: x.status, location: x.location || '', dept: x.dept || '', holderName: x.holder ? um[x.holder]?.name || x.holder : '' } });
+    }
+    const hos = assets.handovers().filter((h) => h.items.some((y) => y.id === x.id) && (caps.all || h.user.u === u.u)).reverse().map((h) => ({ id: h.id, kind: h.kind, day: h.day, user: h.user, by: h.by }));
+    return send(res, 200, { item: assetView(x, caps, um, true), handovers: hos });
+  }
+  if (p === '/api/assets/save' && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    const input = {};
+    for (const [k] of ASSET_FIELDS) if (b[k] !== undefined && k !== 'holder') input[k] = b[k];
+    try {
+      if (b.isNew) {
+        if (b.holder && !um[String(b.holder).toLowerCase()]?.active) return send(res, 400, { error: `Không có tài khoản đang dùng "${b.holder}"` });
+        return send(res, 200, { item: assetView(assets.create({ ...input, holder: b.holder }, u.u), caps, um, true) });
+      }
+      delete input.id;
+      return send(res, 200, { item: assetView(assets.update(b.id, input, u.u), caps, um, true) });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/handover' && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+    let who = String(b.user || '').toLowerCase();
+    if (b.kind === 'thu') {
+      const holders = [...new Set(ids.map((id) => assets.get(id)?.holder).filter(Boolean))];
+      if (holders.length !== 1) return send(res, 400, { error: holders.length ? 'Các máy đã chọn đang ở chỗ nhiều người — thu hồi từng người một' : 'Các máy đã chọn chưa giao cho ai' });
+      who = holders[0];
+    } else if (!um[who]?.active) return send(res, 400, { error: 'Chọn người nhận (tài khoản đang dùng)' });
+    const person = um[who] || { name: who, dept: '' };
+    try {
+      const rec = assets.handoverDo({ kind: b.kind, ids, user: { u: who, name: person.name, dept: person.dept }, by: { u: u.u, name: u.name, dept: u.dept || '' }, day: b.day, condition: b.condition, after: b.after, note: b.note });
+      return send(res, 200, { record: { id: rec.id, kind: rec.kind, n: rec.items.length } });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/bb' && m === 'GET') {
+    const rec = assets.handover(String(url.searchParams.get('id') || ''));
+    if (!rec || !(caps.all || rec.user.u === u.u)) return send(res, 404, { error: 'Không thấy biên bản' });
+    return send(res, 200, handoverHtml(rec, { legalName: settings().legalName }), { 'Content-Security-Policy': PRINT_CSP, 'Cache-Control': 'no-store' });
+  }
+  if (p === '/api/assets/labels' && m === 'GET') {
+    admin();
+    const ids = String(url.searchParams.get('ids') || '').split(',').filter(Boolean).slice(0, 300);
+    const list = ids.length ? ids.map((id) => assets.get(id)).filter(Boolean) : assets.all().filter((x) => x.status !== 'thanh_ly');
+    if (!list.length) return send(res, 404, { error: 'Chưa có máy nào để in tem' });
+    return send(res, 200, labelsHtml(list, { base: baseUrl(req), orgName: settings().orgName }), { 'Content-Security-Policy': PRINT_CSP, 'Cache-Control': 'no-store' });
+  }
+  if (p === '/api/assets/template' && m === 'GET') {
+    admin();
+    const head = ASSET_FIELDS.map(([, l]) => l);
+    const ex = ['Laptop', 'Laptop Dell Latitude 5420', 'Dell', 'Latitude 5420', '5CG1234ABC', 'i5 / 16GB / SSD 512GB', '15/03/2025', 18500000, 'Phong Vũ', '0001234', '15/03/2027', 'Văn phòng Hưng Yên', 'Bán hàng', '', 'Đang dùng', '', '', '', ''];
+    const guide = [['Cột', 'Cách điền'], ['Loại', Object.values(ASSET_TYPES).join(', ')], ['Ngày mua, Bảo hành đến', 'dd/mm/yyyy'], ['Giá mua (đ)', 'số, vd 18500000 hoặc 18,5tr'], ['Người giữ', 'tên đăng nhập AI nội bộ của người đang dùng (vd bh.hatinh); để trống nếu chưa giao'], ['Tình trạng', Object.values(ASSET_STATUS).join(', ') + ' — để trống: có người giữ = Đang dùng, không = Chưa giao'], ['Mã tài sản', 'để trống để máy tự cấp (VT-LT-0001…); chỉ điền nếu đã dán tem mã cũ'], ['Dòng ví dụ', 'xóa dòng ví dụ ở sheet Thiết bị trước khi nhập']];
+    return send(res, 200, writeXlsx([{ name: 'Thiết bị', rows: [head, ex] }, { name: 'Hướng dẫn', rows: guide }]), {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="mau-tai-san.xlsx"; filename*=UTF-8''${encodeURIComponent('Mau nhap tai san.xlsx')}`,
+    });
+  }
+  if (p === '/api/assets/export' && m === 'GET') {
+    if (!caps.all) return send(res, 403, { error: 'Không có quyền' });
+    const cols = ASSET_FIELDS.filter(([k]) => caps.money || !MONEY_FIELDS.includes(k));
+    const rows = [['Mã tài sản', ...cols.filter(([k]) => k !== 'id').map(([k, l]) => (k === 'holder' ? 'Người giữ' : l)), 'Giữ từ ngày']];
+    for (const x of assets.all()) rows.push([x.id, ...cols.filter(([k]) => k !== 'id').map(([k]) => (k === 'type' ? ASSET_TYPES[x.type] : k === 'status' ? ASSET_STATUS[x.status] : k === 'holder' ? (x.holder ? um[x.holder]?.name || x.holder : '') : ['buyDate', 'warrantyUntil'].includes(k) ? vnDay(x[k]) : x[k] ?? '')), x.holderSince ? vnDay(vnDate(new Date(x.holderSince))) : '']);
+    const hos = [['Số biên bản', 'Loại', 'Ngày', 'Người nhận / trả', 'Bộ phận', 'Người lập', 'Mã tài sản']];
+    for (const h of assets.handovers()) hos.push([h.id, h.kind === 'giao' ? 'Bàn giao' : 'Thu hồi', vnDay(h.day), h.user.name, h.user.dept, h.by.name, h.items.map((y) => y.id).join(', ')]);
+    return send(res, 200, writeXlsx([{ name: 'Tài sản', rows }, { name: 'Biên bản', rows: hos }]), {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="tai-san.xlsx"; filename*=UTF-8''${encodeURIComponent('Tai san ' + vnDay(vnDate()).replace(/\//g, '-') + '.xlsx')}`,
+    });
+  }
+  if (p === '/api/assets/import' && m === 'POST') {
+    admin();
+    const dry = url.searchParams.get('dry') === '1';
+    let tables;
+    if (String(req.headers['content-type'] || '').startsWith('application/json')) {
+      const b = await readJsonBody(req);
+      tables = [String(b.text || '').split(/\r?\n/).map((l) => (l.includes('\t') ? l.split('\t') : l.split(/[;|]/)).map((c) => c.trim()))];
+    } else {
+      const name = decodeURIComponent(String(req.headers['x-file-name'] || 'file.xlsx'));
+      tables = tableFromUpload(name, await readBody(req, MAX_UPLOAD));
+    }
+    const known = new Set(users().filter((x) => x.active !== false).map((x) => x.u));
+    let lastErr = null;
+    for (const rows of tables) {
+      try { return send(res, 200, assets.importRows(rows, { by: u.u, dry, knownUsers: known })); } catch (e) { lastErr = e; }
+    }
+    return send(res, 400, { error: lastErr?.message || 'Không đọc được bảng' });
+  }
+  return send(res, 404, { error: 'Không tìm thấy' });
 }
 
 // ---------- Định tuyến ----------
@@ -1207,6 +1376,8 @@ async function route(req, res) {
     });
   }
 
+  if (p === '/api/assets' || p.startsWith('/api/assets/')) return assetRoutes(req, res, u, url);
+
   // --- Quản trị ---
   if (p.startsWith('/api/admin/')) {
     if (u.role !== 'admin') return send(res, 403, { error: 'Chỉ quản trị' });
@@ -1224,7 +1395,7 @@ async function route(req, res) {
       const next = { ...s };
       if (b.webSearch === 'on' || b.webSearch === 'off') next.webSearch = b.webSearch;
       if (b.webSearchMax !== undefined && +b.webSearchMax >= 1 && +b.webSearchMax <= 10) next.webSearchMax = Math.round(+b.webSearchMax);
-      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits', 'memoryGroups']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
+      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'legalName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits', 'memoryGroups']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
       if (b.limitHours !== undefined && +b.limitHours >= 1 && +b.limitHours <= 168) next.limitHours = Math.round(+b.limitHours);
       for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd', 'imagesPerDay', 'imageVndGemini', 'imageVndOpenai']) if (b[k] !== undefined && b[k] !== '' && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
       if (b.imageProvider === 'gemini' || b.imageProvider === 'openai') next.imageProvider = b.imageProvider;
@@ -1280,7 +1451,8 @@ async function route(req, res) {
       try { r = applyUserEdit(all, b, u); } catch (e) { return send(res, 400, { error: e.message }); }
       saveUsers(all);
       dropSessionsAfterEdit([r], u.u);
-      return send(res, 200, { ok: true, user: publicUser(r.x) });
+      const held = r.x.active === false ? assets.heldBy(r.x.u).map((x) => x.id) : [];
+      return send(res, 200, { ok: true, user: publicUser(r.x), heldAssets: held });
     }
     // Sửa / thêm nhiều tài khoản một lần: kiểm tra hết rồi mới lưu (một dòng lỗi thì không lưu dòng nào)
     if (p === '/api/admin/users/bulk' && m === 'POST') {
@@ -1297,7 +1469,8 @@ async function route(req, res) {
       }
       saveUsers(all);
       dropSessionsAfterEdit(done, u.u);
-      return send(res, 200, { ok: true, saved: done.length, created: done.filter((d) => d.created).map((d) => ({ u: d.x.u, name: d.x.name, pw: d.pw })) });
+      const held = done.filter((d) => d.x.active === false).map((d) => ({ u: d.x.u, name: d.x.name, n: assets.heldBy(d.x.u).length })).filter((x) => x.n);
+      return send(res, 200, { ok: true, saved: done.length, created: done.filter((d) => d.created).map((d) => ({ u: d.x.u, name: d.x.name, pw: d.pw })), heldAssets: held });
     }
     // Quản trị dùng thử với tư cách một nhân viên (phiên 2 giờ, trả mã để gửi kèm header Authorization; không đổi phiên của quản trị)
     if (p === '/api/admin/as' && m === 'POST') {

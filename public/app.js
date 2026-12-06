@@ -92,7 +92,7 @@ function md(src) {
 
 // ---------- Màn hình ----------
 function show(id) {
-  for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger']) $(v).classList.toggle('hidden', v !== id);
+  for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger', '#v-assets']) $(v).classList.toggle('hidden', v !== id);
 }
 let setupMode = false;
 function showAuth(setup) {
@@ -138,6 +138,8 @@ function enterMain() {
   newChat();
   loadConvs();
   loadUsage();
+  const ts = takeDeepLink(); // quét tem QR trên máy → mở thẳng máy đó
+  if (ts) openAssets(ts);
 }
 
 function renderUsage(u) {
@@ -594,7 +596,7 @@ async function loadAdmin() {
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
-  for (const k of ['webSearch', 'webSearchMax', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['webSearch', 'webSearchMax', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   $('#img-state').innerHTML = `Gemini: ${s.geminiTail ? `<b>đã có khóa …${esc(s.geminiTail)}</b>` : 'chưa có khóa'} · OpenAI: ${s.openaiTail ? `<b>đã có khóa …${esc(s.openaiTail)}</b>` : 'chưa có khóa'} · Mặc định vẽ bằng <b>${s.imageProvider === 'openai' ? 'OpenAI' : 'Gemini'}</b>, ${s.imagesPerDay} ảnh/người/ngày.`;
 }
 $('#f-key').addEventListener('submit', async (e) => {
@@ -617,7 +619,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   try {
     await api('/api/admin/settings', { body: {
       webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
-      monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, extraPrompt: f.extraPrompt.value,
+      monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, legalName: f.legalName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,
     } });
@@ -629,7 +631,8 @@ $('#f-set').addEventListener('submit', async (e) => {
 
 let usersCache = [];
 const uDraft = {}; // u → {trường: giá trị mới}
-const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep'];
+const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep', 'assetRole'];
+const AROLE = { '': 'Nhân viên', truongbp: 'Trưởng bộ phận', ketoan: 'Kế toán' };
 const uOrig = (u, k) => { const x = usersCache.find((y) => y.u === u); const v = x?.[k]; return k === 'allowDeep' ? !!v : v === null || v === undefined ? '' : String(v); };
 async function loadUsers() {
   usersCache = await api('/api/admin/users');
@@ -639,7 +642,7 @@ async function loadUsers() {
 function renderUsers() {
   const val = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? uDraft[u.u][k] : uOrig(u.u, k));
   const chg = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? ' class="chg"' : '');
-  $('#tbl-users').innerHTML = '<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức đ/chu kỳ</th><th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>' +
+  $('#tbl-users').innerHTML = '<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức đ/chu kỳ</th><th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th title="Mục Tài sản: nhân viên xem máy mình giữ; trưởng bộ phận xem máy của bộ phận; kế toán xem tất cả kèm giá">Quyền tài sản</th><th>Trạng thái</th><th></th></tr>' +
     usersCache.map((u) => `<tr data-u="${esc(u.u)}"><td><input type="checkbox" class="u-sel"></td><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td>` +
       `<td${chg(u, 'name')}><input data-k="name" value="${esc(val(u, 'name'))}"></td>` +
       `<td${chg(u, 'dept')}><input data-k="dept" list="depts" value="${esc(val(u, 'dept'))}" placeholder="— chưa có —"></td>` +
@@ -647,6 +650,7 @@ function renderUsers() {
       `<td${chg(u, 'limitHours')}><input data-k="limitHours" inputmode="numeric" value="${esc(val(u, 'limitHours'))}" placeholder="mặc định"></td>` +
       `<td${chg(u, 'imagesPerDay')}><input data-k="imagesPerDay" inputmode="numeric" value="${esc(val(u, 'imagesPerDay'))}" placeholder="mặc định"></td>` +
       `<td${chg(u, 'allowDeep')}><input type="checkbox" data-k="allowDeep"${val(u, 'allowDeep') ? ' checked' : ''}></td>` +
+      `<td${chg(u, 'assetRole')}>${u.role === 'admin' ? '<span class="muted">toàn quyền</span>' : `<select data-k="assetRole">${Object.entries(AROLE).map(([k, t]) => `<option value="${k}"${val(u, 'assetRole') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`}</td>` +
       `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
       `<td><button class="link" data-act="edit" data-u="${esc(u.u)}">Đổi mật khẩu</button><button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` +
       `${u.role !== 'admin' ? `<button class="link" data-act="toggle" data-u="${esc(u.u)}">${u.active ? 'Khóa' : 'Mở khóa'}</button>` : ''}</td></tr>`).join('');
@@ -668,7 +672,7 @@ function updateUsersBar() {
   $$('#tbl-users tr[data-u]').forEach((tr) => tr.classList.toggle('sel', $('.u-sel', tr).checked));
 }
 $('#tbl-users').addEventListener('input', (e) => {
-  const inp = e.target.closest('input[data-k]'); if (!inp) return;
+  const inp = e.target.closest('[data-k]'); if (!inp) return;
   const u = inp.closest('tr').dataset.u;
   setDraft(u, inp.dataset.k, inp.type === 'checkbox' ? inp.checked : inp.value);
   inp.closest('td').classList.toggle('chg', !!(uDraft[u] && inp.dataset.k in uDraft[u]));
@@ -711,6 +715,7 @@ $('#btn-users-save').onclick = async () => {
   try {
     const r = await api('/api/admin/users/bulk', { body: { items } });
     $('#users-save-out').textContent = `Đã lưu ${r.saved} tài khoản`;
+    if (r.heldAssets?.length) toast(r.heldAssets.map((h) => `${h.name} còn giữ ${h.n} thiết bị`).join('; ') + ' — vào Tài sản để thu hồi');
     setTimeout(() => ($('#users-save-out').textContent = ''), 3000);
     await loadUsers();
   } catch (err) { toast(err.message); updateUsersBar(); }
@@ -736,10 +741,11 @@ $('#tbl-users').addEventListener('click', async (e) => {
   const u = usersCache.find((x) => x.u === b.dataset.u);
   if (b.dataset.act === 'edit') {
     const f = $('#f-user').elements;
-    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep;
+    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep; f.assetRole.value = u.assetRole || '';
     f.pw.scrollIntoView({ behavior: 'smooth', block: 'center' }); f.pw.focus();
   } else if (b.dataset.act === 'toggle') {
-    await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
+    const r = await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
+    if (r?.heldAssets?.length) toast(`${u.name} còn giữ ${r.heldAssets.length} thiết bị (${r.heldAssets.join(', ')}) — vào Tài sản để thu hồi`);
     loadUsers();
   } else if (b.dataset.act === 'convs') {
     const list = await api('/api/admin/convs/' + encodeURIComponent(u.u));
@@ -752,7 +758,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
 $('#f-user').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value };
+  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value, assetRole: f.assetRole.value };
   if (f.pw.value) body.pw = f.pw.value;
   try {
     await api('/api/admin/users', { body });
@@ -852,6 +858,262 @@ $('#btn-update').onclick = async () => {
     setTimeout(() => location.reload(), 4000);
   } catch (err) { $('#update-out').textContent = '✗ ' + err.message; }
 };
+
+// ---------- Tài sản công ty ----------
+let AS = null; // {caps, items, handovers, types, statuses, users, orphans, today}
+const asSel = new Set();
+const AS_ICON = { LT: '💻', PC: '🖥️', MH: '🖵', MI: '🖨️', DT: '📱', MB: '📱', TB: '📡', KH: '📦' };
+const AS_TONE = { dang_dung: 'ok', trong_kho: '', dang_sua: 'mid', hong: 'bad', mat: 'bad', thanh_ly: 'off' };
+const daysTo = (d) => (d ? Math.round((Date.parse(d) - Date.parse(AS.today)) / 86400000) : null);
+const asStatusTag = (s) => `<span class="st ${AS_TONE[s] || ''}">${esc(AS.statuses[s] || s)}</span>`;
+function asWarranty(x) {
+  if (!x.warrantyUntil) return '<span class="muted">—</span>';
+  const n = daysTo(x.warrantyUntil);
+  const cls = n < 0 ? 'w-bad' : n <= 30 ? 'w-mid' : '';
+  return `<span class="${cls}" title="${n < 0 ? 'Đã hết bảo hành' : n <= 30 ? `Còn ${n} ngày` : ''}">${viDay(x.warrantyUntil)}</span>`;
+}
+function takeDeepLink() {
+  const m = /^#ts=([A-Za-z0-9-]{3,24})$/.exec(location.hash);
+  if (!m) return null;
+  history.replaceState(null, '', location.pathname);
+  return decodeURIComponent(m[1]).toUpperCase();
+}
+async function openAssets(focusId) {
+  show('#v-assets'); $('#v-main').classList.remove('open');
+  await loadAssets();
+  if (focusId) openAsset(focusId);
+}
+$('#btn-assets').onclick = () => { asSel.clear(); openAssets(); };
+$('#btn-assets-back').onclick = () => show('#v-main');
+async function loadAssets() {
+  try { AS = await api('/api/assets'); } catch (e) { toast(e.message); return; }
+  const c = AS.caps;
+  for (const id of [...asSel]) if (!AS.items.some((x) => x.id === id)) asSel.delete(id);
+  $('#as-acts').hidden = !c.edit;
+  $('#as-export').hidden = !c.all;
+  $('#as-title').textContent = c.all ? 'Tài sản công ty' : c.dept ? `Tài sản · ${c.dept}` : 'Thiết bị đang giữ';
+  const keep = (sel, html) => { const v = sel.value; sel.innerHTML = html; sel.value = [...sel.options].some((o) => o.value === v) ? v : ''; };
+  keep($('#as-ftype'), '<option value="">Mọi loại</option>' + Object.entries(AS.types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(''));
+  keep($('#as-fstatus'), '<option value="">Mọi tình trạng</option><option value="!thanh_ly">Trừ đã thanh lý</option><option value="bh30">Sắp/đã hết bảo hành</option>' + Object.entries(AS.statuses).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(''));
+  const depts = [...new Set(AS.items.map((x) => x.dept).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
+  keep($('#as-fdept'), '<option value="">Mọi bộ phận</option>' + depts.map((d) => `<option>${esc(d)}</option>`).join(''));
+  $('#as-filters').hidden = !(c.all || c.dept);
+  $('#as-orphans').hidden = !AS.orphans.length;
+  if (AS.orphans.length) {
+    const by = {}; for (const o of AS.orphans) (by[o.holderName] ||= []).push(o.id);
+    $('#as-orphans').innerHTML = `<b>Cần thu hồi:</b> tài khoản đã khóa (nghỉ việc) mà còn giữ máy — ` + Object.entries(by).map(([n, ids]) => `${esc(n)}: ${ids.map((id) => `<a href="#" data-open="${esc(id)}">${esc(id)}</a>`).join(', ')}`).join(' · ');
+  }
+  const live = AS.items.filter((x) => x.status !== 'thanh_ly');
+  const cnt = (f) => live.filter(f).length;
+  const st = [['', 'Tổng thiết bị', live.length], ['dang_dung', 'Đang dùng', cnt((x) => x.status === 'dang_dung')], ['trong_kho', 'Chưa giao', cnt((x) => x.status === 'trong_kho')], ['hongsua', 'Hỏng / đang sửa', cnt((x) => ['hong', 'dang_sua', 'mat'].includes(x.status))], ['bh30', 'Hết BH trong 30 ngày', cnt((x) => x.warrantyUntil && daysTo(x.warrantyUntil) <= 30)]];
+  $('#as-stats').innerHTML = (c.all || c.dept) && AS.items.length ? st.map(([k, t, n]) => `<button class="as-stat${n && k === 'bh30' ? ' warn' : ''}" data-f="${k}"><small>${t}</small><b>${n}</b></button>`).join('') : '';
+  $('#as-ho-card').hidden = !AS.handovers.length;
+  $('#as-ho').innerHTML = '<tr><th>Số</th><th>Ngày</th><th>Loại</th><th>Người nhận / trả</th><th>Số máy</th><th></th></tr>' + AS.handovers.slice(0, 30).map((h) => `<tr><td>${esc(h.id)}</td><td>${viDay(h.day)}</td><td>${h.kind === 'giao' ? 'Bàn giao' : 'Thu hồi'}</td><td>${esc(h.user.name)}${h.user.dept ? ` <span class="muted">· ${esc(h.user.dept)}</span>` : ''}</td><td>${h.n}</td><td><a href="/api/assets/bb?id=${encodeURIComponent(h.id)}" target="_blank">🖨 Biên bản</a></td></tr>`).join('');
+  renderAssets();
+}
+$('#as-stats').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-f]'); if (!b) return;
+  const f = b.dataset.f;
+  $('#as-fstatus').value = f === 'hongsua' ? 'hong' : f; renderAssets();
+});
+$('#as-orphans').addEventListener('click', (e) => { const a = e.target.closest('[data-open]'); if (a) { e.preventDefault(); openAsset(a.dataset.open); } });
+for (const id of ['#as-q', '#as-ftype', '#as-fstatus', '#as-fdept']) $(id).addEventListener('input', () => renderAssets());
+function asFiltered() {
+  const q = looseJs($('#as-q').value.trim()), t = $('#as-ftype').value, s = $('#as-fstatus').value, d = $('#as-fdept').value;
+  return AS.items.filter((x) => (!t || x.type === t)
+    && (!s || (s === '!thanh_ly' ? x.status !== 'thanh_ly' : s === 'bh30' ? x.status !== 'thanh_ly' && x.warrantyUntil && daysTo(x.warrantyUntil) <= 30 : s === 'hong' ? ['hong', 'dang_sua', 'mat'].includes(x.status) : x.status === s))
+    && (!d || x.dept === d)
+    && (!q || q.split(/\s+/).every((w) => looseJs([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.holderName, x.holder, x.dept, x.location, AS.types[x.type]].join(' ')).includes(w))));
+}
+function renderAssets() {
+  const c = AS.caps, list = asFiltered();
+  const sel = c.edit;
+  $('#as-tbl').innerHTML = !list.length ? '' : `<tr>${sel ? '<th><input type="checkbox" id="as-all" title="Chọn tất cả đang hiện"></th>' : ''}<th>Mã</th><th>Thiết bị</th><th>Người giữ</th><th class="mh">Bộ phận · vị trí</th><th>Tình trạng</th><th class="mh">Bảo hành đến</th>${c.money ? '<th class="n mh">Giá mua</th>' : ''}</tr>` +
+    list.map((x) => `<tr data-id="${esc(x.id)}"${asSel.has(x.id) ? ' class="sel"' : ''}>${sel ? `<td><input type="checkbox" class="as-sel"${asSel.has(x.id) ? ' checked' : ''}></td>` : ''}<td class="code">${esc(x.id)}</td>` +
+      `<td><span class="ic">${AS_ICON[x.type] || ''}</span>${esc(x.name)}${x.brand || x.model || x.serial ? `<small>${esc([x.brand, x.model].filter(Boolean).join(' '))}${x.serial ? ` · SN ${esc(x.serial)}` : ''}</small>` : ''}</td>` +
+      `<td>${x.holder ? esc(x.holderName) + (x.holderLocked ? ' <span class="tag off">TK đã khóa</span>' : '') : '<span class="muted">—</span>'}</td>` +
+      `<td class="mh">${esc(x.dept || '')}${x.location ? `<small>${esc(x.location)}</small>` : ''}</td><td>${asStatusTag(x.status)}</td><td class="mh">${asWarranty(x)}</td>${c.money ? `<td class="n mh">${x.price ? (+x.price).toLocaleString('vi-VN') : ''}</td>` : ''}</tr>`).join('');
+  const em = $('#as-empty');
+  em.hidden = !!list.length;
+  em.innerHTML = AS.items.length ? 'Không có thiết bị nào khớp bộ lọc.' : c.edit ? 'Sổ chưa có thiết bị nào. Bấm <b>＋ Thêm thiết bị</b> để nhập từng máy, hoặc <b>Nhập từ Excel</b> để nhập cả danh sách (có file mẫu).' : c.all || c.dept ? 'Chưa có thiết bị nào trong phạm vi anh/chị được xem.' : 'Anh/chị chưa giữ thiết bị nào của công ty. Nếu đang dùng máy công ty mà chưa thấy ở đây, báo người quản lý tài sản.';
+  updateAsSel();
+}
+function updateAsSel() {
+  const n = asSel.size;
+  $('#as-selbar').hidden = !AS.caps.edit || !n;
+  $('#as-selcount').textContent = `Đã chọn ${n} máy`;
+}
+$('#as-tbl').addEventListener('change', (e) => {
+  if (e.target.id === 'as-all') { for (const tr of $$('#as-tbl tr[data-id]')) { $('.as-sel', tr).checked = e.target.checked; tr.classList.toggle('sel', e.target.checked); e.target.checked ? asSel.add(tr.dataset.id) : asSel.delete(tr.dataset.id); } return updateAsSel(); }
+  if (e.target.classList.contains('as-sel')) { const tr = e.target.closest('tr'); e.target.checked ? asSel.add(tr.dataset.id) : asSel.delete(tr.dataset.id); tr.classList.toggle('sel', e.target.checked); updateAsSel(); }
+});
+$('#as-tbl').addEventListener('click', (e) => {
+  if (e.target.closest('input')) return;
+  const tr = e.target.closest('tr[data-id]'); if (tr) openAsset(tr.dataset.id);
+});
+$('#as-selbar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-bulk]'); if (!b) return;
+  const ids = [...asSel];
+  if (b.dataset.bulk === 'bo') { asSel.clear(); return renderAssets(); }
+  if (b.dataset.bulk === 'tem') return window.open('/api/assets/labels?ids=' + encodeURIComponent(ids.join(',')), '_blank');
+  openHo(b.dataset.bulk, ids);
+});
+$('#as-labels').onclick = () => window.open('/api/assets/labels' + (asSel.size ? '?ids=' + encodeURIComponent([...asSel].join(',')) : ''), '_blank');
+
+// Chi tiết / thêm / sửa một máy
+let faItem = null;
+const FA_KEYS = ['type', 'name', 'brand', 'model', 'serial', 'spec', 'buyDate', 'warrantyUntil', 'price', 'supplier', 'invoiceNo', 'location', 'dept', 'status', 'imei', 'sim', 'note'];
+function faPhone() { const t = $('#f-asset').elements.type.value; $$('.fa-phone').forEach((l) => (l.hidden = !['DT', 'MB'].includes(t) && !l.querySelector('input').value)); }
+$('#f-asset').elements.type.onchange = faPhone;
+$('#f-asset').elements.holder.onchange = (e) => { const s = $('#f-asset').elements.status; if (e.target.value && ['trong_kho', 'thanh_ly'].includes(s.value)) s.value = 'dang_dung'; };
+async function openAsset(id) {
+  if (!AS) await loadAssets();
+  const f = $('#f-asset'), el = f.elements, c = AS.caps;
+  $('#fa-err').textContent = ''; $('#fa-more').innerHTML = '';
+  el.type.innerHTML = Object.entries(AS.types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  el.status.innerHTML = Object.entries(AS.statuses).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  let r = null;
+  if (id) {
+    try { r = await api('/api/assets/item?id=' + encodeURIComponent(id)); } catch (e) { return toast(e.message); }
+  }
+  faItem = r?.item || null;
+  const isNew = !id, limited = !!r?.limited;
+  $('#fa-grid').hidden = limited;
+  $('#fa-acts').hidden = limited || (!c.edit);
+  if (limited) {
+    const x = r.item;
+    $('#fa-title').textContent = `${x.id} · ${x.name}`;
+    $('#fa-holder').innerHTML = `<p>${AS_ICON[x.type] || ''} ${esc(AS.types[x.type] || '')}${x.brand || x.model ? ' · ' + esc([x.brand, x.model].filter(Boolean).join(' ')) : ''}</p><p>Tình trạng: ${asStatusTag(x.status)}</p><p>${x.holderName ? `Đang do <b>${esc(x.holderName)}</b> giữ` : 'Chưa giao cho ai'}${x.dept ? ` · bộ phận ${esc(x.dept)}` : ''}${x.location ? ` · ${esc(x.location)}` : ''}</p><p class="muted">Máy này không thuộc phạm vi anh/chị quản lý nên chỉ hiện thông tin cơ bản. Máy hỏng hoặc thất lạc thì báo người quản lý tài sản.</p>`;
+    return $('#dlg-asset').showModal();
+  }
+  const x = faItem || { type: 'LT', status: 'trong_kho' };
+  $('#fa-title').textContent = isNew ? 'Thêm thiết bị' : `${x.id} · ${x.name}`;
+  for (const k of FA_KEYS) el[k].value = x[k] ?? '';
+  for (const k of FA_KEYS) el[k].disabled = !c.edit;
+  $$('.fa-money').forEach((l) => (l.hidden = !c.money));
+  $('#fa-newholder').hidden = !isNew; $('#fa-newid').hidden = !isNew;
+  if (isNew) { el.id.value = ''; el.holder.innerHTML = '<option value="">— chưa giao ai (cất kho) —</option>' + (AS.users || []).map((u) => `<option value="${esc(u.u)}">${esc(u.name)}${u.dept ? ' · ' + esc(u.dept) : ''}</option>`).join(''); el.holder.value = ''; }
+  $('#fa-grid').hidden = !c.edit; // người chỉ xem: hiện bảng tóm tắt gọn thay cho ô nhập
+  $('#fa-holder').innerHTML = isNew ? '' : `<p>${x.holder ? `Đang ở chỗ <b>${esc(x.holderName)}</b>${x.holderLocked ? ' <span class="tag off">TK đã khóa — cần thu hồi</span>' : ''}${x.holderSince ? ` từ ${new Date(x.holderSince).toLocaleDateString('vi-VN')}` : ''}` : 'Chưa giao cho ai'} · ${asStatusTag(x.status)}</p>`;
+  if (!c.edit) {
+    const rows = [['Loại', AS.types[x.type]], ['Hãng · model', [x.brand, x.model].filter(Boolean).join(' ')], ['Số serial', x.serial], ['IMEI', x.imei], ['Số SIM', x.sim], ['Cấu hình', x.spec], ['Ngày mua', viDay(x.buyDate || '')], ['Bảo hành đến', x.warrantyUntil ? viDay(x.warrantyUntil) + (daysTo(x.warrantyUntil) < 0 ? ' (đã hết)' : '') : ''], ['Giá mua', x.price ? (+x.price).toLocaleString('vi-VN') + 'đ' : ''], ['Nhà cung cấp', x.supplier], ['Bộ phận', x.dept], ['Vị trí', x.location], ['Ghi chú', x.note]].filter(([, v]) => v);
+    $('#fa-holder').innerHTML += `<dl class="as-dl">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="muted">Máy hỏng, thất lạc hoặc cần đổi thì báo người quản lý tài sản.</p>`;
+  }
+  $('#fa-save').hidden = !c.edit;
+  $('#fa-give').hidden = isNew || !c.edit || !!x.holder || x.status === 'thanh_ly';
+  $('#fa-take').hidden = isNew || !c.edit || !x.holder;
+  $('#fa-label').hidden = isNew || !c.edit;
+  faPhone();
+  if (!isNew) {
+    const hos = r.handovers || [];
+    $('#fa-more').innerHTML = (hos.length ? `<h3>Biên bản</h3><ul class="as-hist">${hos.map((h) => `<li><a href="/api/assets/bb?id=${encodeURIComponent(h.id)}" target="_blank">${esc(h.id)}</a> · ${viDay(h.day)} · ${h.kind === 'giao' ? 'giao cho' : 'thu hồi từ'} ${esc(h.user.name)}</li>`).join('')}</ul>` : '') +
+      (x.history?.length ? `<h3>Lịch sử</h3><ul class="as-hist">${[...x.history].reverse().map((h) => `<li><span class="muted">${new Date(h.at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</span> ${esc(h.text)} <span class="muted">— ${esc(h.byName || '')}</span></li>`).join('')}</ul>` : '');
+  }
+  $('#dlg-asset').showModal();
+}
+$('#as-new').onclick = () => openAsset(null);
+$('#f-asset').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'save') return;
+  e.preventDefault();
+  const el = e.target.elements, body = {};
+  for (const k of FA_KEYS) if (!el[k].closest('label').hidden || ['type', 'name', 'status'].includes(k)) body[k] = el[k].value;
+  if (body.price !== undefined) body.price = body.price.replace(/[.\s,đ]/g, '');
+  if (!faItem) { body.isNew = true; body.holder = el.holder.value; body.id = el.id.value.trim(); } else body.id = faItem.id;
+  $('#fa-save').disabled = true;
+  try {
+    const r = await api('/api/assets/save', { body });
+    toast(faItem ? 'Đã lưu ' + r.item.id : `Đã thêm ${r.item.id} — bấm "In tem" để dán mã lên máy`);
+    $('#dlg-asset').close();
+    await loadAssets();
+    if (!faItem) openAsset(r.item.id);
+  } catch (err) { $('#fa-err').textContent = err.message; }
+  $('#fa-save').disabled = false;
+});
+$('#fa-give').onclick = () => { $('#dlg-asset').close(); openHo('giao', [faItem.id]); };
+$('#fa-take').onclick = () => { $('#dlg-asset').close(); openHo('thu', [faItem.id]); };
+$('#fa-label').onclick = () => window.open('/api/assets/labels?ids=' + encodeURIComponent(faItem.id), '_blank');
+
+// Cấp phát / thu hồi → biên bản
+let hoKind = 'giao', hoIds = [];
+function openHo(kind, ids) {
+  const items = ids.map((id) => AS.items.find((x) => x.id === id)).filter(Boolean);
+  if (!items.length) return toast('Chưa chọn máy nào');
+  if (kind === 'giao') {
+    const busy = items.filter((x) => x.holder || x.status === 'thanh_ly');
+    if (busy.length) return toast(`${busy.map((x) => x.id).join(', ')} đang ở chỗ người khác hoặc đã thanh lý — bỏ chọn hoặc thu hồi trước`);
+  } else {
+    const hs = [...new Set(items.map((x) => x.holder))];
+    if (hs.includes(null) || hs.includes(undefined) || hs.includes('')) return toast('Có máy chưa giao cho ai — bỏ chọn máy đó');
+    if (hs.length > 1) return toast('Các máy đã chọn ở chỗ nhiều người — thu hồi từng người một');
+  }
+  hoKind = kind; hoIds = items.map((x) => x.id);
+  const f = $('#f-ho'), el = f.elements;
+  f.reset(); $('#ho-err').textContent = ''; $('#ho-ok').hidden = false; $('#ho-ok').disabled = false;
+  $('#ho-title').textContent = kind === 'giao' ? `Cấp phát ${items.length} máy` : `Thu hồi ${items.length} máy`;
+  $('#ho-items').innerHTML = items.map((x) => `<div>${AS_ICON[x.type] || ''} <b>${esc(x.id)}</b> ${esc(x.name)}${x.serial ? ` <span class="muted">SN ${esc(x.serial)}</span>` : ''}</div>`).join('');
+  $('#ho-user-wrap').hidden = kind !== 'giao';
+  el.userq.required = kind === 'giao';
+  $('#ho-from').hidden = kind !== 'thu';
+  $('#ho-from').innerHTML = kind === 'thu' ? `Thu hồi từ <b>${esc(items[0].holderName)}</b>` : '';
+  $('#ho-after-wrap').hidden = kind !== 'thu';
+  $('#ho-cond-label').textContent = kind === 'giao' ? 'Tình trạng máy lúc giao' : 'Tình trạng máy lúc nhận lại';
+  el.condition.placeholder = kind === 'giao' ? 'vd: Hoạt động bình thường, có sạc' : 'vd: Bình thường / vỡ màn hình / thiếu sạc';
+  $('#ho-users').innerHTML = (AS.users || []).map((u) => `<option value="${esc(u.name)}${u.dept ? ' · ' + esc(u.dept) : ''} (${esc(u.u)})"></option>`).join('');
+  el.day.value = AS.today;
+  $('#dlg-ho').showModal();
+  if (kind === 'giao') el.userq.focus();
+}
+$('#f-ho').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'ok') return;
+  e.preventDefault();
+  const el = e.target.elements;
+  let user = '';
+  if (hoKind === 'giao') {
+    const v = el.userq.value.trim();
+    const m = /\(([a-z0-9._-]+)\)\s*$/i.exec(v);
+    const cand = (AS.users || []).filter((u) => (m && u.u === m[1].toLowerCase()) || u.u === v.toLowerCase() || looseJs(u.name) === looseJs(v));
+    if (cand.length !== 1) { $('#ho-err').textContent = cand.length ? 'Có nhiều người trùng tên — chọn trong danh sách gợi ý' : 'Chọn người nhận trong danh sách gợi ý'; return; }
+    user = cand[0].u;
+  }
+  $('#ho-ok').disabled = true; $('#ho-err').textContent = '';
+  try {
+    const r = await api('/api/assets/handover', { body: { kind: hoKind, ids: hoIds, user, day: el.day.value, condition: el.condition.value, after: el.after.value, note: el.note.value } });
+    $('#ho-ok').hidden = true;
+    $('#ho-err').innerHTML = `<span class="ok-line">✓ Đã lập biên bản <b>${esc(r.record.id)}</b> (${r.record.n} máy). <a class="dl" href="/api/assets/bb?id=${encodeURIComponent(r.record.id)}" target="_blank">🖨 Mở biên bản để in, ký</a></span>`;
+    asSel.clear();
+    loadAssets();
+  } catch (err) { $('#ho-err').textContent = err.message; $('#ho-ok').disabled = false; }
+});
+
+// Nhập từ Excel
+let imFile = null;
+$('#as-import').onclick = () => { imFile = null; $('#im-fname').textContent = ''; $('#im-text').value = ''; $('#im-result').innerHTML = ''; $('#im-out').textContent = ''; $('#im-go').disabled = true; $('#dlg-import').showModal(); };
+$('#im-file').onchange = (e) => { imFile = e.target.files[0] || null; e.target.value = ''; $('#im-fname').textContent = imFile ? imFile.name : ''; $('#im-text').value = ''; $('#im-go').disabled = true; $('#im-result').innerHTML = ''; };
+$('#im-text').oninput = () => { imFile = null; $('#im-fname').textContent = ''; $('#im-go').disabled = true; };
+async function runImport(dry) {
+  const q = '/api/assets/import' + (dry ? '?dry=1' : '');
+  if (imFile) return api(q, { raw: true, body: imFile, headers: { 'x-file-name': encodeURIComponent(imFile.name), 'content-type': 'application/octet-stream' } });
+  const text = $('#im-text').value.trim();
+  if (!text) throw Error('Chọn file hoặc dán dữ liệu trước');
+  return api(q, { body: { text } });
+}
+$('#im-preview').onclick = async () => {
+  $('#im-out').textContent = 'Đang đọc…'; $('#im-result').innerHTML = ''; $('#im-go').disabled = true;
+  try {
+    const r = await runImport(true);
+    $('#im-out').textContent = r.ok ? `Đọc được ${r.rows.length} máy, không có lỗi.` : `${r.errors.length} dòng lỗi — sửa trong file rồi xem trước lại (chưa nhập gì).`;
+    $('#im-result').innerHTML = (r.errors.length ? `<ul class="im-err">${r.errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '') +
+      (r.rows.length ? `<div class="tblwrap"><table class="tbl"><tr><th>Dòng</th><th>Mã sẽ cấp</th><th>Loại</th><th>Tên</th><th>Serial</th><th>Người giữ</th><th>Tình trạng</th></tr>${r.rows.slice(0, 300).map((x) => `<tr><td>${x.row}</td><td>${esc(x.id)}</td><td>${esc(AS.types[x.type])}</td><td>${esc(x.name)}</td><td>${esc(x.serial)}</td><td>${esc(x.holder)}</td><td>${esc(AS.statuses[x.status])}</td></tr>`).join('')}</table></div>` : '');
+    $('#im-go').disabled = !r.ok;
+  } catch (err) { $('#im-out').textContent = err.message; }
+};
+$('#im-go').onclick = async () => {
+  $('#im-go').disabled = true;
+  try { const r = await runImport(false); $('#dlg-import').close(); toast(`Đã nhập ${r.added} máy. Chọn các máy rồi bấm "In tem" để in mã QR.`); loadAssets(); }
+  catch (err) { $('#im-out').textContent = err.message; }
+};
+
+$$('[data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()));
 
 bindChips();
 boot();

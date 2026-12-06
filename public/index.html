@@ -37,6 +37,7 @@
         <div id="me-usage" class="usage"></div>
         <div class="me-row">
           <span id="me-name"></span>
+          <button class="link" id="btn-assets">Tài sản</button>
           <button class="link" id="btn-ledger">Sổ số liệu</button>
           <button class="link" id="btn-admin" hidden>Quản trị</button>
           <button class="link" id="btn-pw">Đổi mật khẩu</button>
@@ -92,6 +93,45 @@
     </div>
   </section>
 
+  <!-- Tài sản công ty -->
+  <section id="v-assets" class="admin hidden">
+    <div class="admin-head">
+      <button class="btn" id="btn-assets-back">← Về trò chuyện</button>
+      <h1 id="as-title">Tài sản công ty</h1>
+      <div class="row as-acts" id="as-acts" hidden>
+        <button class="btn primary" type="button" id="as-new">＋ Thêm thiết bị</button>
+        <button class="btn" type="button" id="as-import">Nhập từ Excel</button>
+        <button class="btn" type="button" id="as-labels">In tem QR</button>
+        <a class="btn" id="as-export" href="/api/assets/export" download hidden>Xuất Excel</a>
+      </div>
+    </div>
+    <div class="admin-body">
+      <div id="as-orphans" class="as-alert" hidden></div>
+      <div id="as-stats" class="as-stats"></div>
+      <div class="tab card" id="as-list-card">
+        <div class="row as-filters" id="as-filters">
+          <input id="as-q" placeholder="Tìm mã, tên máy, serial, người giữ…" type="search">
+          <select id="as-ftype"></select>
+          <select id="as-fstatus"></select>
+          <select id="as-fdept"></select>
+        </div>
+        <div class="as-selbar" id="as-selbar" hidden>
+          <b id="as-selcount"></b>
+          <button class="btn primary" type="button" data-bulk="giao">Cấp phát…</button>
+          <button class="btn" type="button" data-bulk="thu">Thu hồi…</button>
+          <button class="btn" type="button" data-bulk="tem">In tem</button>
+          <button class="link" type="button" data-bulk="bo">Bỏ chọn</button>
+        </div>
+        <div class="tblwrap"><table class="tbl as-tbl" id="as-tbl"></table></div>
+        <p class="muted" id="as-empty" hidden></p>
+      </div>
+      <div class="tab card" id="as-ho-card" hidden>
+        <h2>Biên bản gần đây</h2>
+        <div class="tblwrap"><table class="tbl" id="as-ho"></table></div>
+      </div>
+    </div>
+  </section>
+
   <section id="v-admin" class="admin hidden">
     <header class="admin-head">
       <button class="btn" id="btn-back">← Về trò chuyện</button>
@@ -133,6 +173,7 @@
           <label>Ngân sách cả cổng / tháng (đ, 0 = không giới hạn)<input name="monthlyVnd" type="number" min="0"></label>
           <label>Tỷ giá USD → VNĐ<input name="usdVnd" type="number" min="0"></label>
           <label>Tên công ty<input name="orgName"></label>
+          <label>Tên pháp lý in trên biên bản tài sản<input name="legalName"></label>
           <label>AI tự tra thông tin trên mạng (thông số, bảo hành hãng, quy định…; khoảng 265đ/lượt tìm)<select name="webSearch"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
           <label>Số lượt tìm tối đa mỗi câu hỏi<input name="webSearchMax" type="number" min="1" max="10"></label>
           <label>Bên vẽ ảnh mặc định<select name="imageProvider"><option value="gemini">Gemini (rẻ)</option><option value="openai">OpenAI / ChatGPT</option></select></label>
@@ -179,6 +220,7 @@
           <label>Hạn mức tiền / chu kỳ (đ, trống = mặc định; nhân viên chỉ thấy thanh %)<input name="dailyVnd" type="number" min="0" step="1000"></label>
           <label>Chu kỳ (giờ, trống = mặc định)<input name="limitHours" type="number" min="1" max="168"></label>
           <label>Ảnh/ngày (trống = mặc định, 0 = không cho tạo ảnh)<input name="imagesPerDay" type="number" min="0"></label>
+          <label>Quyền tài sản<select name="assetRole"><option value="">Nhân viên — xem máy mình giữ</option><option value="truongbp">Trưởng bộ phận — xem máy của bộ phận</option><option value="ketoan">Kế toán — xem tất cả, kèm giá</option></select></label>
           <label class="check"><input type="checkbox" name="allowDeep"> Được dùng "Phân tích kỹ"</label>
           <div class="full"><button class="btn primary">Lưu tài khoản</button> <span class="muted" id="user-out"></span></div>
         </form>
@@ -252,6 +294,67 @@
     <label>Mật khẩu mới (≥ 8 ký tự)<input name="pw" type="password" required minlength="8"></label>
     <p class="err" id="pw-err"></p>
     <div class="row"><button class="btn primary" value="ok">Lưu</button><button class="btn" value="cancel" formnovalidate>Hủy</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-asset" class="as-dlg">
+  <form id="f-asset" method="dialog" class="card">
+    <div class="as-dlg-head"><h2 id="fa-title">Thiết bị</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
+    <div id="fa-holder" class="as-holder"></div>
+    <div class="grid" id="fa-grid">
+      <label>Loại<select name="type" required></select></label>
+      <label>Tên thiết bị<input name="name" required maxlength="120" placeholder="vd: Laptop Dell Latitude 5420"></label>
+      <label>Hãng<input name="brand" maxlength="80"></label>
+      <label>Model<input name="model" maxlength="80"></label>
+      <label>Số serial<input name="serial" maxlength="80"></label>
+      <label>Cấu hình<input name="spec" maxlength="500" placeholder="vd: i5 / 16GB / SSD 512GB"></label>
+      <label class="fa-money">Ngày mua<input name="buyDate" type="date"></label>
+      <label>Bảo hành đến<input name="warrantyUntil" type="date"></label>
+      <label class="fa-money">Giá mua (đ)<input name="price" inputmode="numeric" placeholder="vd 18500000"></label>
+      <label class="fa-money">Nhà cung cấp<input name="supplier" maxlength="80"></label>
+      <label class="fa-money">Số hóa đơn<input name="invoiceNo" maxlength="80"></label>
+      <label>Vị trí<input name="location" maxlength="80" placeholder="vd: Kho Nghệ An, Văn phòng Hưng Yên"></label>
+      <label>Bộ phận<input name="dept" maxlength="80" list="depts"></label>
+      <label>Tình trạng<select name="status"></select></label>
+      <label class="fa-phone">IMEI<input name="imei" maxlength="80"></label>
+      <label class="fa-phone">Số SIM<input name="sim" maxlength="80"></label>
+      <label class="full">Ghi chú<input name="note" maxlength="500"></label>
+      <label id="fa-newholder" class="full">Đang ở chỗ ai (chỉ ghi nhận máy đã giao từ trước; giao mới thì dùng nút Cấp phát để có biên bản)<select name="holder"></select></label>
+      <label id="fa-newid" class="full">Mã tài sản (để trống = máy tự cấp, vd VT-LT-0001)<input name="id" maxlength="24" autocapitalize="characters"></label>
+    </div>
+    <p class="err" id="fa-err"></p>
+    <div class="row as-dlg-acts" id="fa-acts">
+      <button class="btn primary" type="submit" value="save" id="fa-save">Lưu</button>
+      <button class="btn" type="button" id="fa-give">Cấp phát…</button>
+      <button class="btn" type="button" id="fa-take">Thu hồi…</button>
+      <button class="btn" type="button" id="fa-label">In tem</button>
+    </div>
+    <div id="fa-more"></div>
+  </form>
+</dialog>
+<dialog id="dlg-ho" class="as-dlg">
+  <form id="f-ho" method="dialog" class="card">
+    <div class="as-dlg-head"><h2 id="ho-title">Cấp phát</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
+    <div id="ho-items" class="as-holist"></div>
+    <div class="grid">
+      <label id="ho-user-wrap" class="full">Giao cho<input name="userq" list="ho-users" placeholder="Gõ tên hoặc tên đăng nhập…" autocomplete="off"><datalist id="ho-users"></datalist></label>
+      <p id="ho-from" class="full muted"></p>
+      <label>Ngày<input name="day" type="date" required></label>
+      <label><span id="ho-cond-label">Tình trạng máy lúc giao</span><input name="condition" maxlength="200" placeholder="vd: Hoạt động bình thường, có sạc"></label>
+      <label id="ho-after-wrap">Sau khi thu hồi, máy là<select name="after"><option value="trong_kho">Chưa giao (cất kho, giao người khác được)</option><option value="hong">Hỏng</option><option value="dang_sua">Đang sửa</option><option value="mat">Thất lạc</option></select></label>
+      <label class="full">Ghi chú trên biên bản<input name="note" maxlength="500"></label>
+    </div>
+    <p class="err" id="ho-err"></p>
+    <div class="row"><button class="btn primary" value="ok" id="ho-ok">Lập biên bản</button><span class="muted">Lập xong mở bản in để hai bên ký.</span></div>
+  </form>
+</dialog>
+<dialog id="dlg-import" class="as-dlg">
+  <form id="f-import" method="dialog" class="card">
+    <div class="as-dlg-head"><h2>Nhập thiết bị từ Excel</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
+    <ol class="muted as-steps"><li><a href="/api/assets/template" download>Tải file mẫu Excel</a>, điền mỗi dòng một máy (sheet "Hướng dẫn" ghi cách điền).</li><li>Chọn file đã điền, hoặc chép các dòng từ Excel dán vào ô dưới (kèm dòng tiêu đề).</li><li>Bấm Xem trước → kiểm tra → Nhập.</li></ol>
+    <div class="row"><label class="btn" style="flex-direction:row;cursor:pointer">Chọn file…<input type="file" id="im-file" accept=".xlsx,.csv" hidden></label><span class="muted" id="im-fname"></span></div>
+    <textarea id="im-text" rows="5" placeholder="Hoặc dán từ Excel vào đây (kèm dòng tiêu đề)"></textarea>
+    <div class="row"><button class="btn" type="button" id="im-preview">Xem trước</button><button class="btn primary" type="button" id="im-go" disabled>Nhập</button><span class="muted" id="im-out"></span></div>
+    <div id="im-result"></div>
   </form>
 </dialog>
 <div id="toast" class="toast"></div>

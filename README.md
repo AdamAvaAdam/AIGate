@@ -29,3 +29,12 @@ Không cần cài thư viện ngoài (Node.js 20+).
 ## Tạo ảnh (0.2.0)
 Quản trị → Khóa & cài đặt → mục **Tạo ảnh**: dán khóa Gemini (aistudio.google.com) và/hoặc OpenAI, chọn bên vẽ mặc định, số ảnh/người/ngày. Mỗi tài khoản đặt riêng được "Ảnh/ngày" (trống = mặc định, 0 = tắt). Claude tự gọi công cụ vẽ khi người dùng nhờ tạo ảnh, hoặc khi tick "🖼 Tạo ảnh".
 Kiểm thử: `node test/images.mjs`.
+
+## Tài sản công ty (0.10.0)
+Mục **Tài sản** ở thanh bên: sổ máy tính, laptop, máy in, điện thoại… của công ty.
+- Quản trị: thêm từng máy hoặc **Nhập từ Excel** (tải file mẫu, xem trước rồi mới nhập; một dòng lỗi thì không nhập dòng nào), **Cấp phát / Thu hồi** → tự lập biên bản (số BG-/TH-năm-số) để in ký, **In tem QR** (A4, 3×8 tem), **Xuất Excel**.
+- Mỗi máy có mã `VT-<loại>-0001` (LT laptop, PC máy tính bàn, MH màn hình, MI máy in, DT điện thoại, MB máy tính bảng, TB thiết bị mạng, KH khác). Quét tem bằng điện thoại → đăng nhập → mở thẳng máy đó.
+- Quyền (Quản trị → Tài khoản → cột "Quyền tài sản"): nhân viên xem máy mình giữ; trưởng bộ phận xem máy của bộ phận; kế toán xem tất cả kèm giá mua. Người khác quét tem chỉ thấy tên máy, ai đang giữ.
+- Khóa tài khoản người nghỉ việc mà còn giữ máy → báo ngay và hiện dải "Cần thu hồi" ở mục Tài sản.
+- AI trả lời "máy em đang giữ còn bảo hành không" bằng công cụ `tra_tai_san` (chỉ đọc, theo đúng quyền, không lộ giá).
+- Dữ liệu: `/var/lib/aigate/assets/assets.json`. Kiểm thử: `node test/assets.mjs`.
