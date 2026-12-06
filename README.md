@@ -38,4 +38,4 @@ Mục **Tài sản** ở thanh bên: sổ máy tính, laptop, máy in, điện t
 - Quyền (Quản trị → Tài khoản → cột "Quyền tài sản"): nhân viên xem máy mình giữ; trưởng bộ phận xem máy của bộ phận; kế toán xem tất cả kèm giá mua. Người khác quét tem chỉ thấy tên máy, ai đang giữ.
 - Khóa tài khoản người nghỉ việc mà còn giữ máy → báo ngay và hiện dải "Cần thu hồi" ở mục Tài sản.
 - AI trả lời "máy em đang giữ còn bảo hành không" bằng công cụ `tra_tai_san` (chỉ đọc, theo đúng quyền, không lộ giá).
-- Dữ liệu: `/var/lib/aigate/assets/assets.json`. Kiểm thử: `node test/assets.mjs`.
+- Dữ liệu: `/var/lib/aigate/assets/assets.json`. Kiểm thử: `node test/assets.mjs`; an toàn thông tin giữa các tài khoản: `node test/privacy.mjs`.
