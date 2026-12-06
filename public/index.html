@@ -22,7 +22,23 @@
       <label>Mật khẩu<input name="pw" type="password" autocomplete="current-password" required></label>
       <button class="btn primary" type="submit" id="auth-btn">Đăng nhập</button>
       <p class="err" id="auth-err"></p>
+      <button class="link forgot-link" type="button" id="btn-forgot">Quên mật khẩu?</button>
       <p class="muted owner-note" id="owner-note">Dữ liệu trên hệ thống thuộc về Công ty TNHH Thương mại Việt Tuấn.</p>
+    </form>
+    <form id="f-forgot" class="card auth-card hidden" autocomplete="on">
+      <div class="brand"><span class="logo">VT</span><div><b>Quên mật khẩu</b><small>Link đặt lại gửi về email của tài khoản</small></div></div>
+      <label>Tên đăng nhập<input name="u" autocomplete="username" required autocapitalize="none"></label>
+      <button class="btn primary" type="submit" id="forgot-btn">Gửi link đặt lại</button>
+      <p class="muted" id="forgot-out"></p>
+      <button class="link" type="button" data-back>← Về đăng nhập</button>
+    </form>
+    <form id="f-reset" class="card auth-card hidden" autocomplete="on">
+      <div class="brand"><span class="logo">VT</span><div><b>Đặt mật khẩu mới</b><small>Link dùng được một lần</small></div></div>
+      <label>Mật khẩu mới (ít nhất 8 ký tự)<input name="pw" type="password" autocomplete="new-password" required minlength="8"></label>
+      <label>Gõ lại mật khẩu mới<input name="pw2" type="password" autocomplete="new-password" required minlength="8"></label>
+      <button class="btn primary" type="submit" id="reset-btn">Đặt mật khẩu</button>
+      <p class="err" id="reset-err"></p>
+      <button class="link" type="button" data-back>← Về đăng nhập</button>
     </form>
   </section>
 
@@ -169,6 +185,16 @@
         </form>
         <p class="muted" id="img-test-out"></p>
         <div id="img-test-pic"></div>
+        <h2>Gửi email (quên mật khẩu)</h2>
+        <p class="muted" id="mail-state"></p>
+        <form id="f-mail" class="grid">
+          <label>Email quản trị cao nhất (nhận link của tài khoản quản trị chưa có email, nhận báo khi nhân viên chưa có email)<input name="adminEmail" type="email"></label>
+          <label>Gmail dùng để gửi thư<input name="smtpUser" type="email" placeholder="vd ten.cua.anh@gmail.com"></label>
+          <label>Mật khẩu ứng dụng Gmail (16 ký tự, tạo ở myaccount.google.com/apppasswords — không phải mật khẩu Gmail)<input name="smtpPass" type="password" autocomplete="off" placeholder="xxxx xxxx xxxx xxxx"></label>
+          <label>Máy chủ gửi thư<input name="smtpHost"></label>
+          <label>Cổng<select name="smtpPort"><option value="465">465 (SSL)</option><option value="587">587 (STARTTLS)</option></select></label>
+          <div class="full row"><button class="btn primary">Lưu</button><button class="btn" type="button" id="btn-test-mail">Gửi thư thử</button><span class="muted" id="mail-out"></span></div>
+        </form>
         <h2>Cài đặt</h2>
         <form id="f-set" class="grid">
           <label>Mô hình thường<input name="modelFast"></label>
@@ -220,6 +246,7 @@
           <label>Tên đăng nhập<input name="u" required autocapitalize="none" placeholder="vd: kho.nghean, ketoan.lan"></label>
           <label>Họ tên<input name="name"></label>
           <label>Bộ phận<input name="dept" list="depts" placeholder="vd: Kho Nghệ An, Kế toán, Bán hàng"></label>
+          <label>Email (để tự lấy lại mật khẩu khi quên)<input name="email" type="email" autocomplete="off"></label>
           <datalist id="depts"><option>Kho</option><option>Bán hàng</option><option>Kế toán</option><option>Hành chính – Nhân sự</option><option>Kỹ thuật – Bảo hành</option><option>Ban Giám đốc</option></datalist>
           <label>Mật khẩu (để trống nếu không đổi)<input name="pw" type="text" autocomplete="off"></label>
           <label>Hạn mức tiền / chu kỳ (đ, trống = mặc định; nhân viên chỉ thấy thanh %)<input name="dailyVnd" type="number" min="0" step="1000"></label>

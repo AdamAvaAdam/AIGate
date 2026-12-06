@@ -14,8 +14,9 @@ import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS } from './lib/assets.mjs';
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
+import { sendMail, validEmail } from './lib/mail.mjs';
 
-const VERSION = '0.10.2';
+const VERSION = '0.11.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -105,6 +106,13 @@ const DEFAULT_SETTINGS = {
   imagesPerDay: 5,
   imageVndGemini: 1000,
   imageVndOpenai: 1500,
+  // Gửi email (quên mật khẩu): Gmail + mật khẩu ứng dụng
+  smtpHost: 'smtp.gmail.com',
+  smtpPort: 465,
+  smtpUser: '',
+  smtpPassEnc: '',
+  adminEmail: '', // quản trị cao nhất (nhập ở Quản trị → Gửi email): nhận link của tài khoản quản trị chưa có email riêng + báo nhân viên chưa có email
+  publicUrl: '', // địa chỉ cổng dùng trong link gửi qua email (tự ghi khi quản trị lưu cài đặt)
 };
 const settings = () => {
   const s = { ...DEFAULT_SETTINGS, ...readJson(P('settings.json'), {}) };
@@ -218,7 +226,7 @@ function usageView(u) {
   return v;
 }
 const hideMoney = (u, msg) => (u.role === 'admin' ? msg : (({ vnd, ...x }) => x)(msg));
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null, assetRole: u.assetRole || '' });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null, assetRole: u.assetRole || '', email: u.email || '' });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -666,6 +674,7 @@ function applyUserEdit(all, b, me) {
   if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
   if (b.limitHours !== undefined) x.limitHours = b.limitHours === null || b.limitHours === '' ? null : Math.max(1, Math.min(168, Math.round(+b.limitHours || 1)));
   if (b.role && ['admin', 'user'].includes(b.role) && x.u !== me.u) x.role = b.role;
+  if (b.email !== undefined) { const e = String(b.email || '').trim().toLowerCase(); if (e && !validEmail(e)) throw Error(`Email không hợp lệ: ${e}`); x.email = e; }
   if (b.assetRole !== undefined) { if (!['', 'ketoan', 'truongbp'].includes(b.assetRole ?? '')) throw Error('Quyền tài sản không đúng'); x.assetRole = b.assetRole || ''; }
   return { x, created, pwChanged: !!b.pw };
 }
@@ -1031,6 +1040,39 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
 
+// ---------- Quên mật khẩu qua email ----------
+const RESET_FILE = P('resets.json');
+const RESET_MIN = 30;
+const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+const mailCfg = (s = settings()) => ({ host: s.smtpHost, port: s.smtpPort, user: s.smtpUser, pass: s.smtpPassEnc ? dec(s.smtpPassEnc) : '', from: s.smtpUser, fromName: `AI nội bộ ${s.orgName}` });
+const forgotHits = new Map(); // key -> [thời điểm]
+function forgotLimited(key, max) {
+  const now = Date.now(), arr = (forgotHits.get(key) || []).filter((t) => now - t < 3600000);
+  arr.push(now); forgotHits.set(key, arr);
+  return arr.length > max;
+}
+async function forgotPassword(uname, ip) {
+  const s = settings();
+  const u = users().find((x) => x.u === uname && x.active !== false);
+  if (!u) return 'không có tài khoản';
+  if (!s.smtpUser || !s.smtpPassEnc || !s.publicUrl) return 'chưa cấu hình gửi thư';
+  const vnTime = new Date(Date.now() + 7 * 3600000).toISOString().replace('T', ' ').slice(0, 16);
+  // Quản trị chưa có email riêng → gửi về email quản trị cao nhất
+  const to = u.email || (u.role === 'admin' ? s.adminEmail : '');
+  if (!to) {
+    if (!validEmail(s.adminEmail)) return 'không có email nhận';
+    await sendMail(mailCfg(s), { to: s.adminEmail, subject: `[AI nội bộ] ${u.name} xin đặt lại mật khẩu`, text: `Tài khoản "${u.u}" (${u.name}${u.dept ? ', ' + u.dept : ''}) bấm "Quên mật khẩu" lúc ${vnTime} (IP ${ip}).\n\nTài khoản này chưa có email nên không gửi link được. Anh vào Quản trị → Tài khoản để đặt mật khẩu mới cho người này, hoặc thêm email cho họ.\n\n${s.publicUrl}` });
+    return 'đã báo quản trị';
+  }
+  const token = crypto.randomBytes(32).toString('base64url');
+  const all = readJson(RESET_FILE, {});
+  for (const [k, v] of Object.entries(all)) if (v.exp < Date.now() || v.u === u.u) delete all[k]; // mỗi người một link còn hạn
+  all[sha(token)] = { u: u.u, exp: Date.now() + RESET_MIN * 60000, ip };
+  writeJson(RESET_FILE, all);
+  await sendMail(mailCfg(s), { to, subject: '[AI nội bộ] Đặt lại mật khẩu', text: `Chào ${u.name},\n\nCó yêu cầu đặt lại mật khẩu cho tài khoản "${u.u}" lúc ${vnTime} (IP ${ip}).\n\nBấm link sau để đặt mật khẩu mới (dùng được 1 lần, hết hạn sau ${RESET_MIN} phút):\n${s.publicUrl}/#reset=${token}\n\nNếu không phải bạn yêu cầu thì bỏ qua thư này, mật khẩu cũ vẫn giữ nguyên.\n\n${s.legalName}` });
+  return 'đã gửi link';
+}
+
 // ---------- API tài sản ----------
 function tableFromUpload(name, buf) {
   const ext = (name.split('.').pop() || '').toLowerCase();
@@ -1207,6 +1249,37 @@ async function route(req, res) {
     saveUsers([{ u: uname, name: String(b.name || uname).slice(0, 60), role: 'admin', allowDeep: true, ...hashPw(b.pw), active: true, created: Date.now() }]);
     fs.rmSync(SETUP_FILE, { force: true });
     return send(res, 200, { ok: true });
+  }
+
+  // --- Quên mật khẩu ---
+  if (p === '/api/forgot' && m === 'POST') {
+    const b = await readJsonBody(req);
+    const uname = String(b.u || '').trim().toLowerCase().slice(0, 30);
+    const ip = clientIp(req);
+    const generic = { ok: true, message: 'Nếu tài khoản tồn tại, link đặt lại đã được gửi tới email của tài khoản (hoặc quản trị đã được báo). Kiểm tra hộp thư, kể cả mục Spam.' };
+    if (!uname) return send(res, 400, { error: 'Nhập tên đăng nhập' });
+    if (forgotLimited('ip|' + ip, 5) || forgotLimited('u|' + uname, 3)) return send(res, 429, { error: 'Đã gửi yêu cầu nhiều lần. Thử lại sau 1 giờ.' });
+    // Gửi nền, trả lời ngay: thời gian trả lời như nhau dù tài khoản có hay không
+    forgotPassword(uname, ip).then((r) => logErr('forgot', `${uname} từ ${ip}: ${r}`), (e) => logErr('forgot', `${uname}: gửi thư lỗi: ${e.message}`));
+    return send(res, 200, generic);
+  }
+  if (p === '/api/reset' && m === 'POST') {
+    const b = await readJsonBody(req);
+    const key = 'reset|' + clientIp(req);
+    const wait = lockedFor(key);
+    if (wait) return send(res, 429, { error: `Thử sai nhiều lần. Thử lại sau ${wait} phút.` });
+    const all = readJson(RESET_FILE, {}), h = sha(String(b.token || '')), r = all[h];
+    if (!r || r.exp < Date.now()) { noteFail(key); return send(res, 400, { error: 'Link đã hết hạn hoặc đã dùng. Bấm "Quên mật khẩu" để lấy link mới.' }); }
+    if (String(b.pw || '').length < 8) return send(res, 400, { error: 'Mật khẩu mới tối thiểu 8 ký tự' });
+    const list = users(), u = list.find((x) => x.u === r.u && x.active !== false);
+    if (!u) return send(res, 400, { error: 'Tài khoản không còn dùng được' });
+    Object.assign(u, hashPw(String(b.pw)));
+    saveUsers(list);
+    delete all[h]; writeJson(RESET_FILE, all);
+    for (const [k, v] of sessions) if (v.u === u.u) sessions.delete(k); // đăng xuất mọi phiên cũ
+    saveSessions();
+    logErr('forgot', `${u.u} đã đặt lại mật khẩu qua email`);
+    return send(res, 200, { ok: true, u: u.u });
   }
 
   // --- Đăng nhập ---
@@ -1432,11 +1505,11 @@ async function route(req, res) {
     const s = settings();
     if (p === '/api/admin/settings' && m === 'GET') {
       const tail = (e) => { try { return e ? dec(e).slice(-4) : ''; } catch { return '?'; } };
-      const { apiKeyEnc, geminiKeyEnc, openaiKeyEnc, ...rest } = s;
+      const { apiKeyEnc, geminiKeyEnc, openaiKeyEnc, smtpPassEnc, ...rest } = s;
       // Nhóm mới AI đề xuất (điều ghi nhớ xếp vào "Khác" kèm đề xuất), gom theo tên
       const sug = {};
       try { for (const f of fs.readdirSync(P('ledger'))) { if (!f.endsWith('.json')) continue; for (const n of readJson(P('ledger', f), {}).notes || []) if (n.suggest) { const k = n.suggest.trim(); (sug[k] ||= { name: k, count: 0, vd: n.text }).count++; } } } catch {}
-      return send(res, 200, { ...rest, keyTail: tail(apiKeyEnc), geminiTail: tail(geminiKeyEnc), openaiTail: tail(openaiKeyEnc), memSuggest: Object.values(sug).sort((a, b) => b.count - a.count).slice(0, 20) });
+      return send(res, 200, { ...rest, keyTail: tail(apiKeyEnc), geminiTail: tail(geminiKeyEnc), openaiTail: tail(openaiKeyEnc), smtpPassSet: !!smtpPassEnc, memSuggest: Object.values(sug).sort((a, b) => b.count - a.count).slice(0, 20) });
     }
     if (p === '/api/admin/settings' && m === 'POST') {
       const b = await readJsonBody(req);
@@ -1464,8 +1537,23 @@ async function route(req, res) {
         next.apiKeyEnc = enc(key);
       }
       if (b.clearKey) next.apiKeyEnc = '';
+      // Gửi thư
+      if (typeof b.smtpHost === 'string' && /^[A-Za-z0-9.-]{3,100}$/.test(b.smtpHost.trim())) next.smtpHost = b.smtpHost.trim();
+      if (b.smtpPort !== undefined && [465, 587].includes(+b.smtpPort)) next.smtpPort = +b.smtpPort;
+      if (typeof b.smtpUser === 'string') { const v = b.smtpUser.trim().toLowerCase(); if (v && !validEmail(v)) return send(res, 400, { error: 'Email gửi đi không hợp lệ' }); next.smtpUser = v; }
+      if (typeof b.adminEmail === 'string') { const v = b.adminEmail.trim().toLowerCase(); if (!validEmail(v)) return send(res, 400, { error: 'Email quản trị không hợp lệ' }); next.adminEmail = v; }
+      if (typeof b.smtpPass === 'string' && b.smtpPass.replace(/\s/g, '')) next.smtpPassEnc = enc(b.smtpPass.replace(/\s/g, ''));
+      if (b.clearSmtp) next.smtpPassEnc = '';
+      next.publicUrl = baseUrl(req); // link trong email trỏ đúng địa chỉ quản trị đang dùng
       saveSettings(next);
       return send(res, 200, { ok: true });
+    }
+    if (p === '/api/admin/test-mail' && m === 'POST') {
+      if (!s.smtpUser || !s.smtpPassEnc) return send(res, 400, { error: 'Nhập email gửi đi và mật khẩu ứng dụng Gmail rồi Lưu trước' });
+      try {
+        await sendMail(mailCfg(s), { to: s.adminEmail, subject: '[AI nội bộ] Thư thử', text: `Gửi thư từ AI nội bộ ${s.orgName} chạy tốt.\nTừ nay "Quên mật khẩu" sẽ gửi link đặt lại qua email.\n\n${s.publicUrl || baseUrl(req)}` });
+        return send(res, 200, { ok: true, to: s.adminEmail });
+      } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if (p === '/api/admin/test-key' && m === 'POST') {
       const t0 = Date.now();

@@ -24,7 +24,7 @@ async function api(path, opts = {}) {
     body: opts.raw ? opts.body : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   const j = await r.json().catch(() => ({ error: 'Máy chủ trả lời không hợp lệ (' + r.status + ')' }));
-  if (r.status === 401 && path !== '/api/login') { showAuth(false); throw new Error(j.error || 'Hết phiên, đăng nhập lại'); }
+  if (r.status === 401 && !['/api/login', '/api/forgot', '/api/reset'].includes(path)) { showAuth(false); throw new Error(j.error || 'Hết phiên, đăng nhập lại'); }
   if (!r.ok) throw new Error(j.error || 'Lỗi ' + r.status);
   return j;
 }
@@ -95,9 +95,11 @@ function show(id) {
   for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger', '#v-assets']) $(v).classList.toggle('hidden', v !== id);
 }
 let setupMode = false;
+function authView(which) { for (const id of ['#f-auth', '#f-forgot', '#f-reset']) $(id).classList.toggle('hidden', id !== which); }
 function showAuth(setup) {
   setupMode = setup;
-  show('#v-auth');
+  show('#v-auth'); authView('#f-auth');
+  $('#btn-forgot').hidden = setup;
   $('#setup-fields').classList.toggle('hidden', !setup);
   $('#auth-sub').textContent = setup ? 'Thiết lập lần đầu: tạo tài khoản quản trị' : 'Đăng nhập để dùng';
   $('#auth-btn').textContent = setup ? 'Tạo tài khoản quản trị' : 'Đăng nhập';
@@ -105,6 +107,8 @@ function showAuth(setup) {
 }
 
 async function boot() {
+  const rm = /^#reset=([A-Za-z0-9_-]{20,})$/.exec(location.hash);
+  if (rm) { resetToken = rm[1]; history.replaceState(null, '', location.pathname); show('#v-auth'); authView('#f-reset'); return; }
   try {
     const s = await api('/api/state');
     if (s.owner) { $('#owner-note').textContent = `Dữ liệu trên hệ thống thuộc về ${s.owner}.`; $('#owner-side').textContent = `Dữ liệu thuộc về ${s.owner}`; }
@@ -114,6 +118,31 @@ async function boot() {
     enterMain();
   } catch (e) { $('#auth-err').textContent = e.message; showAuth(false); }
 }
+
+// Quên mật khẩu → link qua email → đặt mật khẩu mới
+let resetToken = '';
+$('#btn-forgot').onclick = () => { authView('#f-forgot'); $('#f-forgot').u.value = $('#f-auth').u.value; $('#forgot-out').textContent = ''; $('#f-forgot').u.focus(); };
+for (const b of document.querySelectorAll('#v-auth [data-back]')) b.onclick = () => showAuth(false);
+$('#f-forgot').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('#forgot-btn'); btn.disabled = true;
+  try { const r = await api('/api/forgot', { body: { u: e.target.u.value } }); $('#forgot-out').textContent = r.message; }
+  catch (err) { $('#forgot-out').textContent = err.message; }
+  btn.disabled = false;
+});
+$('#f-reset').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target; $('#reset-err').textContent = '';
+  if (f.pw.value !== f.pw2.value) { $('#reset-err').textContent = 'Hai lần gõ không khớp'; return; }
+  $('#reset-btn').disabled = true;
+  try {
+    const r = await api('/api/reset', { body: { token: resetToken, pw: f.pw.value } });
+    f.reset(); resetToken = '';
+    showAuth(false); $('#f-auth').u.value = r.u; $('#auth-err').textContent = '';
+    toast('Đã đặt mật khẩu mới. Đăng nhập bằng mật khẩu mới.');
+  } catch (err) { $('#reset-err').textContent = err.message; }
+  $('#reset-btn').disabled = false;
+});
 
 $('#f-auth').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -601,6 +630,19 @@ $('#kb-doc').onchange = async (e) => {
   e.target.value = ''; loadKb();
 };
 
+$('#f-mail').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api('/api/admin/settings', { body: { adminEmail: f.adminEmail.value, smtpUser: f.smtpUser.value, smtpPass: f.smtpPass.value, smtpHost: f.smtpHost.value, smtpPort: +f.smtpPort.value } });
+    $('#mail-out').textContent = 'Đã lưu. Bấm "Gửi thư thử" để kiểm tra.'; loadAdmin();
+  } catch (err) { $('#mail-out').textContent = err.message; }
+});
+$('#btn-test-mail').onclick = async () => {
+  $('#mail-out').textContent = 'Đang gửi…';
+  try { const r = await api('/api/admin/test-mail', { body: {} }); $('#mail-out').textContent = `Đã gửi thư thử tới ${r.to}. Kiểm tra hộp thư (cả mục Spam).`; }
+  catch (err) { $('#mail-out').textContent = err.message; }
+};
 async function loadAdmin() {
   loadKb().catch(() => {});
   const s = await api('/api/admin/settings');
@@ -608,6 +650,10 @@ async function loadAdmin() {
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
   for (const k of ['webSearch', 'webSearchMax', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  const fm = $('#f-mail');
+  for (const k of ['adminEmail', 'smtpUser', 'smtpHost', 'smtpPort']) fm.elements[k].value = s[k] ?? '';
+  fm.smtpPass.value = '';
+  $('#mail-state').innerHTML = s.smtpUser && s.smtpPassSet ? `Đang gửi thư bằng <b>${esc(s.smtpUser)}</b>. Nhập mật khẩu ứng dụng mới để thay.` : '<b style="color:var(--warn)">Chưa bật gửi thư</b> — "Quên mật khẩu" chưa gửi được link. Cần Gmail đã bật xác minh 2 bước và một mật khẩu ứng dụng.';
   $('#img-state').innerHTML = `Gemini: ${s.geminiTail ? `<b>đã có khóa …${esc(s.geminiTail)}</b>` : 'chưa có khóa'} · OpenAI: ${s.openaiTail ? `<b>đã có khóa …${esc(s.openaiTail)}</b>` : 'chưa có khóa'} · Mặc định vẽ bằng <b>${s.imageProvider === 'openai' ? 'OpenAI' : 'Gemini'}</b>, ${s.imagesPerDay} ảnh/người/ngày.`;
 }
 $('#f-key').addEventListener('submit', async (e) => {
@@ -752,7 +798,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
   const u = usersCache.find((x) => x.u === b.dataset.u);
   if (b.dataset.act === 'edit') {
     const f = $('#f-user').elements;
-    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep; f.assetRole.value = u.assetRole || '';
+    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep; f.assetRole.value = u.assetRole || ''; f.email.value = u.email || '';
     f.pw.scrollIntoView({ behavior: 'smooth', block: 'center' }); f.pw.focus();
   } else if (b.dataset.act === 'toggle') {
     const r = await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
@@ -769,7 +815,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
 $('#f-user').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value, assetRole: f.assetRole.value };
+  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value, assetRole: f.assetRole.value, email: f.email.value };
   if (f.pw.value) body.pw = f.pw.value;
   try {
     await api('/api/admin/users', { body });
