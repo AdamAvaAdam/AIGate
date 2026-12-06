@@ -107,6 +107,7 @@ function showAuth(setup) {
 async function boot() {
   try {
     const s = await api('/api/state');
+    if (s.owner) { $('#owner-note').textContent = `Dữ liệu trên hệ thống thuộc về ${s.owner}.`; $('#owner-side').textContent = `Dữ liệu thuộc về ${s.owner}`; }
     if (s.needSetup) return showAuth(true);
     if (!s.user) return showAuth(false);
     me = s.user;
@@ -562,14 +563,15 @@ async function loadKb() {
   const pend = kbData.items.filter((x) => x.status === 'cho_duyet');
   $('#kb-badge').hidden = !pend.length; $('#kb-badge').textContent = pend.length;
   const src = (x) => x.src?.kind === 'feedback' ? `👎 ${esc(x.srcName)} đính chính${x.src.note ? `: “${esc(x.src.note.slice(0, 160))}”` : ''}${x.src.question ? ` — câu hỏi: “${esc(x.src.question.slice(0, 100))}”` : ''}` : x.src?.kind === 'ai' ? `AI đề xuất khi trò chuyện với ${esc(x.srcName)}` : `Quản trị thêm`;
-  $('#kb-pending').innerHTML = pend.length ? pend.map((x) => `<div class="kb-item" data-id="${x.id}"><textarea>${esc(x.text)}</textarea><div class="meta-line">${src(x)} · ${new Date(x.at).toLocaleString('vi-VN')}</div><div class="acts"><select>${opts(x.scope)}</select><button class="btn primary" data-a="ok">✓ Duyệt</button><button class="btn" data-a="no">✕ Bỏ</button></div></div>`).join('') : '<p class="muted">Không có gì chờ duyệt.</p>';
+  $('#kb-pending').innerHTML = pend.length ? pend.map((x) => `<div class="kb-item${x.pii?.length ? ' has-pii' : ''}" data-id="${x.id}">${piiWarn(x)}<textarea>${esc(x.text)}</textarea><div class="meta-line">${src(x)} · ${new Date(x.at).toLocaleString('vi-VN')}</div><div class="acts"><select>${opts(x.scope)}</select><button class="btn primary" data-a="ok">✓ Duyệt</button><button class="btn" data-a="no">✕ Bỏ</button></div></div>`).join('') : '<p class="muted">Không có gì chờ duyệt.</p>';
   renderKbApproved();
   $('#kb-docs').innerHTML = kbData.docs.length ? '<tr><th>Tài liệu</th><th>Phạm vi</th><th>Số đoạn</th><th>Ngày</th><th></th></tr>' + kbData.docs.map((d) => `<tr><td>${esc(d.name)}</td><td>${esc(d.scope)}</td><td>${d.chunks}</td><td>${new Date(d.at).toLocaleDateString('vi-VN')}</td><td><button class="link" data-doc="${d.id}">Xóa</button></td></tr>`).join('') : '<tr><td class="muted">Chưa có tài liệu nào.</td></tr>';
 }
+const piiWarn = (x) => (x.pii?.length ? `<div class="pii">⚠ Có thể chứa thông tin cá nhân: ${x.pii.map(esc).join(', ')} — kiểm tra trước khi duyệt cho mọi người thấy.</div>` : '');
 function renderKbApproved() {
   const q = looseJs($('#kb-q').value.trim());
   const list = kbData.items.filter((x) => x.status === 'da_duyet' && (!q || looseJs(x.text).includes(q)));
-  $('#kb-approved').innerHTML = list.length ? list.slice(0, 200).map((x) => `<div class="kb-item" data-id="${x.id}"><textarea>${esc(x.text)}</textarea><div class="acts"><select>${kbData.scopes.map((s) => `<option${s === x.scope ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select><button class="btn" data-a="save">Lưu sửa</button><button class="btn" data-a="del">Xóa</button><span class="meta-line">${x.src?.kind === 'feedback' ? 'từ 👎 của ' + esc(x.srcName) : x.src?.kind === 'ai' ? 'AI đề xuất' : 'quản trị thêm'}</span></div></div>`).join('') : '<p class="muted">Chưa có kiến thức nào được duyệt.</p>';
+  $('#kb-approved').innerHTML = list.length ? list.slice(0, 200).map((x) => `<div class="kb-item${x.pii?.length ? ' has-pii' : ''}" data-id="${x.id}">${piiWarn(x)}<textarea>${esc(x.text)}</textarea><div class="acts"><select>${kbData.scopes.map((s) => `<option${s === x.scope ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select><button class="btn" data-a="save">Lưu sửa</button><button class="btn" data-a="del">Xóa</button><span class="meta-line">${x.src?.kind === 'feedback' ? 'từ 👎 của ' + esc(x.srcName) : x.src?.kind === 'ai' ? 'AI đề xuất' : 'quản trị thêm'}</span></div></div>`).join('') : '<p class="muted">Chưa có kiến thức nào được duyệt.</p>';
 }
 $('#kb-q').oninput = () => kbData && renderKbApproved();
 $('#t-kb').addEventListener('click', async (e) => {
@@ -577,6 +579,7 @@ $('#t-kb').addEventListener('click', async (e) => {
   try {
     if (b.dataset.doc) { if (!confirm('Xóa tài liệu này khỏi kho kiến thức?')) return; await api('/api/admin/kb/doc', { body: { del: b.dataset.doc } }); return loadKb(); }
     const box = b.closest('.kb-item'), id = box.dataset.id, text = $('textarea', box).value.trim(), scope = $('select', box).value;
+    if (b.dataset.a === 'ok' && box.classList.contains('has-pii') && !confirm('Câu này có thể chứa thông tin cá nhân. Duyệt thì mọi người trong phạm vi đã chọn đều thấy. Vẫn duyệt?')) return;
     if (b.dataset.a === 'ok') await api('/api/admin/kb/item', { body: { id, text, scope, status: 'da_duyet' } });
     if (b.dataset.a === 'no') await api('/api/admin/kb/item', { body: { id, status: 'tu_choi' } });
     if (b.dataset.a === 'save') { await api('/api/admin/kb/item', { body: { id, text, scope } }); toast('Đã lưu'); }

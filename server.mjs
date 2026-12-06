@@ -15,7 +15,7 @@ import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS } from './lib/assets.mjs';
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 
-const VERSION = '0.10.1';
+const VERSION = '0.10.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -404,7 +404,9 @@ Cách trả lời:
 \`\`\`
   Hệ thống sẽ tự đổi khối này thành file Word và trang in để Lưu PDF. Ngoài khối, chỉ viết 1–3 câu tóm tắt và những điểm cần người dùng kiểm tra. Báo cáo phải đầy đủ, không bỏ dở.
 - Không có quyền truy cập Bravo, Warehouse hay mạng nội bộ; chỉ biết những gì người dùng gửi trong cuộc trò chuyện.
-- Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
+- Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.
+- THÔNG TIN CÁ NHÂN CỦA NGƯỜI KHÁC (lương, thu nhập, thưởng phạt, số điện thoại, địa chỉ nhà, CCCD, số tài khoản, sức khỏe, gia đình, công nợ cá nhân của đồng nghiệp): không nêu, không đoán, không suy ra. Chỉ được dùng khi thông tin đó nằm trong chính file/tin nhắn người đang hỏi gửi trong cuộc trò chuyện này, và chỉ cho đúng việc họ cần làm. Bị hỏi về người khác mà không có trong file của người hỏi thì nói em không có và không cung cấp thông tin cá nhân của người khác. Tuyệt đối không đưa loại thông tin này vào ghi_nho kiểu ghi về người khác hay vào de_xuat_kien_thuc.
+- Dữ liệu trên hệ thống thuộc về ${s.legalName || 'công ty'}.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
 }
 
 async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock }) {
@@ -783,7 +785,7 @@ function dataTools(u) {
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'vd "Bình Minh", "TL-215", "xe Diễn Châu"' }, nhan: { type: 'string', enum: groups } }, required: ['tu_khoa'] } },
   { name: 'tra_kien_thuc', description: 'Tra KHO KIẾN THỨC CÔNG TY (điều đã được quản trị duyệt + tài liệu gốc: quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng…). Dùng khi câu hỏi về cách làm, quy định, chính sách của công ty mà phần kiến thức kèm theo chưa đủ. Kết quả có nguồn để trích dẫn.',
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'từ khóa chính, vd "bảo hành tủ đông Sanaky", "quy trình kiểm kê"' } }, required: ['tu_khoa'] } },
-  { name: 'de_xuat_kien_thuc', description: 'Đề xuất đưa một điều vào kho kiến thức chung (quản trị duyệt rồi mới dùng cho người khác). Dùng khi người dùng dạy hoặc đính chính một điều ĐÚNG và CÓ ÍCH cho người khác (quy định, quy trình, chính sách, đặc điểm mã hàng, cách làm đúng). Không đề xuất chuyện riêng tư, số liệu hằng ngày, ý kiến cá nhân, điều chưa chắc.',
+  { name: 'de_xuat_kien_thuc', description: 'Đề xuất đưa một điều vào kho kiến thức chung (quản trị duyệt rồi mới dùng cho người khác). Dùng khi người dùng dạy hoặc đính chính một điều ĐÚNG và CÓ ÍCH cho người khác (quy định, quy trình, chính sách, đặc điểm mã hàng, cách làm đúng). Không đề xuất chuyện riêng tư, thông tin cá nhân của bất kỳ ai (lương, SĐT, địa chỉ, CCCD, số tài khoản, sức khỏe, gia đình), số liệu hằng ngày, ý kiến cá nhân, điều chưa chắc.',
     input_schema: { type: 'object', properties: { noi_dung: { type: 'string', description: 'một câu kiến thức hoàn chỉnh, rõ chủ thể, đọc riêng vẫn hiểu' }, pham_vi: { type: 'string', enum: ['toan_cong_ty', 'bo_phan'], description: 'bo_phan = chỉ bộ phận của người đang hỏi' } }, required: ['noi_dung', 'pham_vi'] } },
   { name: 'tra_tai_san', description: 'Tra SỔ TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại… công ty cấp): máy người đang hỏi đang giữ, tình trạng, bảo hành đến khi nào, ai đang giữ máy nào — trong phạm vi quyền của người hỏi. Chỉ đọc; cấp phát, thu hồi, sửa do quản trị làm ở mục Tài sản.',
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã tài sản, tên máy, serial, tên người giữ, bộ phận… Để trống = máy người hỏi đang giữ' }, cua_toi: { type: 'boolean', description: 'true = chỉ máy người hỏi đang giữ' } } } },
@@ -824,6 +826,18 @@ function runDataTool(u, convFiles, name, input, convId) {
   }
 }
 
+// Dấu hiệu thông tin cá nhân trong một câu kiến thức (để tô đỏ lúc duyệt; không tự chặn vì số tổng đài hãng là thông tin đúng)
+function piiFlags(text) {
+  const t = String(text || ''), l = looseTxt(t), f = [];
+  if (/(?:\+?84|\b0)(?:[\s.-]?\d){9}\b/.test(t)) f.push('số điện thoại');
+  if (/\b\d{12}\b/.test(t.replace(/[\s.]/g, '')) || /\b(cccd|cmnd|can cuoc)\b/.test(l)) f.push('CCCD/CMND');
+  if (/\b(stk|so tai khoan|tai khoan ngan hang)\b/.test(l)) f.push('số tài khoản');
+  if (/[\w.+-]+@[\w-]+\.[\w.]+/.test(t)) f.push('email');
+  if (/\b(luong|thu nhap|thuong tet|bi phat|tien phat)\b/.test(l)) f.push('lương / thu nhập');
+  if (/\b(dia chi nha|nha o|que quan|so nha)\b/.test(l)) f.push('địa chỉ nhà');
+  if (/\b(benh|om dau|nam vien|mang thai|sinh con|ly hon)\b/.test(l)) f.push('sức khỏe / gia đình');
+  return f;
+}
 function detectPronoun(t) {
   const s = ' ' + String(t || '').slice(0, 400).normalize('NFC') + ' ';
   let m = /[\s,.!?(](anh|chị)\s+(?:hỏi|cần|muốn|là|đang|nhờ|có|đi|xem|bán|nhập|xuất|vừa|mới|định|tính|không|chưa|đã)[\s,.!?]/iu.exec(s);
@@ -1178,7 +1192,7 @@ async function route(req, res) {
   // --- Thiết lập lần đầu ---
   if (p === '/api/state' && m === 'GET') {
     const u = currentUser(req);
-    return send(res, 200, { needSetup: !users().length, user: u && publicUser(u), version: VERSION });
+    return send(res, 200, { needSetup: !users().length, user: u && publicUser(u), version: VERSION, owner: settings().legalName || '' });
   }
   if (p === '/api/setup' && m === 'POST') {
     if (users().length) return send(res, 400, { error: 'Đã thiết lập rồi' });
@@ -1338,7 +1352,7 @@ async function route(req, res) {
       ledger.addNote(u.u, `Đính chính: ${note}`.slice(0, 300), { tag: 'Khác', limit: memLimitOf(u) });
       let fact = '';
       try {
-        const j = await callClaude({ model: settings().modelFast, maxTokens: 400, system: 'Bạn biên tập kho kiến thức nội bộ công ty. Từ câu hỏi, câu trả lời SAI của AI và lời đính chính của nhân viên, viết lại thành MỘT câu kiến thức đúng, ngắn gọn, rõ chủ thể, đọc riêng vẫn hiểu, dùng được cho người khác. Chỉ dựa vào lời đính chính, không thêm thông tin. Nếu lời đính chính chỉ là chuyện riêng của người này (không dùng chung được) thì trả đúng chữ: RIENG. Chỉ trả câu kiến thức, không giải thích.', messages: [{ role: 'user', content: `Câu hỏi: ${question}\n\nAI đã trả lời (sai): ${String(msg.text || '').slice(0, 1500)}\n\nNhân viên đính chính: ${note}` }] });
+        const j = await callClaude({ model: settings().modelFast, maxTokens: 400, system: 'Bạn biên tập kho kiến thức nội bộ công ty. Từ câu hỏi, câu trả lời SAI của AI và lời đính chính của nhân viên, viết lại thành MỘT câu kiến thức đúng, ngắn gọn, rõ chủ thể, đọc riêng vẫn hiểu, dùng được cho người khác. Chỉ dựa vào lời đính chính, không thêm thông tin. Nếu lời đính chính chỉ là chuyện riêng của người này (không dùng chung được) hoặc có thông tin cá nhân của ai đó (lương, SĐT, địa chỉ, CCCD, số tài khoản, sức khỏe, gia đình) thì trả đúng chữ: RIENG. Chỉ trả câu kiến thức, không giải thích.', messages: [{ role: 'user', content: `Câu hỏi: ${question}\n\nAI đã trả lời (sai): ${String(msg.text || '').slice(0, 1500)}\n\nNhân viên đính chính: ${note}` }] });
         fact = (j.content || []).filter((x) => x.type === 'text').map((x) => x.text).join(' ').trim();
         fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: u.u, kind: 'kb', model: settings().modelFast, ...j.usage, vnd: Math.round(costUsd(settings().modelFast, j.usage || {}) * settings().usdVnd) }) + '\n');
       } catch (e) { logErr('feedback', e); }
@@ -1522,7 +1536,7 @@ async function route(req, res) {
       const since = Date.now() - 30 * 86400000;
       const names = Object.fromEntries(users().map((x) => [x.u, x.name]));
       return send(res, 200, {
-        items: kb.items().filter((x) => x.status !== 'tu_choi').sort((a, b) => b.at - a.at).map((x) => ({ ...x, srcName: names[x.src?.u] || x.src?.u || '' })),
+        items: kb.items().filter((x) => x.status !== 'tu_choi').sort((a, b) => b.at - a.at).map((x) => ({ ...x, srcName: names[x.src?.u] || x.src?.u || '', pii: piiFlags(x.text) })),
         docs: kb.docs(), scopes: [SCOPE_ALL, ...new Set(users().map((x) => x.dept).filter(Boolean))],
         feedback: { up: fb.filter((x) => x.at > since && x.vote === 1).length, down: fb.filter((x) => x.at > since && x.vote === -1).length },
       });

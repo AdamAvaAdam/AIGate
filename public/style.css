@@ -324,3 +324,7 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 .as-wait{background:color-mix(in srgb,#d9a400 14%,var(--panel));border-radius:9px;padding:8px 12px;font-size:14px}
 #as-ho td small,.as-tbl td small{display:block;color:var(--muted);font-size:12px}
 .nowrap{white-space:nowrap}
+.kb-item.has-pii{border-color:var(--warn)}
+.pii{color:var(--warn);font-size:13px;font-weight:600;margin-bottom:6px}
+.owner-note{text-align:center;margin:0}
+.owner-side{font-size:11.5px;color:var(--side-muted);margin:6px 0 2px}

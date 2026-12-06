@@ -97,5 +97,17 @@ try {
   r = await call('/api/chat', { text: 'lương anh A bao nhiêu' });
   assert.ok(!leak(r.text)); for (const b of bodies) assert.ok(!leak(JSON.stringify(b)), 'điều chờ duyệt không tới người khác');
   console.log('✓ điều AI đề xuất vào kho chung: chưa duyệt thì người khác không thấy');
+
+  // AI được dặn về thông tin cá nhân của người khác; lúc duyệt kiến thức có cảnh báo
+  assert.match(bodies.at(-1).system, /THÔNG TIN CÁ NHÂN CỦA NGƯỜI KHÁC/); assert.match(bodies.at(-1).system, /thuộc về Công ty TNHH Thương mại Việt Tuấn/);
+  assert.match((await call('/api/state')).j.owner, /Công ty TNHH Thương mại Việt Tuấn/);
+  await as('dung', 'matkhau123');
+  await call('/api/admin/kb/item', { text: 'Tổng đài bảo hành Sanaky 1900 1234, bảo hành 24 tháng', scope: 'Toàn công ty' });
+  await call('/api/admin/kb/item', { text: 'Liên hệ anh Nam kho: 0912 345 678, CCCD 001203004567', scope: 'Toàn công ty' });
+  const kbl = (await call('/api/admin/kb')).j.items;
+  assert.deepEqual(kbl.find((x) => /Sanaky/.test(x.text)).pii, []);
+  assert.deepEqual(kbl.find((x) => /anh Nam/.test(x.text)).pii, ['số điện thoại', 'CCCD/CMND']);
+  assert.ok(kbl.find((x) => /Lương anh A/.test(x.text)).pii.includes('lương / thu nhập'));
+  console.log('✓ AI có quy tắc không nêu thông tin cá nhân người khác; màn duyệt tô đỏ câu có SĐT, CCCD, lương');
 } finally { srv.kill(); fake.close(); }
 console.log('TẤT CẢ ĐẠT (an toàn thông tin cá nhân)');
