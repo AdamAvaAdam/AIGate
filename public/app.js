@@ -1113,11 +1113,11 @@ async function openAsset(id) {
   const f = $('#f-asset'), el = f.elements, c = AS.caps;
   $('#fa-err').textContent = ''; $('#fa-more').innerHTML = '';
   el.type.innerHTML = Object.entries(AS.types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
-  el.status.innerHTML = Object.entries(AS.statuses).filter(([k]) => k !== 'cho_xac_nhan' || r?.item?.status === k).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   let r = null;
   if (id) {
     try { r = await api('/api/assets/item?id=' + encodeURIComponent(id)); } catch (e) { return toast(e.message); }
   }
+  el.status.innerHTML = Object.entries(AS.statuses).filter(([k]) => k !== 'cho_xac_nhan' || r?.item?.status === k).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   faItem = r?.item || null;
   const isNew = !id, limited = !!r?.limited;
   $('#fa-grid').hidden = limited;

@@ -47,4 +47,4 @@ Mỗi tài khoản một vai trò (Quản trị → Tài khoản → cột "Vai 
 - **Trưởng bộ phận** (phải có Bộ phận): duyệt kiến thức bộ phận mình (nút "Duyệt kiến thức"), xem tài sản và sổ số liệu (không xem ghi nhớ riêng) của nhân viên cùng bộ phận.
 - **Kế toán**: toàn bộ tài sản kèm giá, xuất Excel, hạn mức ghi nhớ dòng "Kế toán".
 - **Nhân viên**: dữ liệu của mình.
-Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nhất; "quyền tài sản" cũ tự thành vai trò. Kiểm thử: `node test/roles.mjs`.
+Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nhất; "quyền tài sản" cũ tự thành vai trò. Kiểm thử: `node test/roles.mjs`; giao diện tài sản bằng trình duyệt thật: `node test/ui-assets.mjs`.
