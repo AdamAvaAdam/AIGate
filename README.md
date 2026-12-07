@@ -48,3 +48,8 @@ Mỗi tài khoản một vai trò (Quản trị → Tài khoản → cột "Vai 
 - **Kế toán**: toàn bộ tài sản kèm giá, xuất Excel, hạn mức ghi nhớ dòng "Kế toán".
 - **Nhân viên**: dữ liệu của mình.
 Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nhất; "quyền tài sản" cũ tự thành vai trò. Kiểm thử: `node test/roles.mjs`; giao diện tài sản bằng trình duyệt thật: `node test/ui-assets.mjs`.
+
+## Quên mật khẩu (0.12.2)
+- Quản trị cao nhất đăng nhập bằng tên đăng nhập hoặc "Email quản trị cao nhất" (Quản trị → Hệ thống). Quên mật khẩu: gõ tên hoặc email → link đặt lại (30 phút, 1 lần) gửi về email đó.
+- Mọi tài khoản khác quên mật khẩu: không gửi link cho họ; thư báo (họ tên, tên đăng nhập, bộ phận) gửi về email quản trị cao nhất để gọi hỗ trợ và đặt lại ở Quản trị → Tài khoản.
+- Cần cài Gmail gửi thư + mật khẩu ứng dụng Gmail ở Quản trị → Hệ thống. Kiểm thử: `node test/forgot.mjs`.

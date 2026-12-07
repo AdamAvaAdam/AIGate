@@ -16,7 +16,7 @@ import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_F
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 
-const VERSION = '0.12.1';
+const VERSION = '0.12.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1098,25 +1098,36 @@ function forgotLimited(key, max) {
   arr.push(now); forgotHits.set(key, arr);
   return arr.length > max;
 }
-async function forgotPassword(uname, ip) {
+// Tìm tài khoản theo tên đăng nhập hoặc email. Quản trị cao nhất chưa có email riêng thì email quản trị cao nhất (cài đặt) là email của họ.
+const emailOf = (u, s = settings()) => (u.email || (isOwner(u) ? s.adminEmail : '') || '').toLowerCase();
+function findAccount(q) {
+  q = String(q || '').trim().toLowerCase();
+  if (!q) return null;
+  const list = users().filter((x) => x.active !== false);
+  if (q.includes('@')) { const s = settings(); return list.find((x) => isOwner(x) && emailOf(x, s) === q) || list.find((x) => emailOf(x, s) === q) || null; }
+  return list.find((x) => x.u === q) || null;
+}
+// Quên mật khẩu: chỉ quản trị cao nhất nhận link đặt lại về email của mình.
+// Mọi tài khoản khác: báo về email quản trị cao nhất để gọi hỗ trợ (đặt lại ở Quản trị → Tài khoản); không gửi link cho nhân viên.
+async function forgotPassword(q, ip) {
   const s = settings();
-  const u = users().find((x) => x.u === uname && x.active !== false);
+  const u = findAccount(q);
   if (!u) return 'không có tài khoản';
   if (!s.smtpUser || !s.smtpPassEnc || !s.publicUrl) return 'chưa cấu hình gửi thư';
+  if (!validEmail(s.adminEmail)) return 'chưa có email quản trị cao nhất';
   const vnTime = new Date(Date.now() + 7 * 3600000).toISOString().replace('T', ' ').slice(0, 16);
-  // Quản trị chưa có email riêng → gửi về email quản trị cao nhất
-  const to = u.email || (isOwner(u) ? s.adminEmail : '');
-  if (!to) {
-    if (!validEmail(s.adminEmail)) return 'không có email nhận';
-    await sendMail(mailCfg(s), { to: s.adminEmail, subject: `[AI nội bộ] ${u.name} xin đặt lại mật khẩu`, text: `Tài khoản "${u.u}" (${u.name}${u.dept ? ', ' + u.dept : ''}) bấm "Quên mật khẩu" lúc ${vnTime} (IP ${ip}).\n\nTài khoản này chưa có email nên không gửi link được. Anh vào Quản trị → Tài khoản để đặt mật khẩu mới cho người này, hoặc thêm email cho họ.\n\n${s.publicUrl}` });
+  if (!isOwner(u)) {
+    const info = [`Họ tên: ${u.name}`, `Tên đăng nhập: ${u.u}`, u.dept && `Bộ phận: ${u.dept}`, `Vai trò: ${ROLES[u.role] || ROLES.user}`, u.email && `Email: ${u.email}`].filter(Boolean).join('\n');
+    await sendMail(mailCfg(s), { to: s.adminEmail, subject: `[AI nội bộ] ${u.name} quên mật khẩu — cần gọi hỗ trợ`, text: `${u.name} bấm "Quên mật khẩu" lúc ${vnTime} (IP ${ip}).\n\n${info}\n\nAnh gọi hỗ trợ người này: vào Quản trị → Tài khoản → bấm vào "${u.u}" → nhập mật khẩu mới → Lưu, rồi báo mật khẩu mới cho họ (nhắc họ đổi lại ở mục "Đổi mật khẩu").\n\n${s.publicUrl}` });
     return 'đã báo quản trị';
   }
+  const to = emailOf(u, s);
   const token = crypto.randomBytes(32).toString('base64url');
   const all = readJson(RESET_FILE, {});
   for (const [k, v] of Object.entries(all)) if (v.exp < Date.now() || v.u === u.u) delete all[k]; // mỗi người một link còn hạn
   all[sha(token)] = { u: u.u, exp: Date.now() + RESET_MIN * 60000, ip };
   writeJson(RESET_FILE, all);
-  await sendMail(mailCfg(s), { to, subject: '[AI nội bộ] Đặt lại mật khẩu', text: `Chào ${u.name},\n\nCó yêu cầu đặt lại mật khẩu cho tài khoản "${u.u}" lúc ${vnTime} (IP ${ip}).\n\nBấm link sau để đặt mật khẩu mới (dùng được 1 lần, hết hạn sau ${RESET_MIN} phút):\n${s.publicUrl}/#reset=${token}\n\nNếu không phải bạn yêu cầu thì bỏ qua thư này, mật khẩu cũ vẫn giữ nguyên.\n\n${s.legalName}` });
+  await sendMail(mailCfg(s), { to, subject: '[AI nội bộ] Đặt lại mật khẩu', text: `Chào ${u.name},\n\nCó yêu cầu đặt lại mật khẩu cho tài khoản "${u.u}" lúc ${vnTime} (IP ${ip}).\n\nBấm link sau để đặt mật khẩu mới (dùng được 1 lần, hết hạn sau ${RESET_MIN} phút):\n${s.publicUrl}/#reset=${token}\n\nNếu không phải anh yêu cầu thì bỏ qua thư này, mật khẩu cũ vẫn giữ nguyên.\n\n${s.legalName}` });
   return 'đã gửi link';
 }
 
@@ -1301,11 +1312,11 @@ async function route(req, res) {
   // --- Quên mật khẩu ---
   if (p === '/api/forgot' && m === 'POST') {
     const b = await readJsonBody(req);
-    const uname = String(b.u || '').trim().toLowerCase().slice(0, 30);
+    const uname = String(b.u || '').trim().toLowerCase().slice(0, 80);
     const ip = clientIp(req);
-    const generic = { ok: true, message: 'Nếu tài khoản tồn tại, link đặt lại đã được gửi tới email của tài khoản (hoặc quản trị đã được báo). Kiểm tra hộp thư, kể cả mục Spam.' };
-    if (!uname) return send(res, 400, { error: 'Nhập tên đăng nhập' });
-    if (forgotLimited('ip|' + ip, 5) || forgotLimited('u|' + uname, 3)) return send(res, 429, { error: 'Đã gửi yêu cầu nhiều lần. Thử lại sau 1 giờ.' });
+    const generic = { ok: true, message: 'Đã gửi yêu cầu. Quản trị cao nhất: kiểm tra email (kể cả mục Spam) để lấy link đặt lại. Nhân viên: quản trị đã được báo và sẽ gọi hỗ trợ anh/chị.' };
+    if (!uname) return send(res, 400, { error: 'Nhập tên đăng nhập hoặc email' });
+    if (forgotLimited('ip|' + ip, 20) || forgotLimited('u|' + (findAccount(uname)?.u || uname), 3)) return send(res, 429, { error: 'Đã gửi yêu cầu nhiều lần. Thử lại sau 1 giờ.' });
     // Gửi nền, trả lời ngay: thời gian trả lời như nhau dù tài khoản có hay không
     forgotPassword(uname, ip).then((r) => logErr('forgot', `${uname} từ ${ip}: ${r}`), (e) => logErr('forgot', `${uname}: gửi thư lỗi: ${e.message}`));
     return send(res, 200, generic);
@@ -1332,7 +1343,8 @@ async function route(req, res) {
   // --- Đăng nhập ---
   if (p === '/api/login' && m === 'POST') {
     const b = await readJsonBody(req);
-    const uname = String(b.u || '').trim().toLowerCase();
+    const typed = String(b.u || '').trim().toLowerCase();
+    const uname = typed.includes('@') ? (findAccount(typed)?.u || typed) : typed; // đăng nhập bằng tên đăng nhập hoặc email
     const key = uname + '|' + clientIp(req);
     const ipKey = 'ip|' + clientIp(req);
     const wait = lockedFor(key) || lockedFor(ipKey);

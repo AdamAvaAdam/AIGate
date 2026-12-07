@@ -12,7 +12,7 @@ const ADMIN = 'quantri@example.com', SENDER = 'guithu@example.com', STAFF = 'nha
 const mails = [];
 const smtp = net.createServer((c) => {
   let mode = 'cmd', buf = '', cur = {};
-  c.write('220 fake ESMTP\r\n');
+  c.on('error', () => {}); c.write('220 fake ESMTP\r\n');
   c.on('data', (d) => {
     buf += d.toString();
     for (;;) {
@@ -61,35 +61,40 @@ try {
   assert.equal(mails.at(-1).to, ADMIN); assert.match(body(mails.at(-1)), /chạy tốt/);
   console.log('✓ cấu hình Gmail, không lộ mật khẩu ứng dụng, gửi thư thử tới email quản trị cao nhất');
 
-  // Nhân viên có email → link tới email của họ
-  await login('nv.a', 'nhanvien1a'); const oldCookie = jar['nv.a'];
+  // Quản trị cao nhất: đăng nhập bằng email; quên mật khẩu (gõ tên hoặc email) → link về email quản trị cao nhất
+  assert.equal(await login(ADMIN.toUpperCase(), 'matkhau123'), 200, 'đăng nhập bằng email quản trị cao nhất');
+  const oldCookie = jar[ADMIN.toUpperCase()];
   who = 'khach';
-  r = await call('/api/forgot', { u: 'NV.A' }); assert.equal(r.status, 200); assert.match(r.j.message, /Nếu tài khoản tồn tại/);
+  r = await call('/api/forgot', { u: ADMIN }); assert.equal(r.status, 200); assert.match(r.j.message, /gọi hỗ trợ/);
   await wait();
-  const m = mails.at(-1); assert.equal(m.to, STAFF); assert.match(m.data, /Subject: =\?UTF-8\?B\?/);
+  let m = mails.at(-1); assert.equal(m.to, ADMIN); assert.match(m.data, /Subject: =\?UTF-8\?B\?/);
   const token = /#reset=([A-Za-z0-9_-]+)/.exec(body(m))[1];
-  assert.match(body(m), /http:\/\/127\.0\.0\.1:5704\/#reset=/); assert.match(body(m), /30 phút/);
+  assert.match(body(m), /http:\/\/127\.0\.0\.1:5704\/#reset=/); assert.match(body(m), /30 phút/); assert.match(body(m), /"dung"/);
   assert.equal((await call('/api/reset', { token, pw: 'ngan' })).status, 400, 'mật khẩu quá ngắn');
-  r = await call('/api/reset', { token, pw: 'matkhaumoi9' }); assert.equal(r.status, 200); assert.equal(r.j.u, 'nv.a');
+  r = await call('/api/reset', { token, pw: 'matkhaumoi9' }); assert.equal(r.status, 200); assert.equal(r.j.u, 'dung');
   assert.equal((await call('/api/reset', { token, pw: 'matkhaumoi10' })).status, 400, 'link chỉ dùng 1 lần');
-  assert.equal(await login('nv.a', 'nhanvien1a'), 401); assert.equal(await login('nv.a', 'matkhaumoi9'), 200);
+  assert.equal(await login('dung', 'matkhau123'), 401); assert.equal(await login('dung', 'matkhaumoi9'), 200);
   who = 'cu'; jar.cu = oldCookie; assert.equal((await call('/api/state')).j.user, null, 'phiên cũ bị đăng xuất');
-  console.log('✓ link đặt lại tới email nhân viên; dùng 1 lần; đặt xong đăng xuất phiên cũ');
-
-  // Nhân viên chưa có email → báo quản trị; quản trị chưa có email → link tới email quản trị cao nhất; tài khoản không có → không gửi
-  who = 'khach';
-  await call('/api/forgot', { u: 'nv.b' }); await wait();
-  assert.equal(mails.at(-1).to, ADMIN); assert.match(body(mails.at(-1)), /nv\.b[\s\S]*chưa có email/); assert.doesNotMatch(body(mails.at(-1)), /#reset=/);
-  await call('/api/forgot', { u: 'dung' }); await wait();
+  who = 'khach'; await call('/api/forgot', { u: 'dung' }); await wait();
   assert.equal(mails.at(-1).to, ADMIN); assert.match(body(mails.at(-1)), /#reset=/);
-  const n = mails.length; r = await call('/api/forgot', { u: 'khong.co' }); await wait();
+  console.log('✓ quản trị cao nhất: đăng nhập bằng email; quên mật khẩu (tên hoặc email) → link về email; dùng 1 lần; đăng xuất phiên cũ');
+
+  // Nhân viên (có hay không có email) → chỉ báo về email quản trị cao nhất để gọi hỗ trợ, không gửi link
+  for (const q of ['nv.a', STAFF, 'nv.b']) {
+    const n0 = mails.length; await call('/api/forgot', { u: q }); await wait();
+    assert.equal(mails.length, n0 + 1, q); m = mails.at(-1);
+    assert.equal(m.to, ADMIN, 'thư báo về quản trị cao nhất, không về nhân viên');
+    assert.match(body(m), /gọi hỗ trợ/); assert.doesNotMatch(body(m), /#reset=/);
+  }
+  assert.match(body(mails.at(-1)), /Trần Văn B[\s\S]*nv\.b[\s\S]*Kho/);
+  const n = mails.length; r = await call('/api/forgot', { u: 'khong.co' }); await call('/api/forgot', { u: 'ai.do@example.com' }); await wait();
   assert.equal(r.status, 200); assert.equal(mails.length, n, 'tài khoản không tồn tại: không gửi, trả lời như nhau');
   assert.equal((await call('/api/reset', { token: 'x'.repeat(43), pw: 'matkhaumoi9' })).status, 400);
-  console.log('✓ chưa có email → báo quản trị; quản trị → email quản trị cao nhất; tài khoản lạ không lộ gì');
+  console.log('✓ nhân viên quên mật khẩu → thư báo về email quản trị cao nhất để gọi hỗ trợ, không có link; tài khoản lạ không lộ gì');
 
   // Giới hạn: 3 lần / tài khoản / giờ
   await call('/api/forgot', { u: 'nv.b' }); await call('/api/forgot', { u: 'nv.b' });
   assert.equal((await call('/api/forgot', { u: 'nv.b' })).status, 429);
-  console.log('✓ chặn gửi dồn (3 lần / tài khoản / giờ, 5 lần / IP / giờ)');
+  console.log('✓ chặn gửi dồn (3 lần / tài khoản / giờ, 20 lần / IP / giờ)');
 } finally { srv.kill(); smtp.close(); }
 console.log('TẤT CẢ ĐẠT (quên mật khẩu)');
