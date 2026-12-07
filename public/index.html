@@ -101,7 +101,7 @@
       <input type="month" id="lg-month" style="width:auto">
     </div>
     <div class="admin-body">
-      <div class="tab card">
+      <div class="tab card" id="lg-notes-card">
         <h2 id="lg-notes-h">AI đang ghi nhớ</h2>
         <p class="muted" id="lg-notes-p">Những điều AI nhớ về tài khoản này để không phải hỏi lại. Bấm ✕ để xóa điều sai.</p>
         <div class="row"><input id="lg-q" placeholder="Tìm trong ghi nhớ…"><select id="lg-tagf" style="width:auto"></select></div>
@@ -222,6 +222,15 @@
       </div>
       <div id="t-users" class="tab card hidden">
         <h2>Danh sách tài khoản</h2>
+        <details class="roles-help"><summary>Các vai trò được làm gì</summary>
+          <table class="tbl"><tr><th>Vai trò</th><th>Được làm</th></tr>
+          <tr><td>Quản trị cao nhất</td><td>Mọi thứ: khóa API, chi phí, gửi email, hệ thống, xem trò chuyện của mọi người, cấp và gỡ quyền quản trị. Chỉ một người.</td></tr>
+          <tr><td>Quản trị</td><td>Tạo, sửa, khóa tài khoản nhân viên; toàn quyền tài sản; duyệt kiến thức toàn công ty; xem số liệu (không xem ghi nhớ riêng) của nhân viên. Không thấy khóa API, chi phí, trò chuyện của người khác; không tạo quản trị.</td></tr>
+          <tr><td>Trưởng bộ phận</td><td>Duyệt kiến thức của bộ phận mình; xem tài sản và sổ số liệu của nhân viên cùng bộ phận. Phải có Bộ phận.</td></tr>
+          <tr><td>Kế toán</td><td>Xem toàn bộ tài sản kèm giá mua, xuất Excel; hạn mức ghi nhớ theo dòng "Kế toán".</td></tr>
+          <tr><td>Nhân viên</td><td>Dùng AI; chỉ thấy dữ liệu, máy và sổ của chính mình.</td></tr></table>
+          <p class="muted">"Phân tích kỹ", hạn mức, số ảnh mỗi ngày vẫn chỉnh riêng từng người.</p>
+        </details>
         <p class="muted">Sửa thẳng trong bảng (ô đã sửa tô vàng), rồi bấm <b>Lưu thay đổi</b> một lần cho tất cả. Muốn đặt cùng một giá trị cho nhiều người: tick các dòng → điền ở thanh dưới → <b>Áp cho dòng đã chọn</b>.</p>
         <div class="bulk-bar">
           <b id="bulk-count">Chưa chọn dòng nào</b>
@@ -249,10 +258,10 @@
           <label>Email (để tự lấy lại mật khẩu khi quên)<input name="email" type="email" autocomplete="off"></label>
           <datalist id="depts"><option>Kho</option><option>Bán hàng</option><option>Kế toán</option><option>Hành chính – Nhân sự</option><option>Kỹ thuật – Bảo hành</option><option>Ban Giám đốc</option></datalist>
           <label>Mật khẩu (để trống nếu không đổi)<input name="pw" type="text" autocomplete="off"></label>
-          <label>Hạn mức tiền / chu kỳ (đ, trống = mặc định; nhân viên chỉ thấy thanh %)<input name="dailyVnd" type="number" min="0" step="1000"></label>
+          <label class="owner-only">Hạn mức tiền / chu kỳ (đ, trống = mặc định; nhân viên chỉ thấy thanh %)<input name="dailyVnd" type="number" min="0" step="1000"></label>
           <label>Chu kỳ (giờ, trống = mặc định)<input name="limitHours" type="number" min="1" max="168"></label>
           <label>Ảnh/ngày (trống = mặc định, 0 = không cho tạo ảnh)<input name="imagesPerDay" type="number" min="0"></label>
-          <label>Quyền tài sản<select name="assetRole"><option value="">Nhân viên — xem máy mình giữ</option><option value="truongbp">Trưởng bộ phận — xem máy của bộ phận</option><option value="ketoan">Kế toán — xem tất cả, kèm giá</option></select></label>
+          <label>Vai trò<select name="role"></select></label>
           <label class="check"><input type="checkbox" name="allowDeep"> Được dùng "Phân tích kỹ"</label>
           <div class="full"><button class="btn primary">Lưu tài khoản</button> <span class="muted" id="user-out"></span></div>
         </form>
@@ -266,7 +275,7 @@
         <pre id="sys-log" class="log"></pre>
       </div>
       <div id="t-kb" class="tab card hidden">
-        <h2>Kho kiến thức công ty</h2>
+        <h2 id="kb-title">Kho kiến thức công ty</h2>
         <p class="muted">AI tự học từ nhân viên: lời đính chính khi bấm 👎 và những điều AI thấy đáng chia sẻ đều vào hàng <b>chờ duyệt</b>. Anh duyệt (sửa câu chữ nếu cần) thì AI mới dùng cho mọi người trong phạm vi đã chọn. <span id="kb-fb"></span></p>
         <h2>Chờ duyệt</h2>
         <div id="kb-pending" class="kb-list"></div>
@@ -275,10 +284,12 @@
         <h2>Đã duyệt</h2>
         <div class="row"><input id="kb-q" placeholder="Tìm trong kiến thức đã duyệt…"></div>
         <div id="kb-approved" class="kb-list"></div>
+<div id="kb-docs-sec">
         <h2>Tài liệu gốc</h2>
         <p class="muted">Quy trình, chính sách, bảng mã hàng… (Word, Excel, CSV, .txt). AI tự tra đoạn liên quan và nói rõ trích từ tài liệu nào.</p>
         <div class="row"><select id="kb-doc-scope" style="width:auto"></select><label class="btn" style="flex-direction:row;cursor:pointer">Chọn tài liệu…<input type="file" id="kb-doc" multiple hidden accept=".docx,.xlsx,.csv,.txt,.md"></label><span class="muted" id="kb-doc-out"></span></div>
         <table class="tbl" id="kb-docs"></table>
+        </div>
       </div>
       <div id="t-zalo" class="tab card hidden">
         <h2>Bản trực Zalo AI</h2>

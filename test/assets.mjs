@@ -54,7 +54,7 @@ try {
   ] });
   assert.equal(r.status, 200, JSON.stringify(r.j));
   assert.equal((await call('/api/admin/users', { u: 'bh.ha', assetRole: 'sep' })).status, 400);
-  assert.equal((await call('/api/admin/users')).j.find((x) => x.u === 'kt.lan').assetRole, 'ketoan');
+  assert.equal((await call('/api/admin/users')).j.find((x) => x.u === 'kt.lan').role, 'ketoan');
   console.log('✓ quyền tài sản theo tài khoản (kế toán / trưởng bộ phận)');
 
   // File mẫu + nhập Excel (dán từ Excel)

@@ -39,3 +39,12 @@ Mục **Tài sản** ở thanh bên: sổ máy tính, laptop, máy in, điện t
 - Khóa tài khoản người nghỉ việc mà còn giữ máy → báo ngay và hiện dải "Cần thu hồi" ở mục Tài sản.
 - AI trả lời "máy em đang giữ còn bảo hành không" bằng công cụ `tra_tai_san` (chỉ đọc, theo đúng quyền, không lộ giá).
 - Dữ liệu: `/var/lib/aigate/assets/assets.json`. Kiểm thử: `node test/assets.mjs`; an toàn thông tin giữa các tài khoản: `node test/privacy.mjs`.
+
+## Phân quyền (0.12.0)
+Mỗi tài khoản một vai trò (Quản trị → Tài khoản → cột "Vai trò"; bấm "Các vai trò được làm gì" để xem bảng):
+- **Quản trị cao nhất** (một người, người tạo cổng): mọi thứ — khóa API, chi phí, gửi email, hệ thống, trò chuyện và ghi nhớ riêng của mọi người, cấp/gỡ quản trị.
+- **Quản trị**: tài khoản nhân viên, tài sản, duyệt kiến thức toàn công ty, xem số liệu của nhân viên. Không thấy khóa API, chi phí, hạn mức tiền, trò chuyện; không sửa quản trị khác.
+- **Trưởng bộ phận** (phải có Bộ phận): duyệt kiến thức bộ phận mình (nút "Duyệt kiến thức"), xem tài sản và sổ số liệu (không xem ghi nhớ riêng) của nhân viên cùng bộ phận.
+- **Kế toán**: toàn bộ tài sản kèm giá, xuất Excel, hạn mức ghi nhớ dòng "Kế toán".
+- **Nhân viên**: dữ liệu của mình.
+Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nhất; "quyền tài sản" cũ tự thành vai trò. Kiểm thử: `node test/roles.mjs`.

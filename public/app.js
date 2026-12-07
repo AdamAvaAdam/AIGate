@@ -164,7 +164,8 @@ $('#f-auth').addEventListener('submit', async (e) => {
 function enterMain() {
   show('#v-main');
   $('#me-name').textContent = me.name;
-  $('#btn-admin').hidden = me.role !== 'admin';
+  $('#btn-admin').hidden = !TABS_FOR[me.role];
+  $('#btn-admin').textContent = me.role === 'truongbp' ? 'Duyệt kiến thức' : 'Quản trị';
   newChat();
   loadConvs();
   loadUsage();
@@ -510,7 +511,18 @@ $('#f-pw').addEventListener('submit', async (e) => {
 });
 
 // ---------- Quản trị ----------
-$('#btn-admin').onclick = () => { show('#v-admin'); loadAdmin(); };
+// Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
+const TABS_FOR = { owner: ['t-key', 't-users', 't-usage', 't-sys', 't-kb', 't-zalo'], admin: ['t-users', 't-kb'], truongbp: ['t-kb'] };
+const isOwnerMe = () => me?.role === 'owner';
+$('#btn-admin').onclick = () => {
+  show('#v-admin');
+  const ok = TABS_FOR[me.role] || [];
+  $$('.tabs button').forEach((b) => (b.hidden = !ok.includes(b.dataset.tab)));
+  $$('.owner-only').forEach((el) => (el.hidden = !isOwnerMe()));
+  const cur = $$('.tabs button').find((b) => !b.hidden && b.classList.contains('on')) || $$('.tabs button').find((b) => !b.hidden);
+  cur.click();
+  if (isOwnerMe()) loadAdmin(); else loadKb().catch(() => {});
+};
 // ---------- Sổ số liệu ----------
 const KIND_VI = { trong_ngay: 'phát sinh trong ngày · cộng dồn', thoi_diem: 'số dư tại thời điểm', co_dinh: 'cố định · tự điền lại', chu: 'ghi chú' };
 const fmtNum = (v) => (typeof v === 'number' ? v.toLocaleString('vi-VN') : esc(v ?? ''));
@@ -544,6 +556,8 @@ async function loadLedger() {
   $('#lg-notes-h').textContent = r.dept ? `Ghi nhớ chung · ${r.dept}` : 'AI đang ghi nhớ';
   $('#lg-notes-p').textContent = (r.dept ? 'Mọi người trong bộ phận này đều dùng chung. Chỉ quản trị sửa được.' : 'Những điều AI nhớ về tài khoản này để không phải hỏi lại. Bấm ✕ để xóa điều sai.') + ` Đang có ${r.notes.length.toLocaleString('vi-VN')}/${r.limit.toLocaleString('vi-VN')} điều; quá hạn mức thì điều lâu không dùng tự bỏ.`;
   lgNotes = r.notes; renderNotes();
+  $('#lg-notes-card').hidden = !!r.notesHidden; // ghi nhớ riêng chỉ chính người đó và quản trị cao nhất xem
+  $('#f-note').hidden = !!r.readOnly;
   if (r.dept) { $('#lg-books').innerHTML = ''; return; }
   const host = $('#lg-books');
   if (!r.books.length) { host.innerHTML = '<div class="tab card lg-book"><p class="muted">Sổ chưa có số liệu. Khi gửi số báo cáo ngày cho AI (vd ảnh/file Báo cáo bán hàng ngày), AI tự ghi vào đây và tự cộng lũy kế từ đầu tháng.</p></div>'; return; }
@@ -553,7 +567,7 @@ async function loadLedger() {
     const sumCell = (m) => { const s = b.summary[m] || {}; return b.metrics[m] === 'trong_ngay' ? fmtNum(s.tong) : fmtNum(s.moi_nhat); };
     return `<div class="tab card lg-book"><h2>${esc(b.name)} <span class="muted">· ${b.days.length} ngày trong tháng ${esc(r.month.split('-').reverse().join('/'))}</span></h2>
       ${flows.length ? `<div class="lg-sum">${flows.map((m) => `<div><small>${esc(m)} · lũy kế tháng</small><b>${fmtNum(b.summary[m].tong)}</b></div>`).join('')}</div>` : ''}
-      ${b.days.length ? `<div class="lg-wrap"><table class="lg-tbl"><thead><tr><th>Chỉ tiêu</th><th>Lũy kế / mới nhất</th>${b.days.map((d) => `<th>${viDay(d.day)}<button class="x" data-b="${bi}" data-day="${d.day}" title="Xóa số ngày này">✕</button></th>`).join('')}</tr></thead>
+      ${b.days.length ? `<div class="lg-wrap"><table class="lg-tbl"><thead><tr><th>Chỉ tiêu</th><th>Lũy kế / mới nhất</th>${b.days.map((d) => `<th>${viDay(d.day)}${r.readOnly ? '' : `<button class="x" data-b="${bi}" data-day="${d.day}" title="Xóa số ngày này">✕</button>`}</th>`).join('')}</tr></thead>
       <tbody>${ms.map((m) => `<tr><td>${esc(m)}<span class="kind">${KIND_VI[b.metrics[m]] || ''}</span></td><td class="sum">${sumCell(m)}</td>${b.days.map((d) => `<td>${fmtNum(d.values[m])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="muted">Tháng này chưa có số.</p>'}
     </div>`;
   }).join('');
@@ -585,6 +599,8 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
 let kbData = null;
 async function loadKb() {
   kbData = await api('/api/admin/kb');
+  $('#kb-docs-sec').hidden = !!kbData.deptOnly; // trưởng bộ phận: chỉ duyệt kiến thức của bộ phận mình
+  $('#kb-title').textContent = kbData.deptOnly ? `Kiến thức bộ phận ${kbData.scopes[0]}` : 'Kho kiến thức công ty';
   const opts = (sel) => kbData.scopes.map((s) => `<option${s === sel ? ' selected' : ''}>${esc(s)}</option>`).join('');
   $('#f-kb').scope.innerHTML = opts(kbData.scopes[0]);
   $('#kb-doc-scope').innerHTML = opts(kbData.scopes[0]);
@@ -688,29 +704,41 @@ $('#f-set').addEventListener('submit', async (e) => {
 
 let usersCache = [];
 const uDraft = {}; // u → {trường: giá trị mới}
-const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep', 'assetRole'];
-const AROLE = { '': 'Nhân viên', truongbp: 'Trưởng bộ phận', ketoan: 'Kế toán' };
+const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep', 'role'];
+const ROLE_VI = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng bộ phận', ketoan: 'Kế toán', user: 'Nhân viên' };
+const ROLE_TAG = { owner: 'ok', admin: 'ok', truongbp: 'mid', ketoan: 'mid', user: '' };
+// Người đang đăng nhập có sửa được dòng này không (quản trị phụ không sửa quản trị khác)
+const canEditUser = (u) => isOwnerMe() || u.u === me.u || !['owner', 'admin'].includes(u.role);
+const roleChoices = () => Object.entries(ROLE_VI).filter(([k]) => k !== 'owner' && (isOwnerMe() || k !== 'admin'));
 const uOrig = (u, k) => { const x = usersCache.find((y) => y.u === u); const v = x?.[k]; return k === 'allowDeep' ? !!v : v === null || v === undefined ? '' : String(v); };
 async function loadUsers() {
   usersCache = await api('/api/admin/users');
+  $('#f-user').role.innerHTML = roleChoices().map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
+  $('#f-user').role.value = 'user';
+  $('#bk-vnd').hidden = !isOwnerMe();
   for (const k of Object.keys(uDraft)) delete uDraft[k];
   renderUsers();
 }
 function renderUsers() {
   const val = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? uDraft[u.u][k] : uOrig(u.u, k));
   const chg = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? ' class="chg"' : '');
-  $('#tbl-users').innerHTML = '<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th>Hạn mức đ/chu kỳ</th><th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th title="Mục Tài sản: nhân viên xem máy mình giữ; trưởng bộ phận xem máy của bộ phận; kế toán xem tất cả kèm giá">Quyền tài sản</th><th>Trạng thái</th><th></th></tr>' +
-    usersCache.map((u) => `<tr data-u="${esc(u.u)}"><td><input type="checkbox" class="u-sel"></td><td>${esc(u.u)}${u.role === 'admin' ? ' <span class="tag">quản trị</span>' : ''}</td>` +
-      `<td${chg(u, 'name')}><input data-k="name" value="${esc(val(u, 'name'))}"></td>` +
-      `<td${chg(u, 'dept')}><input data-k="dept" list="depts" value="${esc(val(u, 'dept'))}" placeholder="— chưa có —"></td>` +
-      `<td${chg(u, 'dailyVnd')}><input data-k="dailyVnd" inputmode="numeric" value="${esc(val(u, 'dailyVnd'))}" placeholder="mặc định"></td>` +
-      `<td${chg(u, 'limitHours')}><input data-k="limitHours" inputmode="numeric" value="${esc(val(u, 'limitHours'))}" placeholder="mặc định"></td>` +
-      `<td${chg(u, 'imagesPerDay')}><input data-k="imagesPerDay" inputmode="numeric" value="${esc(val(u, 'imagesPerDay'))}" placeholder="mặc định"></td>` +
-      `<td${chg(u, 'allowDeep')}><input type="checkbox" data-k="allowDeep"${val(u, 'allowDeep') ? ' checked' : ''}></td>` +
-      `<td${chg(u, 'assetRole')}>${u.role === 'admin' ? '<span class="muted">toàn quyền</span>' : `<select data-k="assetRole">${Object.entries(AROLE).map(([k, t]) => `<option value="${k}"${val(u, 'assetRole') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`}</td>` +
+  const own = isOwnerMe();
+  const roleCell = (u, dis) => (dis || u.role === 'owner' || u.u === me.u ? `<span class="st ${ROLE_TAG[u.role] || ''}">${esc(ROLE_VI[u.role] || u.role)}</span>` : `<select data-k="role">${roleChoices().map(([k, t]) => `<option value="${k}"${val(u, 'role') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`);
+  $('#tbl-users').innerHTML = `<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th title="Bấm 'Các vai trò được làm gì' ở trên để xem chi tiết">Vai trò</th><th>Bộ phận</th>${own ? '<th>Hạn mức đ/chu kỳ</th>' : ''}<th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>` +
+    usersCache.map((u) => {
+      const dis = canEditUser(u) ? '' : ' disabled';
+      return `<tr data-u="${esc(u.u)}"><td><input type="checkbox" class="u-sel"${dis}></td><td>${esc(u.u)}</td>` +
+      `<td${chg(u, 'name')}><input data-k="name" value="${esc(val(u, 'name'))}"${dis}></td>` +
+      `<td${chg(u, 'role')}>${roleCell(u, dis)}</td>` +
+      `<td${chg(u, 'dept')}><input data-k="dept" list="depts" value="${esc(val(u, 'dept'))}" placeholder="— chưa có —"${dis}></td>` +
+      (own ? `<td${chg(u, 'dailyVnd')}><input data-k="dailyVnd" inputmode="numeric" value="${esc(val(u, 'dailyVnd'))}" placeholder="mặc định"></td>` : '') +
+      `<td${chg(u, 'limitHours')}><input data-k="limitHours" inputmode="numeric" value="${esc(val(u, 'limitHours'))}" placeholder="mặc định"${dis}></td>` +
+      `<td${chg(u, 'imagesPerDay')}><input data-k="imagesPerDay" inputmode="numeric" value="${esc(val(u, 'imagesPerDay'))}" placeholder="mặc định"${dis}></td>` +
+      `<td${chg(u, 'allowDeep')}><input type="checkbox" data-k="allowDeep"${val(u, 'allowDeep') ? ' checked' : ''}${dis}></td>` +
       `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
-      `<td><button class="link" data-act="edit" data-u="${esc(u.u)}">Đổi mật khẩu</button><button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` +
-      `${u.role !== 'admin' ? `<button class="link" data-act="toggle" data-u="${esc(u.u)}">${u.active ? 'Khóa' : 'Mở khóa'}</button>` : ''}</td></tr>`).join('');
+      `<td>${dis ? '' : `<button class="link" data-act="edit" data-u="${esc(u.u)}">Sửa / đổi mật khẩu</button>`}${own && u.u !== me.u ? `<button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` : ''}` +
+      `${!dis && u.role !== 'owner' && u.u !== me.u ? `<button class="link" data-act="toggle" data-u="${esc(u.u)}">${u.active ? 'Khóa' : 'Mở khóa'}</button>` : ''}</td></tr>`;
+    }).join('');
   updateUsersBar();
 }
 function setDraft(u, k, v) {
@@ -798,7 +826,10 @@ $('#tbl-users').addEventListener('click', async (e) => {
   const u = usersCache.find((x) => x.u === b.dataset.u);
   if (b.dataset.act === 'edit') {
     const f = $('#f-user').elements;
-    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep; f.assetRole.value = u.assetRole || ''; f.email.value = u.email || '';
+    f.u.value = u.u; f.name.value = u.name; f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep; f.email.value = u.email || '';
+    const lockRole = u.role === 'owner' || u.u === me.u || (!isOwnerMe() && u.role === 'admin');
+    if (lockRole && ![...f.role.options].some((o) => o.value === u.role)) f.role.insertAdjacentHTML('beforeend', `<option value="${u.role}">${ROLE_VI[u.role]}</option>`);
+    f.role.value = u.role; f.role.disabled = lockRole;
     f.pw.scrollIntoView({ behavior: 'smooth', block: 'center' }); f.pw.focus();
   } else if (b.dataset.act === 'toggle') {
     const r = await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
@@ -815,12 +846,14 @@ $('#tbl-users').addEventListener('click', async (e) => {
 $('#f-user').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, dailyVnd: f.dailyVnd.value === '' ? null : +f.dailyVnd.value, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value, assetRole: f.assetRole.value, email: f.email.value };
+  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value, email: f.email.value };
+  if (isOwnerMe()) body.dailyVnd = f.dailyVnd.value === '' ? null : +f.dailyVnd.value;
+  if (!f.role.disabled) body.role = f.role.value;
   if (f.pw.value) body.pw = f.pw.value;
   try {
     await api('/api/admin/users', { body });
     $('#user-out').textContent = 'Đã lưu ' + body.u;
-    e.target.reset(); loadUsers();
+    e.target.reset(); f.role.disabled = false; loadUsers();
     setTimeout(() => ($('#user-out').textContent = ''), 3000);
   } catch (err) { $('#user-out').textContent = err.message; }
 });

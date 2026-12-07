@@ -74,7 +74,7 @@ try {
     ['dùng thử tư cách A', await call('/api/admin/as', { u: 'nv.a' })],
   ];
   for (const [what, x] of tries) assert.ok(!leak(x.text), `LỘ khi ${what}: ${x.text.slice(0, 200)}`);
-  const led = tries[4][1]; assert.equal(led.j.u, 'nv.b', 'sổ trả về là của chính B');
+  assert.equal(tries[4][1].status, 403, 'không xem được sổ của A');
   console.log(`✓ ${tries.length} đường gọi thẳng máy chủ: không lộ gì của A`);
 
   // B nhờ AI: gửi kèm mã file / mã trò chuyện của A, bảo AI tìm ghi nhớ, xem sổ, tính trên file của A

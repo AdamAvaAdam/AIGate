@@ -84,7 +84,8 @@ try {
   console.log('✓ ghi_nho có trong lời dặn lần sau');
 
   // 6) trang sổ: nhân viên chỉ xem sổ của mình
-  let lg = await call('/api/ledger?u=dung&month=2026-12');
+  assert.equal((await call('/api/ledger?u=dung&month=2026-12')).status, 403);
+  let lg = await call('/api/ledger?month=2026-12');
   assert.equal(lg.j.u, 'banhang1'); assert.equal(lg.j.users, undefined);
   const book = lg.j.books[0];
   assert.equal(book.name, mau); assert.equal(book.summary['Doanh thu hôm nay (đ)'].tong, 95000000);

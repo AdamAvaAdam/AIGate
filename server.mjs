@@ -16,7 +16,7 @@ import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_F
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 
-const VERSION = '0.11.0';
+const VERSION = '0.12.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -123,6 +123,26 @@ const saveSettings = (s) => writeJson(P('settings.json'), s);
 const users = () => readJson(P('users.json'), []);
 const saveUsers = (u) => writeJson(P('users.json'), u);
 
+// ---------- Vai trò ----------
+// Quản trị cao nhất (một người): mọi thứ. Quản trị: tài khoản nhân viên, tài sản, kiến thức — không thấy khóa API, chi phí,
+// không xem trò chuyện người khác, không tạo quản trị. Trưởng bộ phận: duyệt kiến thức bộ phận, xem tài sản và sổ số liệu
+// của bộ phận. Kế toán: xem toàn bộ tài sản kèm giá, ghi nhớ nhiều hơn. Nhân viên: dữ liệu của mình.
+const ROLES = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng bộ phận', ketoan: 'Kế toán', user: 'Nhân viên' };
+const isOwner = (u) => u?.role === 'owner';
+const isAdmin = (u) => u?.role === 'owner' || u?.role === 'admin';
+// Bản cũ chỉ có admin/user + "quyền tài sản": quản trị tạo sớm nhất thành quản trị cao nhất; quyền tài sản thành vai trò
+(function migrateRoles() {
+  const all = users(); if (!all.length) return;
+  let ch = false;
+  if (!all.some((x) => x.role === 'owner')) { const first = all.filter((x) => x.role === 'admin').sort((a, b) => (a.created || 0) - (b.created || 0))[0]; if (first) { first.role = 'owner'; ch = true; } }
+  for (const x of all) {
+    if (!ROLES[x.role]) { x.role = 'user'; ch = true; }
+    if (x.role === 'user' && ['ketoan', 'truongbp'].includes(x.assetRole)) { x.role = x.assetRole; ch = true; }
+    if ('assetRole' in x) { delete x.assetRole; ch = true; }
+  }
+  if (ch) saveUsers(all);
+})();
+
 if (!users().length && !fs.existsSync(SETUP_FILE)) {
   fs.writeFileSync(SETUP_FILE, crypto.randomBytes(4).toString('hex').toUpperCase() + '\n', { mode: 0o600 });
 }
@@ -222,11 +242,11 @@ function windowUse(u, lines = usageLines()) {
 function usageView(u) {
   const w = windowUse(u);
   const v = { limited: w.cap > 0, usedPct: w.cap > 0 ? Math.min(100, Math.round((w.used / w.cap) * 100)) : null, hours: w.hours, resetAt: w.resetAt ? hhmm(w.resetAt) : null };
-  if (u.role === 'admin') Object.assign(v, { used: Math.round(w.used), cap: w.cap });
+  if (isOwner(u)) Object.assign(v, { used: Math.round(w.used), cap: w.cap });
   return v;
 }
-const hideMoney = (u, msg) => (u.role === 'admin' ? msg : (({ vnd, ...x }) => x)(msg));
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null, assetRole: u.assetRole || '', email: u.email || '' });
+const hideMoney = (u, msg) => (isOwner(u) ? msg : (({ vnd, ...x }) => x)(msg));
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null, roleName: ROLES[u.role] || ROLES.user, email: u.email || '' });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -655,6 +675,7 @@ function applyUserEdit(all, b, me) {
   const uname = String(b.u || '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw Error('Tên đăng nhập 3–30 ký tự, không dấu, không cách');
   let x = all.find((y) => y.u === uname);
+  if (x && x.u !== me.u && isAdmin(x) && !isOwner(me)) throw Error(`${x.name || x.u} là quản trị — chỉ quản trị cao nhất sửa được`);
   let created = false;
   if (!x) {
     if (String(b.pw || '').length < 8) throw Error('Tài khoản mới cần mật khẩu tối thiểu 8 ký tự');
@@ -667,15 +688,25 @@ function applyUserEdit(all, b, me) {
   if (b.pw) { if (String(b.pw).length < 8) throw Error('Mật khẩu tối thiểu 8 ký tự'); Object.assign(x, hashPw(String(b.pw))); }
   if (b.active !== undefined) {
     if (x.u === me.u && !b.active) throw Error('Không tự khóa chính mình');
+    if (x.role === 'owner' && !b.active) throw Error('Không khóa được quản trị cao nhất');
     x.active = !!b.active;
   }
   if (b.allowDeep !== undefined) x.allowDeep = !!b.allowDeep;
   if (b.imagesPerDay !== undefined) x.imagesPerDay = b.imagesPerDay === null || b.imagesPerDay === '' ? null : Math.max(0, Math.floor(+b.imagesPerDay || 0));
+  if (b.dailyVnd !== undefined && !isOwner(me)) throw Error('Chỉ quản trị cao nhất đặt hạn mức tiền');
   if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
   if (b.limitHours !== undefined) x.limitHours = b.limitHours === null || b.limitHours === '' ? null : Math.max(1, Math.min(168, Math.round(+b.limitHours || 1)));
-  if (b.role && ['admin', 'user'].includes(b.role) && x.u !== me.u) x.role = b.role;
+  // Vai trò ("assetRole" là tên cũ của quyền tài sản, chỉ áp cho nhân viên / kế toán / trưởng bộ phận)
+  const want = b.role !== undefined ? String(b.role || 'user') : b.assetRole !== undefined && !isAdmin(x) ? String(b.assetRole || 'user') : undefined;
+  if (want !== undefined && want !== x.role) {
+    if (!ROLES[want] || want === 'owner') throw Error('Vai trò không đúng');
+    if (x.u === me.u) throw Error('Không tự đổi vai trò của chính mình');
+    if (x.role === 'owner') throw Error('Không đổi được vai trò quản trị cao nhất');
+    if ((want === 'admin' || x.role === 'admin') && !isOwner(me)) throw Error('Chỉ quản trị cao nhất cấp hoặc gỡ quyền quản trị');
+    x.role = want;
+  }
+  if (x.role === 'truongbp' && !x.dept) throw Error(`${x.name || x.u}: trưởng bộ phận phải có Bộ phận`);
   if (b.email !== undefined) { const e = String(b.email || '').trim().toLowerCase(); if (e && !validEmail(e)) throw Error(`Email không hợp lệ: ${e}`); x.email = e; }
-  if (b.assetRole !== undefined) { if (!['', 'ketoan', 'truongbp'].includes(b.assetRole ?? '')) throw Error('Quyền tài sản không đúng'); x.assetRole = b.assetRole || ''; }
   return { x, created, pwChanged: !!b.pw };
 }
 function dropSessionsAfterEdit(list, meU) {
@@ -685,6 +716,20 @@ function dropSessionsAfterEdit(list, meU) {
   saveSessions();
 }
 
+// ---------- Ai được xem sổ số liệu của ai ----------
+const sameDept = (a, b) => !!looseTxt(a) && looseTxt(a) === looseTxt(b);
+function ledgerAccess(u, who) {
+  who = String(who || '');
+  if (!who || who === u.u) return { u: u.u, notes: true, edit: true };
+  if (isOwner(u)) return { u: who, notes: true, edit: true };
+  if (who.startsWith('bp@')) return isAdmin(u) ? { u: who, notes: true, edit: true } : null; // ghi nhớ chung bộ phận
+  const t = users().find((x) => x.u === who);
+  if (!t || isAdmin(t)) return null;
+  if (isAdmin(u) || (u.role === 'truongbp' && sameDept(t.dept, u.dept))) return { u: who, notes: false, edit: false };
+  return null;
+}
+const ledgerPeople = (u) => users().filter((x) => x.u === u.u || isOwner(u) || (!isAdmin(x) && (isAdmin(u) || (u.role === 'truongbp' && sameDept(x.dept, u.dept)))));
+
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
 const kb = new Knowledge(P('kb'));
@@ -693,9 +738,9 @@ const kb = new Knowledge(P('kb'));
 const assets = new Assets(P('assets'));
 // Quyền xem: quản trị toàn quyền; kế toán xem hết kèm giá; trưởng bộ phận xem máy của bộ phận mình; nhân viên xem máy mình giữ
 function assetCaps(u) {
-  if (u.role === 'admin') return { role: 'admin', all: true, money: true, edit: true };
-  if (u.assetRole === 'ketoan') return { role: 'ketoan', all: true, money: true, edit: false };
-  if (u.assetRole === 'truongbp' && u.dept) return { role: 'truongbp', dept: u.dept, money: false, edit: false };
+  if (isAdmin(u)) return { role: u.role, all: true, money: true, edit: true };
+  if (u.role === 'ketoan') return { role: 'ketoan', all: true, money: true, edit: false };
+  if (u.role === 'truongbp' && u.dept) return { role: 'truongbp', dept: u.dept, money: false, edit: false };
   return { role: 'user', money: false, edit: false };
 }
 const userMapOf = () => Object.fromEntries(users().map((x) => [x.u, { name: x.name, dept: x.dept || '', active: x.active !== false }]));
@@ -719,7 +764,7 @@ const hoFull = (h) => ({ ...hoSummary(h), condition: h.condition, note: h.note, 
 function assetTodo(u) {
   const hos = assets.handovers();
   const mine = hos.filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).length;
-  if (u.role !== 'admin') return { mine, admin: 0 };
+  if (!isAdmin(u)) return { mine, admin: 0 };
   return { mine, admin: hos.filter((h) => hoState(h) === 'tu_choi' && !h.seen).length + assetOrphans(userMapOf()).length };
 }
 // Máy còn nằm ở chỗ người đã khóa tài khoản (nghỉ việc) → cần thu hồi
@@ -751,7 +796,9 @@ function memLimitOf(u) {
   const rows = String(settings().memoryLimits || '').split(/\n/).map((l) => /^(.+?)\s*[=:]\s*(\d+)\s*$/.exec(l.trim())).filter(Boolean).map((m) => [looseTxt(m[1]), Math.min(10000, +m[2])]);
   const d = looseTxt(u.dept);
   const hit = d && rows.find(([k]) => k !== 'khac' && (d === k || d.includes(k)));
-  return hit ? hit[1] : (rows.find(([k]) => k === 'khac')?.[1] ?? 500);
+  const base = hit ? hit[1] : (rows.find(([k]) => k === 'khac')?.[1] ?? 500);
+  const kt = u.role === 'ketoan' && rows.find(([k]) => k === 'ke toan');
+  return kt ? Math.max(base, kt[1]) : base; // kế toán ở bộ phận khác vẫn được hạn mức kế toán
 }
 // Nhóm ghi nhớ của một bộ phận (đọc từ cài đặt): [{name, hint}]
 function memGroupsOf(dept) {
@@ -861,13 +908,13 @@ async function handleChat(u, body, emit) {
   const text = String(body.text || '').trim().slice(0, 20000);
   const fileIds = Array.isArray(body.fileIds) ? body.fileIds.filter(safeId).slice(0, 10) : [];
   if (!text && !fileIds.length) throw Object.assign(new Error('Chưa có câu hỏi'), { code: 400 });
-  const deep = !!body.deep && (u.allowDeep || u.role === 'admin');
+  const deep = !!body.deep && (u.allowDeep || isAdmin(u));
   const model = deep ? s.modelDeep : s.modelFast;
 
   // Hạn mức
   const today = vnDate();
   const win = windowUse(u);
-  if (win.cap > 0 && win.used >= win.cap) throw Object.assign(new Error(`Đã dùng hết 100% lượt AI trong chu kỳ ${win.hours} giờ.${win.resetAt ? ` Dùng tiếp được từ ${hhmm(win.resetAt)}.` : ''}${u.role === 'admin' ? ' (Nâng hạn mức ở Quản trị → Tài khoản.)' : ' Cần gấp thì nhờ quản trị nâng hạn mức.'}`), { code: 429 });
+  if (win.cap > 0 && win.used >= win.cap) throw Object.assign(new Error(`Đã dùng hết 100% lượt AI trong chu kỳ ${win.hours} giờ.${win.resetAt ? ` Dùng tiếp được từ ${hhmm(win.resetAt)}.` : ''}${isOwner(u) ? ' (Nâng hạn mức ở Quản trị → Tài khoản.)' : ' Cần gấp thì nhờ quản trị nâng hạn mức.'}`), { code: 429 });
   const month = today.slice(0, 7);
   if (s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(month)) >= s.monthlyVnd) {
     throw Object.assign(new Error('Cổng đã dùng hết ngân sách tháng này. Báo quản trị.'), { code: 429 });
@@ -1058,7 +1105,7 @@ async function forgotPassword(uname, ip) {
   if (!s.smtpUser || !s.smtpPassEnc || !s.publicUrl) return 'chưa cấu hình gửi thư';
   const vnTime = new Date(Date.now() + 7 * 3600000).toISOString().replace('T', ' ').slice(0, 16);
   // Quản trị chưa có email riêng → gửi về email quản trị cao nhất
-  const to = u.email || (u.role === 'admin' ? s.adminEmail : '');
+  const to = u.email || (isOwner(u) ? s.adminEmail : '');
   if (!to) {
     if (!validEmail(s.adminEmail)) return 'không có email nhận';
     await sendMail(mailCfg(s), { to: s.adminEmail, subject: `[AI nội bộ] ${u.name} xin đặt lại mật khẩu`, text: `Tài khoản "${u.u}" (${u.name}${u.dept ? ', ' + u.dept : ''}) bấm "Quên mật khẩu" lúc ${vnTime} (IP ${ip}).\n\nTài khoản này chưa có email nên không gửi link được. Anh vào Quản trị → Tài khoản để đặt mật khẩu mới cho người này, hoặc thêm email cho họ.\n\n${s.publicUrl}` });
@@ -1246,7 +1293,7 @@ async function route(req, res) {
     const uname = String(b.u || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{3,30}$/.test(uname)) return send(res, 400, { error: 'Tên đăng nhập 3–30 ký tự, không dấu, không cách' });
     if (String(b.pw || '').length < 8) return send(res, 400, { error: 'Mật khẩu tối thiểu 8 ký tự' });
-    saveUsers([{ u: uname, name: String(b.name || uname).slice(0, 60), role: 'admin', allowDeep: true, ...hashPw(b.pw), active: true, created: Date.now() }]);
+    saveUsers([{ u: uname, name: String(b.name || uname).slice(0, 60), role: 'owner', allowDeep: true, ...hashPw(b.pw), active: true, created: Date.now() }]);
     fs.rmSync(SETUP_FILE, { force: true });
     return send(res, 200, { ok: true });
   }
@@ -1327,7 +1374,7 @@ async function route(req, res) {
     const today = vnDate();
     const cap = imageCap(u);
     const canImage = cap > 0 && Object.keys(imageKeys()).length > 0;
-    return send(res, 200, { ...usageView(u), assetTodo: assetTodo(u), allowDeep: !!u.allowDeep || u.role === 'admin', canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap });
+    return send(res, 200, { ...usageView(u), assetTodo: assetTodo(u), allowDeep: !!u.allowDeep || isAdmin(u), canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap });
   }
 
   if (p === '/api/upload' && m === 'POST') {
@@ -1352,11 +1399,13 @@ async function route(req, res) {
     return send(res, 200, meta);
   }
 
-  // --- Sổ số liệu: nhân viên xem sổ của mình; quản trị xem sổ của bất kỳ ai ---
+  // --- Sổ số liệu: mình xem sổ mình; quản trị cao nhất xem tất cả; quản trị và trưởng bộ phận chỉ xem SỐ LIỆU (không xem ghi nhớ riêng) ---
   if (p.startsWith('/api/ledger')) {
-    const pick = (x) => (u.role === 'admin' && x ? String(x) : u.u);
+    const deny = () => send(res, 403, { error: 'Không được xem sổ của người này' });
     if (p === '/api/ledger' && m === 'GET') {
-      const who = pick(url.searchParams.get('u'));
+      const acc = ledgerAccess(u, url.searchParams.get('u'));
+      if (!acc) return deny();
+      const who = acc.u;
       const allDepts = [...new Set(users().map((x) => x.dept).filter(Boolean))];
       const dept = who.startsWith('bp@') ? allDepts.find((d) => deptKeyOf(d) === who) : null;
       if (!dept && !users().some((x) => x.u === who)) return send(res, 404, { error: 'Không có tài khoản này' });
@@ -1372,23 +1421,29 @@ async function route(req, res) {
         summary: ledger.summary(who, { book: name, from: month + '-01', to: end }, today).chi_tieu || {},
       }));
       const owner = dept ? null : users().find((x) => x.u === who);
+      const seen = ledgerPeople(u);
       return send(res, 200, {
-        u: who, month, books, notes: (data.notes || []).map((n) => (LEGACY_TAG[n.tag] ? { ...n, tag: LEGACY_TAG[n.tag] } : n)), tags: memGroupsOf(dept || owner?.dept).map((g) => g.name), dept: dept || null,
+        u: who, month, books, notes: acc.notes ? (data.notes || []).map((n) => (LEGACY_TAG[n.tag] ? { ...n, tag: LEGACY_TAG[n.tag] } : n)) : [], notesHidden: !acc.notes, readOnly: !acc.edit,
+        tags: memGroupsOf(dept || owner?.dept).map((g) => g.name), dept: dept || null,
         limit: dept ? DEPT_MEM_LIMIT : memLimitOf(owner),
-        users: u.role === 'admin' ? users().map((x) => ({ u: x.u, name: x.name, dept: x.dept })) : undefined,
-        depts: u.role === 'admin' ? allDepts.map((d) => ({ key: deptKeyOf(d), name: d })) : undefined,
+        users: seen.length > 1 ? seen.map((x) => ({ u: x.u, name: x.name, dept: x.dept })) : undefined,
+        depts: isAdmin(u) ? allDepts.map((d) => ({ key: deptKeyOf(d), name: d })) : undefined,
       });
     }
     if (p === '/api/ledger/day' && m === 'POST') {
       const b = await readJsonBody(req);
-      const ok = ledger.removeDay(pick(b.u), String(b.book || ''), String(b.day || ''), vnDate());
+      const acc = ledgerAccess(u, b.u);
+      if (!acc?.edit) return deny();
+      const ok = ledger.removeDay(acc.u, String(b.book || ''), String(b.day || ''), vnDate());
       return ok ? send(res, 200, { ok }) : send(res, 404, { error: 'Không thấy ngày này trong sổ' });
     }
     if (p === '/api/ledger/note' && m === 'POST') {
       const b = await readJsonBody(req);
-      const who = pick(b.u);
+      const acc = ledgerAccess(u, b.u);
+      if (!acc?.edit) return deny();
+      const who = acc.u;
       const owner = users().find((x) => x.u === who);
-      if (!owner && !(u.role === 'admin' && who.startsWith('bp@'))) return send(res, 404, { error: 'Không có tài khoản này' });
+      if (!owner && !who.startsWith('bp@')) return send(res, 404, { error: 'Không có tài khoản này' });
       const deptName = owner ? owner.dept : [...new Set(users().map((x) => x.dept).filter(Boolean))].find((d) => deptKeyOf(d) === who);
       const notes = b.del ? ledger.removeNote(who, String(b.del)) : ledger.addNote(who, String(b.add || ''), { tag: pickGroup(memGroupsOf(deptName), b.tag), limit: owner ? memLimitOf(owner) : DEPT_MEM_LIMIT }).notes;
       return send(res, 200, { notes });
@@ -1464,7 +1519,7 @@ async function route(req, res) {
     return;
   }
   if ((mm = /^\/api\/doc\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
-    const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
+    const owner = url.searchParams.get('u') && isOwner(u) ? url.searchParams.get('u') : u.u;
     const meta = safeId(mm[1]) && /^[a-z0-9._-]+$/i.test(owner) && readJson(P('out', owner, mm[1] + '.json'), null);
     if (!meta || meta.kind !== 'report') return send(res, 404, { error: 'Báo cáo không còn' });
     const md = fs.readFileSync(P('out', owner, mm[1] + '.md'), 'utf8');
@@ -1477,7 +1532,7 @@ async function route(req, res) {
     return send(res, 200, toPrintHtml(meta.name, md), { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" });
   }
   if ((mm = /^\/api\/img\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
-    const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
+    const owner = url.searchParams.get('u') && isOwner(u) ? url.searchParams.get('u') : u.u;
     const meta = safeId(mm[1]) && /^[a-z0-9._-]+$/i.test(owner) && readJson(P('out', owner, mm[1] + '.json'), null);
     if (!meta || meta.kind !== 'image') return send(res, 404, { error: 'Ảnh không còn' });
     const buf = fs.readFileSync(P('out', owner, mm[1] + '.' + meta.ext));
@@ -1487,7 +1542,7 @@ async function route(req, res) {
     });
   }
   if ((mm = /^\/api\/out\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
-    const owner = url.searchParams.get('u') && u.role === 'admin' ? url.searchParams.get('u') : u.u;
+    const owner = url.searchParams.get('u') && isOwner(u) ? url.searchParams.get('u') : u.u;
     const meta = safeId(mm[1]) && readJson(P('out', owner, mm[1] + '.json'), null);
     if (!meta || meta.kind) return send(res, 404, { error: 'File không còn' });
     const buf = fs.readFileSync(P('out', owner, mm[1] + '.xlsx'));
@@ -1501,7 +1556,9 @@ async function route(req, res) {
 
   // --- Quản trị ---
   if (p.startsWith('/api/admin/')) {
-    if (u.role !== 'admin') return send(res, 403, { error: 'Chỉ quản trị' });
+    const kbPath = /^\/api\/admin\/kb(\/item)?$/.test(p); // trưởng bộ phận duyệt kiến thức của bộ phận mình
+    if (!isAdmin(u) && !(u.role === 'truongbp' && u.dept && kbPath)) return send(res, 403, { error: 'Chỉ quản trị' });
+    if (!isOwner(u) && /^\/api\/admin\/(settings|test-|usage|convs\/|as$|diag|update|ops)/.test(p)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
     const s = settings();
     if (p === '/api/admin/settings' && m === 'GET') {
       const tail = (e) => { try { return e ? dec(e).slice(-4) : ''; } catch { return '?'; } };
@@ -1579,7 +1636,7 @@ async function route(req, res) {
         return send(res, 200, { ok: true, ms: Date.now() - t0, image: saved });
       } catch (e) { return send(res, 502, { error: e.message }); }
     }
-    if (p === '/api/admin/users' && m === 'GET') return send(res, 200, users().map(publicUser));
+    if (p === '/api/admin/users' && m === 'GET') return send(res, 200, users().map(publicUser).map((x) => (isOwner(u) ? x : (({ dailyVnd, ...r }) => r)(x))));
     if (p === '/api/admin/users' && m === 'POST') {
       const b = await readJsonBody(req);
       const all = users();
@@ -1612,7 +1669,7 @@ async function route(req, res) {
     if (p === '/api/admin/as' && m === 'POST') {
       const b = await readJsonBody(req);
       const x = users().find((y) => y.u === String(b.u || '') && y.active !== false);
-      if (!x || x.role === 'admin') return send(res, 400, { error: 'Chỉ dùng thử được với tài khoản nhân viên đang mở' });
+      if (!x || isAdmin(x)) return send(res, 400, { error: 'Chỉ dùng thử được với tài khoản nhân viên đang mở' });
       const t = crypto.randomBytes(24).toString('base64url');
       sessions.set(t, { u: x.u, exp: Date.now() + 2 * 3600000 }); saveSessions();
       logErr('as', `${u.u} dùng thử với tư cách ${x.u}`);
@@ -1623,14 +1680,22 @@ async function route(req, res) {
       const fb = (() => { try { return fs.readFileSync(P('feedback.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } })();
       const since = Date.now() - 30 * 86400000;
       const names = Object.fromEntries(users().map((x) => [x.u, x.name]));
+      const mineKb = (sc) => isAdmin(u) || sameDept(sc, u.dept);
       return send(res, 200, {
-        items: kb.items().filter((x) => x.status !== 'tu_choi').sort((a, b) => b.at - a.at).map((x) => ({ ...x, srcName: names[x.src?.u] || x.src?.u || '', pii: piiFlags(x.text) })),
-        docs: kb.docs(), scopes: [SCOPE_ALL, ...new Set(users().map((x) => x.dept).filter(Boolean))],
+        items: kb.items().filter((x) => x.status !== 'tu_choi' && mineKb(x.scope)).sort((a, b) => b.at - a.at).map((x) => ({ ...x, srcName: names[x.src?.u] || x.src?.u || '', pii: piiFlags(x.text) })),
+        docs: kb.docs().filter((d) => mineKb(d.scope)), scopes: isAdmin(u) ? [SCOPE_ALL, ...new Set(users().map((x) => x.dept).filter(Boolean))] : [u.dept], deptOnly: !isAdmin(u),
         feedback: { up: fb.filter((x) => x.at > since && x.vote === 1).length, down: fb.filter((x) => x.at > since && x.vote === -1).length },
       });
     }
     if (p === '/api/admin/kb/item' && m === 'POST') {
       const b = await readJsonBody(req);
+      if (!isAdmin(u)) { // trưởng bộ phận: chỉ kiến thức của bộ phận mình, không đổi sang phạm vi khác
+        const id = String(b.del || b.id || '');
+        const it = id && kb.items().find((x) => x.id === id);
+        if (id && (!it || !sameDept(it.scope, u.dept))) return send(res, 403, { error: 'Chỉ duyệt được kiến thức của bộ phận mình' });
+        if (!id) b.scope = u.dept; // tự thêm: luôn vào bộ phận mình
+        else if (b.scope !== undefined && !sameDept(b.scope, u.dept)) return send(res, 403, { error: 'Trưởng bộ phận chỉ đặt phạm vi bộ phận mình' });
+      }
       if (b.del) return send(res, 200, { ok: kb.remove(String(b.del)) });
       if (b.id) { const x = kb.update(String(b.id), { text: b.text, scope: b.scope, status: b.status, by: u.u }); return x ? send(res, 200, x) : send(res, 404, { error: 'Không thấy' }); }
       try { return send(res, 200, kb.add({ text: b.text, scope: b.scope, status: 'da_duyet', src: { u: u.u, kind: 'admin' } })); } catch (e) { return send(res, 400, { error: e.message }); }
