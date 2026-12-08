@@ -591,7 +591,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
   if (b.dataset.tab === 't-users') loadUsers();
   if (b.dataset.tab === 't-usage') loadUsageAdmin();
-  if (b.dataset.tab === 't-sys') loadDiag();
+  if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); }
   if (b.dataset.tab === 't-kb') loadKb();
 }));
 
@@ -939,6 +939,33 @@ async function loadDiag() {
   } catch (err) { $('#sys-state').textContent = err.message; }
 }
 $('#btn-diag').onclick = loadDiag;
+let DOM = null;
+async function loadDomain() {
+  try { DOM = await api('/api/admin/domain'); } catch { return; }
+  $('#dom-state').innerHTML = `Đang vào bằng <b>${esc(DOM.host)}</b>${DOM.domain ? ` · tên miền riêng đã lưu: <b>${esc(DOM.domain)}</b>` : ''}. Muốn dùng tên miền riêng: ở trang quản lý tên miền (Mắt Bão) thêm <b>bản ghi A</b> trỏ về <b>${esc(DOM.ip || '?')}</b> (tên "ai" → ai.tenmien.vn, hoặc "@" → tenmien.vn), chờ 5–30 phút rồi nhập tên miền dưới đây. Địa chỉ cũ vẫn dùng được.`;
+  if (DOM.domain && !$('#f-dom').domain.value) $('#f-dom').domain.value = DOM.domain;
+}
+$('#f-dom').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const out = $('#dom-out'), d = e.target.domain.value.trim();
+  if (!d) return;
+  out.textContent = 'Đang kiểm tra tên miền…';
+  let r;
+  try { r = await api('/api/admin/domain', { body: { domain: d, ip: DOM?.ip } }); } catch (err) { out.textContent = '✗ ' + err.message; return; }
+  out.textContent = `✓ ${r.domain} đã trỏ đúng. Đang cài lại máy chủ để bật HTTPS cho tên miền mới (3–10 phút, cổng có thể gián đoạn ít phút)…`;
+  const t0 = Date.now();
+  for (;;) {
+    await new Promise((x) => setTimeout(x, 5000));
+    const sec = Math.round((Date.now() - t0) / 1000);
+    let st = null; try { st = await api('/api/admin/ops/' + r.id); } catch {}
+    if (st?.state === 'done') {
+      out.innerHTML = st.ok ? `✓ Xong. Mở <a href="https://${esc(r.domain)}">https://${esc(r.domain)}</a> và đăng nhập lại (link trong email cũng đã đổi sang tên miền mới).` : '✗ Cài lại lỗi: ' + esc(st.error || '') + ' — xem nhật ký bên dưới.';
+      break;
+    }
+    out.textContent = `Đang cài lại máy chủ… ${sec} giây (tải lại trang này cũng được, việc vẫn chạy).`;
+    if (sec > 1500) { out.textContent = 'Quá lâu chưa xong. Thử mở https://' + r.domain + ' xem đã vào được chưa.'; break; }
+  }
+});
 $('#btn-update').onclick = async () => {
   if (!confirm('Tải bản mới và khởi động lại cổng? Người đang hỏi dở có thể bị gián đoạn vài giây.')) return;
   $('#update-out').textContent = 'Đang cập nhật…';

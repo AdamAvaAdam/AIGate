@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
@@ -16,7 +17,7 @@ import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_F
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 
-const VERSION = '0.12.3';
+const VERSION = '0.13.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1570,7 +1571,7 @@ async function route(req, res) {
   if (p.startsWith('/api/admin/')) {
     const kbPath = /^\/api\/admin\/kb(\/item)?$/.test(p); // trưởng bộ phận duyệt kiến thức của bộ phận mình
     if (!isAdmin(u) && !(u.role === 'truongbp' && u.dept && kbPath)) return send(res, 403, { error: 'Chỉ quản trị' });
-    if (!isOwner(u) && /^\/api\/admin\/(settings|test-|usage|convs\/|as$|diag|update|ops)/.test(p)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
+    if (!isOwner(u) && /^\/api\/admin\/(settings|test-|usage|convs\/|as$|diag|update|ops|domain)/.test(p)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
     const s = settings();
     if (p === '/api/admin/settings' && m === 'GET') {
       const tail = (e) => { try { return e ? dec(e).slice(-4) : ''; } catch { return '?'; } };
@@ -1746,6 +1747,27 @@ async function route(req, res) {
       logErr('update', 'Cập nhật lên ' + v.out.trim() + ', khởi động lại');
       setTimeout(() => process.exit(0), 500);
       return;
+    }
+    // ---- Tên miền riêng: kiểm tra DNS đã trỏ về máy chủ này, ghi domain.txt, chạy lại bộ cài để Caddy lấy chứng chỉ HTTPS ----
+    if (p === '/api/admin/domain' && m === 'GET') {
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0];
+      const ip = /^(\d+)-(\d+)-(\d+)-(\d+)\.sslip\.io$/.exec(host)?.slice(1).join('.') || (await dns.promises.resolve4(host).catch(() => []))[0] || '';
+      return send(res, 200, { domain: fs.existsSync(P('domain.txt')) ? fs.readFileSync(P('domain.txt'), 'utf8').trim() : '', host, ip });
+    }
+    if (p === '/api/admin/domain' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const d = String(b.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      if (!/^(?=.{4,100}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(d) || /sslip\.io$/.test(d)) return send(res, 400, { error: 'Tên miền không đúng (vd ai.tencongty.vn)' });
+      const ip = String(b.ip || '');
+      const got = await dns.promises.resolve4(d).catch(() => []);
+      if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !got.includes(ip)) return send(res, 400, { error: got.length ? `${d} đang trỏ về ${got.join(', ')}, chưa trỏ về máy chủ ${ip}. Sửa bản ghi A ở Mắt Bão rồi chờ 5–30 phút.` : `${d} chưa trỏ về đâu. Vào Mắt Bão thêm bản ghi A: tên "${d.split('.').length > 2 ? d.split('.')[0] : '@'}" → ${ip}, rồi chờ 5–30 phút.`, dns: got });
+      fs.writeFileSync(P('domain.txt'), d + '\n');
+      const s = settings(); s.publicUrl = 'https://' + d; saveSettings(s);
+      const id = newId();
+      fs.mkdirSync(P('ops', 'queue'), { recursive: true });
+      fs.writeFileSync(P('ops', 'queue', id + '.json'), JSON.stringify({ id, action: 'reinstall-aigate', by: u.u, at: Date.now() }));
+      logErr('ops', `${u.u} đổi tên miền sang ${d}, chạy lại bộ cài (${id})`);
+      return send(res, 200, { ok: true, id, domain: d });
     }
     // ---- Lệnh quản trị máy chủ (qua hàng đợi, root chạy danh sách lệnh cố định) ----
     if (p === '/api/admin/ops' && m === 'POST') {

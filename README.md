@@ -53,3 +53,7 @@ Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nh
 - Quản trị cao nhất đăng nhập bằng tên đăng nhập hoặc "Email quản trị cao nhất" (Quản trị → Hệ thống). Quên mật khẩu: gõ tên hoặc email → link đặt lại (30 phút, 1 lần) gửi về email đó.
 - Mọi tài khoản khác quên mật khẩu: không gửi link cho họ; thư báo (họ tên, tên đăng nhập, bộ phận) gửi về email quản trị cao nhất để gọi hỗ trợ và đặt lại ở Quản trị → Tài khoản.
 - Gửi thư bằng Gmail (mật khẩu ứng dụng) hoặc email doanh nghiệp (Google Workspace, Microsoft 365, Mắt Bão, PA…: điền máy chủ SMTP + cổng; hỗ trợ AUTH PLAIN và LOGIN) ở Quản trị → Hệ thống. Kiểm thử: `node test/forgot.mjs`, `node test/mail.mjs`.
+
+## Tên miền riêng (0.13.0)
+1. Ở trang quản lý tên miền (Mắt Bão…) thêm bản ghi A trỏ về IP máy chủ (vd tên `ai` → `ai.tenmien.vn`).
+2. Quản trị → Hệ thống → "Tên miền riêng" → nhập tên miền → "Kiểm tra và dùng tên miền này". Máy chủ kiểm tra DNS đã trỏ đúng, lưu vào `domain.txt`, chạy lại bộ cài để Caddy lấy chứng chỉ HTTPS. Địa chỉ sslip cũ vẫn dùng được. Kiểm thử: `node test/domain.mjs`.

@@ -156,7 +156,10 @@ done
 pkill -f lshttpd 2>/dev/null || true
 
 IP="$(curl -4fsS https://api.ipify.org || hostname -I | awk '{print $1}')"
-SITE="${DOMAIN:-${IP//./-}.sslip.io}"
+# Tên miền riêng: lệnh cài có DOMAIN=..., hoặc tên miền anh lưu ở Quản trị → Hệ thống (ghi vào $DATA/domain.txt)
+if [ -z "${DOMAIN:-}" ] && [ -f "$DATA/domain.txt" ]; then DOMAIN="$(tr -cd 'a-z0-9.-' < "$DATA/domain.txt")"; fi
+SSLIP="${IP//./-}.sslip.io"
+if [ -n "${DOMAIN:-}" ]; then SITE="$DOMAIN, $SSLIP"; MAIN="$DOMAIN"; else SITE="$SSLIP"; MAIN="$SSLIP"; fi
 cat >/etc/caddy/Caddyfile <<EOF
 $SITE {
 	encode gzip
@@ -202,7 +205,7 @@ curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null && echo "AIGate đang ch�
 
 echo
 echo "============================================================"
-echo " Địa chỉ cổng:  https://$SITE"
+echo " Địa chỉ cổng:  https://$MAIN"
 if [ -f "$DATA/setup-code.txt" ]; then
 echo " MÃ THIẾT LẬP:  $(cat "$DATA/setup-code.txt")   (dùng 1 lần khi tạo tài khoản quản trị)"
 fi
