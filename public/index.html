@@ -189,9 +189,9 @@
         <p class="muted" id="mail-state"></p>
         <form id="f-mail" class="grid">
           <label>Email quản trị cao nhất (đăng nhập được bằng email này; quên mật khẩu thì link đặt lại gửi về đây; nhân viên quên mật khẩu thì thư báo gửi về đây để anh gọi hỗ trợ)<input name="adminEmail" type="email"></label>
-          <label>Gmail dùng để gửi thư<input name="smtpUser" type="email" placeholder="vd ten.cua.anh@gmail.com"></label>
-          <label>Mật khẩu ứng dụng Gmail (16 ký tự, tạo ở myaccount.google.com/apppasswords — không phải mật khẩu Gmail)<input name="smtpPass" type="password" autocomplete="off" placeholder="xxxx xxxx xxxx xxxx"></label>
-          <label>Máy chủ gửi thư<input name="smtpHost"></label>
+          <label>Email dùng để gửi thư (Gmail hoặc email doanh nghiệp)<input name="smtpUser" type="email" placeholder="vd ten.cua.anh@gmail.com"></label>
+          <label>Mật khẩu gửi thư (Gmail: mật khẩu ứng dụng 16 ký tự tạo ở myaccount.google.com/apppasswords; email doanh nghiệp: mật khẩu hộp thư hoặc mật khẩu ứng dụng do bên cung cấp cấp)<input name="smtpPass" type="password" autocomplete="off" placeholder="xxxx xxxx xxxx xxxx"></label>
+          <label>Máy chủ gửi thư (Gmail/Google Workspace: smtp.gmail.com · Microsoft 365: smtp.office365.com cổng 587 · Mắt Bão, PA…: xem thông số SMTP nhà cung cấp gửi)<input name="smtpHost"></label>
           <label>Cổng<select name="smtpPort"><option value="465">465 (SSL)</option><option value="587">587 (STARTTLS)</option></select></label>
           <div class="full row"><button class="btn primary">Lưu</button><button class="btn" type="button" id="btn-test-mail">Gửi thư thử</button><span class="muted" id="mail-out"></span></div>
         </form>

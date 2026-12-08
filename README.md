@@ -52,4 +52,4 @@ Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nh
 ## Quên mật khẩu (0.12.2)
 - Quản trị cao nhất đăng nhập bằng tên đăng nhập hoặc "Email quản trị cao nhất" (Quản trị → Hệ thống). Quên mật khẩu: gõ tên hoặc email → link đặt lại (30 phút, 1 lần) gửi về email đó.
 - Mọi tài khoản khác quên mật khẩu: không gửi link cho họ; thư báo (họ tên, tên đăng nhập, bộ phận) gửi về email quản trị cao nhất để gọi hỗ trợ và đặt lại ở Quản trị → Tài khoản.
-- Cần cài Gmail gửi thư + mật khẩu ứng dụng Gmail ở Quản trị → Hệ thống. Kiểm thử: `node test/forgot.mjs`.
+- Gửi thư bằng Gmail (mật khẩu ứng dụng) hoặc email doanh nghiệp (Google Workspace, Microsoft 365, Mắt Bão, PA…: điền máy chủ SMTP + cổng; hỗ trợ AUTH PLAIN và LOGIN) ở Quản trị → Hệ thống. Kiểm thử: `node test/forgot.mjs`, `node test/mail.mjs`.
