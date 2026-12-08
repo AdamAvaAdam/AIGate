@@ -17,7 +17,7 @@ import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_F
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 
-const VERSION = '0.13.0';
+const VERSION = '0.13.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -578,6 +578,16 @@ function materializeExcel(owner, text, convFiles) {
 
 // ---------- Cuộc trò chuyện ----------
 const convPath = (u, id) => P('convs', u, id + '.json');
+// Nhân viên xóa trò chuyện: chỉ ẩn khỏi danh sách của họ, bản lưu chuyển vào convs/<u>/deleted (dữ liệu thuộc về công ty, quản trị cao nhất vẫn xem được)
+const deletedConvPath = (u, id) => P('convs', u, 'deleted', id + '.json');
+function listDeletedConvs(u) {
+  const dir = P('convs', u, 'deleted');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => {
+    const c = readJson(path.join(dir, f), null);
+    return c && { id: c.id, title: c.title, updated: c.updated, deletedAt: c.deletedAt || null };
+  }).filter(Boolean);
+}
 function listConvs(u) {
   const dir = P('convs', u);
   if (!fs.existsSync(dir)) return [];
@@ -1473,7 +1483,11 @@ async function route(req, res) {
       if (!c) return send(res, 404, { error: 'Không tìm thấy' });
       return send(res, 200, { id: c.id, title: c.title, msgs: c.msgs.map(({ raw, ...x }) => hideMoney(u, x)) });
     }
-    if (m === 'DELETE') { fs.rmSync(convPath(u.u, mm[1]), { force: true }); return send(res, 200, { ok: true }); }
+    if (m === 'DELETE') {
+      const c = readJson(convPath(u.u, mm[1]), null);
+      if (c) { fs.mkdirSync(P('convs', u.u, 'deleted'), { recursive: true }); writeJson(deletedConvPath(u.u, mm[1]), { ...c, deletedAt: Date.now() }); fs.rmSync(convPath(u.u, mm[1]), { force: true }); }
+      return send(res, 200, { ok: true });
+    }
   }
   // 👍 / 👎 cho một câu trả lời. 👎 kèm chỗ sai → ghi nhớ đính chính cho người này + gửi quản trị duyệt vào kho kiến thức chung
   if (p === '/api/feedback' && m === 'POST') {
@@ -1818,12 +1832,12 @@ async function route(req, res) {
       });
     }
     if ((mm = /^\/api\/admin\/convs\/([a-z0-9._-]+)$/i.exec(p)) && m === 'GET') {
-      return send(res, 200, listConvs(mm[1]));
+      return send(res, 200, [...listConvs(mm[1]), ...listDeletedConvs(mm[1]).map((c) => ({ ...c, deleted: true }))].sort((a, b) => b.updated - a.updated));
     }
     if ((mm = /^\/api\/admin\/convs\/([a-z0-9._-]+)\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
-      const c = safeId(mm[2]) && readJson(convPath(mm[1], mm[2]), null);
+      const c = safeId(mm[2]) && (readJson(convPath(mm[1], mm[2]), null) || readJson(deletedConvPath(mm[1], mm[2]), null));
       if (!c) return send(res, 404, { error: 'Không tìm thấy' });
-      return send(res, 200, { id: c.id, title: c.title, msgs: c.msgs.map(({ raw, ...x }) => x) });
+      return send(res, 200, { id: c.id, title: c.title + (c.deletedAt ? ' (nhân viên đã xóa)' : ''), msgs: c.msgs.map(({ raw, ...x }) => x) });
     }
   }
   return send(res, 404, { error: 'Không tìm thấy' });

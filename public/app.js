@@ -837,8 +837,9 @@ $('#tbl-users').addEventListener('click', async (e) => {
     loadUsers();
   } else if (b.dataset.act === 'convs') {
     const list = await api('/api/admin/convs/' + encodeURIComponent(u.u));
-    if (!list.length) return toast('Chưa có cuộc trò chuyện');
-    const pick = prompt(`Các cuộc trò chuyện của ${u.name} (nhập số để xem):\n` + list.slice(0, 30).map((c, i) => `${i + 1}. ${c.title}`).join('\n'));
+    if (!list.length) return toast(`${u.name} chưa có cuộc trò chuyện nào được lưu (trò chuyện xóa trước bản 0.13.1 thì không còn)`);
+    const when = (t) => new Date(t).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+    const pick = prompt(`Các cuộc trò chuyện của ${u.name} (nhập số để xem):\n` + list.slice(0, 30).map((c, i) => `${i + 1}. ${c.title} · ${when(c.updated)}${c.deleted ? ' · ĐÃ XÓA' : ''}`).join('\n'));
     const c = list[(+pick || 0) - 1];
     if (c) { show('#v-main'); await openConv(c.id, u.u); }
   }
