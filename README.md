@@ -66,3 +66,4 @@ Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nh
 ## Trưởng phòng xem thêm phòng khác (0.15.0)
 - Trưởng phòng xem sổ số liệu và tài sản của nhân viên phòng mình (theo cột Bộ phận), cộng các phòng tick ở "Xem thêm phòng khác…" dưới ô vai trò (trường `manages`). Ví dụ kế toán trưởng xem thêm Kho; trưởng phòng Bán hàng xem nhân viên Bán hàng.
 - Không xem quản trị, không xem ghi nhớ riêng, không sửa. Duyệt kiến thức vẫn chỉ phòng của mình. Kiểm thử: `node test/heads.mjs`.
+- Vai trò **Nhân viên bán hàng** (`banhang`, 0.15.1): quyền như Nhân viên; chọn vai trò này khi chưa có Bộ phận thì Bộ phận tự là Bán hàng.

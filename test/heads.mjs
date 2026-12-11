@@ -58,6 +58,15 @@ try {
   assert.ok(!(await see('phuongtk')) && !(await see('thaokt')));
   const n2 = (await call('/api/assets')).j.items.map((x) => x.name);
   assert.deepEqual(n2, ['Laptop bán hàng']);
+  await as('dung');
+  await call('/api/admin/users/bulk', { items: [{ u: 'lanbh', name: 'NV bán hàng mới', pw, createIfMissing: true }] });
+  const rl = await call('/api/admin/users', { u: 'lanbh', role: 'banhang' });
+  assert.equal(rl.status, 200, JSON.stringify(rl.j));
+  assert.equal(rl.j.user.dept, 'Bán hàng'); assert.equal(rl.j.user.roleName, 'Nhân viên bán hàng');
+  await as('tpbh');
+  assert.ok(await see('lanbh'), 'trưởng phòng bán hàng xem nhân viên vai trò Nhân viên bán hàng');
+  await as('lanbh');
+  assert.ok(!(await see('hoabh')) && (await call('/api/admin/users')).status === 403, 'nhân viên bán hàng không có quyền quản trị/xem người khác');
   console.log('✓ trưởng phòng bán hàng xem được nhân viên bán hàng, không xem kho / kế toán');
 
   await as('hoabh');

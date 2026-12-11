@@ -705,12 +705,12 @@ $('#f-set').addEventListener('submit', async (e) => {
 let usersCache = [];
 const uDraft = {}; // u → {trường: giá trị mới}
 const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep', 'role', 'manages'];
-const ROLE_VI = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng phòng', ketoan: 'Kế toán (xem giá tài sản)', user: 'Nhân viên' };
+const ROLE_VI = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng phòng', ketoan: 'Kế toán (xem giá tài sản)', banhang: 'Nhân viên bán hàng', user: 'Nhân viên' };
 let deptsCache = [];
 // Ô chọn bộ phận: danh sách công ty + giá trị đang có (nếu lạ)
 const deptOptions = (cur, empty = '— chưa có —') => { const list = cur && !deptsCache.includes(cur) ? [...deptsCache, cur] : deptsCache; return `<option value="">${empty}</option>` + list.map((d) => `<option${d === cur ? ' selected' : ''}>${esc(d)}</option>`).join(''); };
 const roleShow = (u, dept) => (u.role === 'truongbp' ? `Trưởng phòng ${dept || ''}`.trim() : ROLE_VI[u.role] || u.role);
-const ROLE_TAG = { owner: 'ok', admin: 'ok', truongbp: 'mid', ketoan: 'mid', user: '' };
+const ROLE_TAG = { owner: 'ok', admin: 'ok', truongbp: 'mid', ketoan: 'mid', banhang: '', user: '' };
 // Người đang đăng nhập có sửa được dòng này không (quản trị phụ không sửa quản trị khác)
 const canEditUser = (u) => isOwnerMe() || u.u === me.u || !['owner', 'admin'].includes(u.role);
 const roleChoices = () => Object.entries(ROLE_VI).filter(([k]) => k !== 'owner' && (isOwnerMe() || k !== 'admin'));
@@ -722,6 +722,7 @@ async function loadUsers() {
   loadArchived();
   $('#f-user').role.innerHTML = roleChoices().map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
   $('#f-user').role.value = 'user';
+  $('#f-user').role.onchange = (e) => { const f = $('#f-user'); if (e.target.value === 'banhang' && !f.dept.value && [...f.dept.options].some((o) => o.value === 'Bán hàng')) f.dept.value = 'Bán hàng'; };
   $('#bk-vnd').hidden = !isOwnerMe();
   for (const k of Object.keys(uDraft)) delete uDraft[k];
   renderUsers();
@@ -776,6 +777,8 @@ $('#tbl-users').addEventListener('input', (e) => {
   inp.closest('td').classList.toggle('chg', !!(uDraft[u] && inp.dataset.k in uDraft[u]));
   // đổi bộ phận → cập nhật chữ "Trưởng phòng …" trong ô vai trò của dòng đó
   if (inp.dataset.k === 'dept') { const o = inp.closest('tr').querySelector('select[data-k="role"] option[value="truongbp"]'); if (o) o.textContent = `Trưởng phòng ${inp.value || '(chọn Bộ phận)'}`; }
+  // chọn Nhân viên bán hàng khi chưa có bộ phận → tự chọn Bán hàng
+  if (inp.dataset.k === 'role' && inp.value === 'banhang') { const ds = inp.closest('tr').querySelector('select[data-k="dept"]'); if (ds && !ds.value && [...ds.options].some((o) => o.value === 'Bán hàng')) { ds.value = 'Bán hàng'; ds.dispatchEvent(new Event('input', { bubbles: true })); } }
   if (inp.dataset.k === 'role') { const w = inp.closest('td').querySelector('.mg-wrap'); const x = usersCache.find((y) => y.u === u); if (w && x) w.innerHTML = inp.value === 'truongbp' ? `<button type="button" class="link mg" data-act="manages" data-u="${esc(u)}">${esc((uDraft[u]?.manages ?? (x.manages || []).join(',')) ? 'Xem thêm: ' + (uDraft[u]?.manages ?? (x.manages || []).join(',')).split(',').join(', ') : 'Xem thêm phòng khác…')}</button>` : ''; }
   updateUsersBar();
 });

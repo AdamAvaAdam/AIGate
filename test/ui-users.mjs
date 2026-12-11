@@ -62,6 +62,13 @@ try {
   const s2 = await (await fetch(B + '/api/admin/users', { headers: { cookie: ck } })).json();
   assert.deepEqual(s2.find((x) => x.u === 'hoabh').manages, ['Kho']);
   console.log('✓ bấm "Xem thêm phòng khác…", tick Kho, lưu được');
+  const row2 = 'tr[data-u="nv.xoa"]';
+  await pg.selectOption(`${row2} select[data-k="dept"]`, '');
+  await pg.selectOption(`${row2} select[data-k="role"]`, 'banhang');
+  assert.equal(await pg.$eval(`${row2} select[data-k="dept"]`, (x) => x.value), 'Bán hàng');
+  await pg.selectOption(`${row2} select[data-k="dept"]`, 'Kho');
+  await pg.selectOption(`${row2} select[data-k="role"]`, 'user');
+  console.log('✓ chọn vai trò Nhân viên bán hàng thì Bộ phận tự thành Bán hàng');
 
   await pg.click('tr[data-u="nv.xoa"] button[data-act="delete"]');
   await pg.waitForFunction(() => !document.querySelector('tr[data-u="nv.xoa"]'), null, { timeout: 3000 });

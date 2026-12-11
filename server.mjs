@@ -17,7 +17,7 @@ import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_F
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 
-const VERSION = '0.15.0';
+const VERSION = '0.15.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -130,7 +130,7 @@ const saveUsers = (u) => writeJson(P('users.json'), u);
 // Quản trị cao nhất (một người): mọi thứ. Quản trị: tài khoản nhân viên, tài sản, kiến thức — không thấy khóa API, chi phí,
 // không xem trò chuyện người khác, không tạo quản trị. Trưởng bộ phận: duyệt kiến thức bộ phận, xem tài sản và sổ số liệu
 // của bộ phận. Kế toán: xem toàn bộ tài sản kèm giá, ghi nhớ nhiều hơn. Nhân viên: dữ liệu của mình.
-const ROLES = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng phòng', ketoan: 'Kế toán', user: 'Nhân viên' };
+const ROLES = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng phòng', ketoan: 'Kế toán', banhang: 'Nhân viên bán hàng', user: 'Nhân viên' };
 const isOwner = (u) => u?.role === 'owner';
 const isAdmin = (u) => u?.role === 'owner' || u?.role === 'admin';
 // Bản cũ chỉ có admin/user + "quyền tài sản": quản trị tạo sớm nhất thành quản trị cao nhất; quyền tài sản thành vai trò
@@ -717,6 +717,8 @@ function applyUserEdit(all, b, me) {
     if (x.role === 'owner') throw Error('Không đổi được vai trò quản trị cao nhất');
     if ((want === 'admin' || x.role === 'admin') && !isOwner(me)) throw Error('Chỉ quản trị cao nhất cấp hoặc gỡ quyền quản trị');
     x.role = want;
+    // Nhân viên bán hàng: quyền như Nhân viên, chưa có bộ phận thì tự vào Bán hàng
+    if (want === 'banhang' && !x.dept && b.dept === undefined) x.dept = 'Bán hàng';
   }
   if (b.manages !== undefined) {
     const own = looseTxt(x.dept), seen = new Set();
