@@ -334,3 +334,5 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 .roles-help table{margin-top:8px}
 .roles-help td:first-child{white-space:nowrap;font-weight:600}
 .link.danger{color:#c0392b}
+.mg-wrap{margin-top:4px}.mg-wrap.chg{background:#fff6cf;border-radius:4px}.mg-wrap .link{font-size:12px}
+#dlg-manages{max-width:420px}#mg-list{display:grid;gap:6px;margin:10px 0}#mg-list .chk{display:flex;gap:8px;align-items:center}

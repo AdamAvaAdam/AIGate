@@ -62,3 +62,7 @@ Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nh
 - Cột **Bộ phận** (phòng ban) là ô chọn, danh sách sửa ở Hệ thống → "Danh sách bộ phận". Bộ phận đang có trên tài khoản luôn hiện dù đã bỏ khỏi danh sách.
 - Vai trò `truongbp` hiện là **Trưởng phòng <bộ phận>** (vd Bộ phận Bán hàng + Trưởng phòng = Trưởng phòng Bán hàng). "Kế toán (xem giá tài sản)" là quyền, không phải phòng ban.
 - **Xóa tài khoản** (chỉ quản trị cao nhất): không xóa người còn giữ thiết bị; người bị xóa bị đăng xuất; trò chuyện, file, báo cáo, sổ số liệu chuyển vào `archive/<tên>.<mã>/` (không cất mật khẩu băm), xem lại ở "Tài khoản đã xóa"; tên đăng nhập dùng lại được. Kiểm thử: `node test/userdel.mjs`, `node test/ui-users.mjs`.
+
+## Trưởng phòng xem thêm phòng khác (0.15.0)
+- Trưởng phòng xem sổ số liệu và tài sản của nhân viên phòng mình (theo cột Bộ phận), cộng các phòng tick ở "Xem thêm phòng khác…" dưới ô vai trò (trường `manages`). Ví dụ kế toán trưởng xem thêm Kho; trưởng phòng Bán hàng xem nhân viên Bán hàng.
+- Không xem quản trị, không xem ghi nhớ riêng, không sửa. Duyệt kiến thức vẫn chỉ phòng của mình. Kiểm thử: `node test/heads.mjs`.

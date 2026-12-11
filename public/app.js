@@ -704,7 +704,7 @@ $('#f-set').addEventListener('submit', async (e) => {
 
 let usersCache = [];
 const uDraft = {}; // u → {trường: giá trị mới}
-const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep', 'role'];
+const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep', 'role', 'manages'];
 const ROLE_VI = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng phòng', ketoan: 'Kế toán (xem giá tài sản)', user: 'Nhân viên' };
 let deptsCache = [];
 // Ô chọn bộ phận: danh sách công ty + giá trị đang có (nếu lạ)
@@ -714,7 +714,7 @@ const ROLE_TAG = { owner: 'ok', admin: 'ok', truongbp: 'mid', ketoan: 'mid', use
 // Người đang đăng nhập có sửa được dòng này không (quản trị phụ không sửa quản trị khác)
 const canEditUser = (u) => isOwnerMe() || u.u === me.u || !['owner', 'admin'].includes(u.role);
 const roleChoices = () => Object.entries(ROLE_VI).filter(([k]) => k !== 'owner' && (isOwnerMe() || k !== 'admin'));
-const uOrig = (u, k) => { const x = usersCache.find((y) => y.u === u); const v = x?.[k]; return k === 'allowDeep' ? !!v : v === null || v === undefined ? '' : String(v); };
+const uOrig = (u, k) => { const x = usersCache.find((y) => y.u === u); const v = k === 'manages' ? (x?.manages || []).join(',') : x?.[k]; return k === 'allowDeep' ? !!v : v === null || v === undefined ? '' : String(v); };
 async function loadUsers() {
   [usersCache, deptsCache] = await Promise.all([api('/api/admin/users'), api('/api/admin/depts').catch(() => [])]);
   $('#bk-dept').innerHTML = deptOptions('', 'Bộ phận: giữ nguyên');
@@ -731,13 +731,19 @@ function renderUsers() {
   const chg = (u, k) => (uDraft[u.u] && k in uDraft[u.u] ? ' class="chg"' : '');
   const own = isOwnerMe();
   const roleCell = (u, dis) => (dis || u.role === 'owner' || u.u === me.u ? `<span class="st ${ROLE_TAG[u.role] || ''}">${esc(roleShow(u, val(u, 'dept')))}</span>` : `<select data-k="role">${roleChoices().map(([k, t]) => `<option value="${k}"${val(u, 'role') === k ? ' selected' : ''}>${k === 'truongbp' ? esc(`Trưởng phòng ${val(u, 'dept') || '(chọn Bộ phận)'}`) : t}</option>`).join('')}</select>`);
+  const mgCell = (u, dis) => {
+    if (val(u, 'role') !== 'truongbp') return '';
+    const cur = val(u, 'manages') ? String(val(u, 'manages')).split(',').filter(Boolean) : [];
+    const txt = cur.length ? 'Xem thêm: ' + cur.join(', ') : 'Xem thêm phòng khác…';
+    return dis ? (cur.length ? `<small class="muted">${esc(txt)}</small>` : '') : `<button type="button" class="link mg" data-act="manages" data-u="${esc(u.u)}">${esc(txt)}</button>`;
+  };
   $('#tbl-users').innerHTML = `<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th title="Bấm 'Các vai trò được làm gì' ở trên để xem chi tiết">Vai trò (quyền)</th>${own ? '<th>Hạn mức đ/chu kỳ</th>' : ''}<th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>` +
     usersCache.map((u) => {
       const dis = canEditUser(u) ? '' : ' disabled';
       return `<tr data-u="${esc(u.u)}"><td><input type="checkbox" class="u-sel"${dis}></td><td>${esc(u.u)}</td>` +
       `<td${chg(u, 'name')}><input data-k="name" value="${esc(val(u, 'name'))}"${dis}></td>` +
       `<td${chg(u, 'dept')}><select data-k="dept"${dis}>${deptOptions(val(u, 'dept'))}</select></td>` +
-      `<td${chg(u, 'role')}>${roleCell(u, dis)}</td>` +
+      `<td${chg(u, 'role')}>${roleCell(u, dis)}<div class="mg-wrap${uDraft[u.u] && 'manages' in uDraft[u.u] ? ' chg' : ''}">${mgCell(u, dis)}</div></td>` +
       (own ? `<td${chg(u, 'dailyVnd')}><input data-k="dailyVnd" inputmode="numeric" value="${esc(val(u, 'dailyVnd'))}" placeholder="mặc định"></td>` : '') +
       `<td${chg(u, 'limitHours')}><input data-k="limitHours" inputmode="numeric" value="${esc(val(u, 'limitHours'))}" placeholder="mặc định"${dis}></td>` +
       `<td${chg(u, 'imagesPerDay')}><input data-k="imagesPerDay" inputmode="numeric" value="${esc(val(u, 'imagesPerDay'))}" placeholder="mặc định"${dis}></td>` +
@@ -770,6 +776,7 @@ $('#tbl-users').addEventListener('input', (e) => {
   inp.closest('td').classList.toggle('chg', !!(uDraft[u] && inp.dataset.k in uDraft[u]));
   // đổi bộ phận → cập nhật chữ "Trưởng phòng …" trong ô vai trò của dòng đó
   if (inp.dataset.k === 'dept') { const o = inp.closest('tr').querySelector('select[data-k="role"] option[value="truongbp"]'); if (o) o.textContent = `Trưởng phòng ${inp.value || '(chọn Bộ phận)'}`; }
+  if (inp.dataset.k === 'role') { const w = inp.closest('td').querySelector('.mg-wrap'); const x = usersCache.find((y) => y.u === u); if (w && x) w.innerHTML = inp.value === 'truongbp' ? `<button type="button" class="link mg" data-act="manages" data-u="${esc(u)}">${esc((uDraft[u]?.manages ?? (x.manages || []).join(',')) ? 'Xem thêm: ' + (uDraft[u]?.manages ?? (x.manages || []).join(',')).split(',').join(', ') : 'Xem thêm phòng khác…')}</button>` : ''; }
   updateUsersBar();
 });
 $('#tbl-users').addEventListener('change', (e) => {
@@ -844,6 +851,8 @@ $('#tbl-users').addEventListener('click', async (e) => {
     const r = await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
     if (r?.heldAssets?.length) toast(`${u.name} còn giữ ${r.heldAssets.length} thiết bị (${r.heldAssets.join(', ')}) — vào Tài sản để thu hồi`);
     loadUsers();
+  } else if (b.dataset.act === 'manages') {
+    openManages(u, b);
   } else if (b.dataset.act === 'delete') {
     if (Object.keys(uDraft).length && !confirm('Đang có thay đổi chưa lưu trong bảng, xóa tài khoản sẽ bỏ các thay đổi đó. Tiếp tục?')) return;
     if (!confirm(`Xóa tài khoản ${u.name} (${u.u})?\n\n• Người này bị đăng xuất, không đăng nhập được nữa.\n• Trò chuyện, file, sổ số liệu và ghi nhớ AI được cất vào mục "Tài khoản đã xóa", anh vẫn xem lại được.\n• Tên đăng nhập ${u.u} dùng lại được cho người khác.`)) return;
@@ -873,6 +882,24 @@ $('#f-user').addEventListener('submit', async (e) => {
     setTimeout(() => ($('#user-out').textContent = ''), 3000);
   } catch (err) { $('#user-out').textContent = err.message; }
 });
+
+// Chọn các phòng trưởng phòng được xem thêm (sổ số liệu, tài sản của nhân viên các phòng đó)
+function openManages(u, btn) {
+  const dlg = $('#dlg-manages');
+  const own = (uDraft[u.u]?.dept ?? u.dept) || '';
+  const cur = new Set(String(uDraft[u.u]?.manages ?? (u.manages || []).join(',')).split(',').filter(Boolean));
+  $('#mg-title').textContent = `${u.name}: Trưởng phòng ${own}`;
+  $('#mg-list').innerHTML = deptsCache.filter((d) => d !== own).map((d) => `<label class="chk"><input type="checkbox" value="${esc(d)}"${cur.has(d) ? ' checked' : ''}> ${esc(d)}</label>`).join('') || '<p class="muted">Chưa có phòng nào khác trong danh sách bộ phận.</p>';
+  dlg.dataset.u = u.u;
+  dlg.showModal();
+}
+$('#mg-ok').onclick = () => {
+  const dlg = $('#dlg-manages'), u = dlg.dataset.u;
+  const v = $$('#mg-list input:checked').map((c) => c.value).join(',');
+  setDraft(u, 'manages', v);
+  dlg.close(); renderUsers();
+};
+$('#mg-cancel').onclick = () => $('#dlg-manages').close();
 
 async function loadArchived() {
   const box = $('#archived-box'); if (!box) return;

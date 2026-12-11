@@ -17,7 +17,7 @@ import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_F
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 
-const VERSION = '0.14.0';
+const VERSION = '0.15.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -249,7 +249,7 @@ function usageView(u) {
   return v;
 }
 const hideMoney = (u, msg) => (isOwner(u) ? msg : (({ vnd, ...x }) => x)(msg));
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null, roleName: ROLES[u.role] || ROLES.user, email: u.email || '' });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null, roleName: ROLES[u.role] || ROLES.user, email: u.email || '', manages: u.manages || [] });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -718,6 +718,11 @@ function applyUserEdit(all, b, me) {
     if ((want === 'admin' || x.role === 'admin') && !isOwner(me)) throw Error('Chỉ quản trị cao nhất cấp hoặc gỡ quyền quản trị');
     x.role = want;
   }
+  if (b.manages !== undefined) {
+    const own = looseTxt(x.dept), seen = new Set();
+    x.manages = (Array.isArray(b.manages) ? b.manages : String(b.manages || '').split(/[,;\n]/)).map((d) => String(d).trim().slice(0, 60))
+      .filter((d) => { const k = looseTxt(d); if (!k || k === own || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 10);
+  }
   if (x.role === 'truongbp' && !x.dept) throw Error(`${x.name || x.u}: trưởng bộ phận phải có Bộ phận`);
   if (b.email !== undefined) { const e = String(b.email || '').trim().toLowerCase(); if (e && !validEmail(e)) throw Error(`Email không hợp lệ: ${e}`); x.email = e; }
   return { x, created, pwChanged: !!b.pw };
@@ -771,6 +776,9 @@ const archDir = (key) => (/^[a-z0-9._-]{3,30}\.[a-z0-9]{6,12}$/.test(key) && arc
 
 // ---------- Ai được xem sổ số liệu của ai ----------
 const sameDept = (a, b) => !!looseTxt(a) && looseTxt(a) === looseTxt(b);
+// Trưởng phòng xem được: phòng của mình + các phòng "xem thêm" (vd kế toán trưởng xem thêm Kho)
+const headDepts = (u) => (u.role === 'truongbp' && u.dept ? [u.dept, ...(u.manages || [])] : []);
+const headOf = (u, dept) => headDepts(u).some((d) => sameDept(d, dept));
 function ledgerAccess(u, who) {
   who = String(who || '');
   if (!who || who === u.u) return { u: u.u, notes: true, edit: true };
@@ -778,10 +786,10 @@ function ledgerAccess(u, who) {
   if (who.startsWith('bp@')) return isAdmin(u) ? { u: who, notes: true, edit: true } : null; // ghi nhớ chung bộ phận
   const t = users().find((x) => x.u === who);
   if (!t || isAdmin(t)) return null;
-  if (isAdmin(u) || (u.role === 'truongbp' && sameDept(t.dept, u.dept))) return { u: who, notes: false, edit: false };
+  if (isAdmin(u) || headOf(u, t.dept)) return { u: who, notes: false, edit: false };
   return null;
 }
-const ledgerPeople = (u) => users().filter((x) => x.u === u.u || isOwner(u) || (!isAdmin(x) && (isAdmin(u) || (u.role === 'truongbp' && sameDept(x.dept, u.dept)))));
+const ledgerPeople = (u) => users().filter((x) => x.u === u.u || isOwner(u) || (!isAdmin(x) && (isAdmin(u) || headOf(u, x.dept))));
 
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
@@ -793,13 +801,13 @@ const assets = new Assets(P('assets'));
 function assetCaps(u) {
   if (isAdmin(u)) return { role: u.role, all: true, money: true, edit: true };
   if (u.role === 'ketoan') return { role: 'ketoan', all: true, money: true, edit: false };
-  if (u.role === 'truongbp' && u.dept) return { role: 'truongbp', dept: u.dept, money: false, edit: false };
+  if (u.role === 'truongbp' && u.dept) return { role: 'truongbp', dept: headDepts(u).join(', '), depts: headDepts(u), money: false, edit: false };
   return { role: 'user', money: false, edit: false };
 }
 const userMapOf = () => Object.fromEntries(users().map((x) => [x.u, { name: x.name, dept: x.dept || '', active: x.active !== false }]));
 function canSeeAsset(u, caps, x, um) {
   if (caps.all || x.holder === u.u) return true;
-  if (caps.dept) { const d = looseTxt(caps.dept); return looseTxt(x.dept) === d || (!!x.holder && looseTxt(um[x.holder]?.dept) === d); }
+  if (caps.depts) { const ds = caps.depts.map(looseTxt); return ds.includes(looseTxt(x.dept)) || (!!x.holder && ds.includes(looseTxt(um[x.holder]?.dept))); }
   return false;
 }
 function assetView(x, caps, um, full = false) {
@@ -834,7 +842,7 @@ function assetSearch(u, input) {
   const today = vnDate();
   return {
     ...(mine ? { bien_ban_cho_nguoi_hoi_xac_nhan: assets.handovers().filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).map((h) => `${h.id} (${h.kind === 'giao' ? 'nhận' : 'trả'} ${h.items.length} máy) — vào mục Tài sản bấm xác nhận`) } : {}),
-    pham_vi: caps.all ? 'toàn công ty' : caps.dept ? 'bộ phận ' + caps.dept + ' và máy người hỏi giữ' : 'chỉ máy người hỏi đang giữ',
+    pham_vi: caps.all ? 'toàn công ty' : caps.dept ? 'các bộ phận ' + caps.dept + ' và máy người hỏi giữ' : 'chỉ máy người hỏi đang giữ',
     tong: list.length,
     may: list.slice(0, 30).map((x) => ({ ma: x.id, ten: x.name, loai: ASSET_TYPES[x.type], hang_model: [x.brand, x.model].filter(Boolean).join(' '), serial: x.serial || undefined, imei: x.imei || undefined,
       tinh_trang: ASSET_STATUS[x.status], nguoi_giu: x.holder ? um[x.holder]?.name || x.holder : 'chưa giao ai', giu_tu: x.holderSince ? vnDay(vnDate(new Date(x.holderSince))) : undefined, bo_phan: x.dept || undefined, vi_tri: x.location || undefined,

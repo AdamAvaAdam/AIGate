@@ -227,7 +227,7 @@
           <table class="tbl"><tr><th>Vai trò</th><th>Được làm</th></tr>
           <tr><td>Quản trị cao nhất</td><td>Mọi thứ: khóa API, chi phí, gửi email, hệ thống, xem trò chuyện của mọi người, cấp và gỡ quyền quản trị. Chỉ một người.</td></tr>
           <tr><td>Quản trị</td><td>Tạo, sửa, khóa tài khoản nhân viên; toàn quyền tài sản; duyệt kiến thức toàn công ty; xem số liệu (không xem ghi nhớ riêng) của nhân viên. Không thấy khóa API, chi phí, trò chuyện của người khác; không tạo quản trị.</td></tr>
-          <tr><td>Trưởng phòng</td><td>Trưởng của bộ phận ghi ở cột Bộ phận (vd Bộ phận "Bán hàng" + vai trò Trưởng phòng = Trưởng phòng Bán hàng). Duyệt kiến thức của phòng mình; xem tài sản và sổ số liệu của nhân viên cùng phòng.</td></tr>
+          <tr><td>Trưởng phòng</td><td>Trưởng của bộ phận ghi ở cột Bộ phận (vd Bộ phận "Bán hàng" + vai trò Trưởng phòng = Trưởng phòng Bán hàng). Duyệt kiến thức của phòng mình; xem tài sản và sổ số liệu của nhân viên cùng phòng. Bấm "Xem thêm phòng khác…" dưới ô vai trò để cho xem thêm nhân viên phòng khác (vd kế toán trưởng xem thêm Kho).</td></tr>
           <tr><td>Kế toán (xem giá tài sản)</td><td>Quyền, không phải phòng ban: người của phòng Kế toán mà cần xem giá tài sản thì chọn quyền này. Xem toàn bộ tài sản kèm giá mua, xuất Excel; hạn mức ghi nhớ theo dòng "Kế toán".</td></tr>
           <tr><td>Nhân viên</td><td>Dùng AI; chỉ thấy dữ liệu, máy và sổ của chính mình.</td></tr></table>
           <p class="muted"><b>Bộ phận</b> là phòng ban (Bán hàng, Kho, Kế toán…), sửa danh sách ở Hệ thống → "Danh sách bộ phận". <b>Vai trò</b> là quyền trên cổng. "Phân tích kỹ", hạn mức, số ảnh mỗi ngày vẫn chỉnh riêng từng người.</p>
@@ -245,6 +245,7 @@
         <div class="tblwrap"><table class="tbl utbl" id="tbl-users"></table></div>
         <div class="row"><button class="btn primary" type="button" id="btn-users-save" disabled>Lưu thay đổi</button><button class="btn" type="button" id="btn-users-undo">Bỏ thay đổi</button><span class="muted" id="users-save-out"></span></div>
 
+        <dialog id="dlg-manages"><h3 id="mg-title"></h3><p class="muted">Ngoài phòng của mình, trưởng phòng này được xem sổ số liệu và tài sản của nhân viên các phòng tick dưới đây.</p><div id="mg-list"></div><div class="row"><button class="btn primary" type="button" id="mg-ok">Xong</button><button class="btn" type="button" id="mg-cancel">Hủy</button></div><p class="muted">Nhớ bấm <b>Lưu thay đổi</b> ở dưới bảng.</p></dialog>
         <details id="archived-box" class="roles-help" hidden><summary id="archived-sum">Tài khoản đã xóa</summary>
           <p class="muted">Dữ liệu của tài khoản đã xóa được cất lại ở đây. Chỉ quản trị cao nhất thấy.</p>
           <div class="tblwrap"><table class="tbl" id="tbl-archived"></table></div>

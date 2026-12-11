@@ -51,6 +51,17 @@ try {
   const hoa = saved.find((x) => x.u === 'hoabh');
   assert.equal(hoa.dept, 'Bán hàng'); assert.equal(hoa.role, 'truongbp');
   console.log('✓ chọn Bộ phận Bán hàng + vai trò "Trưởng phòng Bán hàng", lưu được');
+  await pg.click(`${row} button[data-act="manages"]`);
+  await pg.waitForSelector('#dlg-manages[open]');
+  await pg.check('#mg-list input[value="Kho"]');
+  await pg.click('#mg-ok');
+  await pg.waitForFunction(() => /Xem thêm: Kho/.test(document.querySelector('tr[data-u="hoabh"] .mg-wrap')?.textContent || ''));
+  await pg.click('#btn-users-save');
+  await pg.waitForFunction(async () => true);
+  await new Promise((r) => setTimeout(r, 600));
+  const s2 = await (await fetch(B + '/api/admin/users', { headers: { cookie: ck } })).json();
+  assert.deepEqual(s2.find((x) => x.u === 'hoabh').manages, ['Kho']);
+  console.log('✓ bấm "Xem thêm phòng khác…", tick Kho, lưu được');
 
   await pg.click('tr[data-u="nv.xoa"] button[data-act="delete"]');
   await pg.waitForFunction(() => !document.querySelector('tr[data-u="nv.xoa"]'), null, { timeout: 3000 });
