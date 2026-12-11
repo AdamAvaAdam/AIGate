@@ -17,7 +17,7 @@ import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_F
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 
-const VERSION = '0.13.1';
+const VERSION = '0.14.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -89,6 +89,8 @@ const DEFAULT_SETTINGS = {
   extraPrompt: '',
   // Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại)
   memoryLimits: 'Bán hàng = 2000\nKho = 1500\nKế toán = 3000\nKhác = 500',
+  // Danh sách bộ phận để chọn ở Quản trị → Tài khoản (mỗi dòng một bộ phận)
+  departments: 'Bán hàng\nKho\nKế toán\nHành chính – Nhân sự\nKỹ thuật – Bảo hành\nBan Giám đốc',
   // Nhóm ghi nhớ theo bộ phận: "Bộ phận: nhóm (gợi ý); nhóm; …". Dòng "Chung" áp cho mọi bộ phận.
   memoryGroups: [
     'Bán hàng: Khách hàng (hay lấy hàng gì, giá/chiết khấu đã chốt, hạn thanh toán quen); Người liên hệ của khách (đầu mối, địa chỉ giao); Địa bàn và tuyến; Khoán và chỉ tiêu (cách tính thưởng); Chính sách bán đang áp dụng (theo đợt); Đối thủ và thị trường; Cách làm báo cáo (mẫu, người nhận)',
@@ -128,7 +130,7 @@ const saveUsers = (u) => writeJson(P('users.json'), u);
 // Quản trị cao nhất (một người): mọi thứ. Quản trị: tài khoản nhân viên, tài sản, kiến thức — không thấy khóa API, chi phí,
 // không xem trò chuyện người khác, không tạo quản trị. Trưởng bộ phận: duyệt kiến thức bộ phận, xem tài sản và sổ số liệu
 // của bộ phận. Kế toán: xem toàn bộ tài sản kèm giá, ghi nhớ nhiều hơn. Nhân viên: dữ liệu của mình.
-const ROLES = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng bộ phận', ketoan: 'Kế toán', user: 'Nhân viên' };
+const ROLES = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng phòng', ketoan: 'Kế toán', user: 'Nhân viên' };
 const isOwner = (u) => u?.role === 'owner';
 const isAdmin = (u) => u?.role === 'owner' || u?.role === 'admin';
 // Bản cũ chỉ có admin/user + "quyền tài sản": quản trị tạo sớm nhất thành quản trị cao nhất; quyền tài sản thành vai trò
@@ -726,6 +728,46 @@ function dropSessionsAfterEdit(list, meU) {
   for (const [k, v] of sessions) if (kick.has(v.u)) sessions.delete(k);
   saveSessions();
 }
+
+// ---------- Danh sách bộ phận + xóa tài khoản (cất vào lưu trữ) ----------
+// Danh sách bộ phận = cài đặt + bộ phận đang có trên tài khoản (không mất bộ phận cũ khi sửa danh sách)
+function deptList() {
+  const out = [], seen = new Set();
+  const add = (d) => { d = String(d || '').trim(); const k = looseTxt(d); if (d && k && !seen.has(k)) { seen.add(k); out.push(d); } };
+  String(settings().departments || '').split(/\n/).forEach(add);
+  users().forEach((x) => add(x.dept));
+  return out;
+}
+const ARCHIVE_FILE = P('archived-users.json');
+const archivedList = () => readJson(ARCHIVE_FILE, []);
+// Xóa tài khoản: bỏ khỏi danh sách, đăng xuất, dời trò chuyện / file / sổ số liệu vào archive/<khóa>/; tên đăng nhập dùng lại được
+function deleteAccount(uname, me) {
+  const all = users(), x = all.find((y) => y.u === uname);
+  if (!x) throw Error('Không có tài khoản này');
+  if (x.u === me.u) throw Error('Không tự xóa chính mình');
+  if (x.role === 'owner') throw Error('Không xóa được quản trị cao nhất');
+  const held = assets.heldBy(x.u);
+  if (held.length) throw Error(`${x.name || x.u} còn giữ ${held.length} thiết bị (${held.map((h) => h.id).join(', ')}). Vào Tài sản thu hồi trước rồi mới xóa.`);
+  const key = x.u + '.' + Date.now().toString(36);
+  const dir = P('archive', key);
+  fs.mkdirSync(dir, { recursive: true });
+  const moved = [];
+  for (const [src, dst] of [[P('convs', x.u), 'convs'], [P('files', x.u), 'files'], [P('out', x.u), 'out'], [P('ledger', x.u + '.json'), 'ledger.json']]) {
+    if (fs.existsSync(src)) { fs.renameSync(src, path.join(dir, dst)); moved.push(dst); }
+  }
+  const { salt, hash, ...keep } = x;
+  writeJson(path.join(dir, 'user.json'), keep);
+  writeJson(ARCHIVE_FILE, [{ key, u: x.u, name: x.name, dept: x.dept || '', role: x.role, deletedAt: Date.now(), by: me.u }, ...archivedList()]);
+  saveUsers(all.filter((y) => y.u !== x.u));
+  for (const [k, v] of sessions) if (v.u === x.u) sessions.delete(k);
+  saveSessions();
+  const resets = readJson(RESET_FILE, {});
+  for (const [k, v] of Object.entries(resets)) if (v.u === x.u) delete resets[k];
+  writeJson(RESET_FILE, resets);
+  logErr('users', `${me.u} xóa tài khoản ${x.u} (${x.name}), dữ liệu cất ở archive/${key}: ${moved.join(', ') || 'không có'}`);
+  return { key, moved };
+}
+const archDir = (key) => (/^[a-z0-9._-]{3,30}\.[a-z0-9]{6,12}$/.test(key) && archivedList().some((a) => a.key === key) ? P('archive', key) : null);
 
 // ---------- Ai được xem sổ số liệu của ai ----------
 const sameDept = (a, b) => !!looseTxt(a) && looseTxt(a) === looseTxt(b);
@@ -1585,7 +1627,7 @@ async function route(req, res) {
   if (p.startsWith('/api/admin/')) {
     const kbPath = /^\/api\/admin\/kb(\/item)?$/.test(p); // trưởng bộ phận duyệt kiến thức của bộ phận mình
     if (!isAdmin(u) && !(u.role === 'truongbp' && u.dept && kbPath)) return send(res, 403, { error: 'Chỉ quản trị' });
-    if (!isOwner(u) && /^\/api\/admin\/(settings|test-|usage|convs\/|as$|diag|update|ops|domain)/.test(p)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
+    if (!isOwner(u) && /^\/api\/admin\/(settings|test-|usage|convs\/|as$|diag|update|ops|domain|users\/delete|archived)/.test(p)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
     const s = settings();
     if (p === '/api/admin/settings' && m === 'GET') {
       const tail = (e) => { try { return e ? dec(e).slice(-4) : ''; } catch { return '?'; } };
@@ -1600,7 +1642,7 @@ async function route(req, res) {
       const next = { ...s };
       if (b.webSearch === 'on' || b.webSearch === 'off') next.webSearch = b.webSearch;
       if (b.webSearchMax !== undefined && +b.webSearchMax >= 1 && +b.webSearchMax <= 10) next.webSearchMax = Math.round(+b.webSearchMax);
-      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'legalName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits', 'memoryGroups']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
+      for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'legalName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits', 'memoryGroups', 'departments']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
       if (b.limitHours !== undefined && +b.limitHours >= 1 && +b.limitHours <= 168) next.limitHours = Math.round(+b.limitHours);
       for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd', 'imagesPerDay', 'imageVndGemini', 'imageVndOpenai']) if (b[k] !== undefined && b[k] !== '' && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
       if (b.imageProvider === 'gemini' || b.imageProvider === 'openai') next.imageProvider = b.imageProvider;
@@ -1691,6 +1733,29 @@ async function route(req, res) {
       dropSessionsAfterEdit(done, u.u);
       const held = done.filter((d) => d.x.active === false).map((d) => ({ u: d.x.u, name: d.x.name, n: assets.heldBy(d.x.u).length })).filter((x) => x.n);
       return send(res, 200, { ok: true, saved: done.length, created: done.filter((d) => d.created).map((d) => ({ u: d.x.u, name: d.x.name, pw: d.pw })), heldAssets: held });
+    }
+    if (p === '/api/admin/depts' && m === 'GET') return send(res, 200, deptList());
+    if (p === '/api/admin/users/delete' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { return send(res, 200, { ok: true, ...deleteAccount(String(b.u || '').trim().toLowerCase(), u) }); } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/archived' && m === 'GET') {
+      return send(res, 200, archivedList().map((a) => { const d = archDir(a.key); const cd = d && path.join(d, 'convs'); let convs = 0; try { convs = fs.readdirSync(cd).filter((f) => f.endsWith('.json')).length + (fs.existsSync(path.join(cd, 'deleted')) ? fs.readdirSync(path.join(cd, 'deleted')).filter((f) => f.endsWith('.json')).length : 0); } catch {} return { ...a, convs }; }));
+    }
+    if ((mm = /^\/api\/admin\/archived\/([a-z0-9._-]+)\/convs$/i.exec(p)) && m === 'GET') {
+      const d = archDir(mm[1]); if (!d) return send(res, 404, { error: 'Không tìm thấy' });
+      const out = [];
+      for (const [sub, del] of [['convs', false], [path.join('convs', 'deleted'), true]]) {
+        const dir = path.join(d, sub); if (!fs.existsSync(dir)) continue;
+        for (const f of fs.readdirSync(dir)) if (f.endsWith('.json')) { const c = readJson(path.join(dir, f), null); if (c) out.push({ id: c.id, title: c.title, updated: c.updated, deleted: del }); }
+      }
+      return send(res, 200, out.sort((a, b) => b.updated - a.updated));
+    }
+    if ((mm = /^\/api\/admin\/archived\/([a-z0-9._-]+)\/convs\/([a-z0-9]+)$/i.exec(p)) && m === 'GET') {
+      const d = archDir(mm[1]); if (!d || !safeId(mm[2])) return send(res, 404, { error: 'Không tìm thấy' });
+      const c = readJson(path.join(d, 'convs', mm[2] + '.json'), null) || readJson(path.join(d, 'convs', 'deleted', mm[2] + '.json'), null);
+      if (!c) return send(res, 404, { error: 'Không tìm thấy' });
+      return send(res, 200, { id: c.id, title: c.title + ' (tài khoản đã xóa)', msgs: c.msgs.map(({ raw, ...x }) => x) });
     }
     // Quản trị dùng thử với tư cách một nhân viên (phiên 2 giờ, trả mã để gửi kèm header Authorization; không đổi phiên của quản trị)
     if (p === '/api/admin/as' && m === 'POST') {

@@ -57,3 +57,8 @@ Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nh
 ## Tên miền riêng (0.13.0)
 1. Ở trang quản lý tên miền (Mắt Bão…) thêm bản ghi A trỏ về IP máy chủ (vd tên `ai` → `ai.tenmien.vn`).
 2. Quản trị → Hệ thống → "Tên miền riêng" → nhập tên miền → "Kiểm tra và dùng tên miền này". Máy chủ kiểm tra DNS đã trỏ đúng, lưu vào `domain.txt`, chạy lại bộ cài để Caddy lấy chứng chỉ HTTPS. Địa chỉ sslip cũ vẫn dùng được. Kiểm thử: `node test/domain.mjs`.
+
+## Bộ phận, Trưởng phòng, xóa tài khoản (0.14.0)
+- Cột **Bộ phận** (phòng ban) là ô chọn, danh sách sửa ở Hệ thống → "Danh sách bộ phận". Bộ phận đang có trên tài khoản luôn hiện dù đã bỏ khỏi danh sách.
+- Vai trò `truongbp` hiện là **Trưởng phòng <bộ phận>** (vd Bộ phận Bán hàng + Trưởng phòng = Trưởng phòng Bán hàng). "Kế toán (xem giá tài sản)" là quyền, không phải phòng ban.
+- **Xóa tài khoản** (chỉ quản trị cao nhất): không xóa người còn giữ thiết bị; người bị xóa bị đăng xuất; trò chuyện, file, báo cáo, sổ số liệu chuyển vào `archive/<tên>.<mã>/` (không cất mật khẩu băm), xem lại ở "Tài khoản đã xóa"; tên đăng nhập dùng lại được. Kiểm thử: `node test/userdel.mjs`, `node test/ui-users.mjs`.

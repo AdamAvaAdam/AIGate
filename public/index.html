@@ -214,6 +214,7 @@
           <label>Giá ước tính 1 ảnh Gemini (đ)<input name="imageVndGemini" type="number" min="0"></label>
           <label>Giá ước tính 1 ảnh OpenAI (đ)<input name="imageVndOpenai" type="number" min="0"></label>
           <label class="full">Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (mỗi dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại; tối đa 10000)<textarea name="memoryLimits" rows="4"></textarea></label>
+          <label class="full">Danh sách bộ phận (mỗi dòng một bộ phận; hiện ở ô chọn Bộ phận trong Tài khoản)<textarea name="departments" rows="5"></textarea></label>
           <label class="full">Nhóm ghi nhớ theo bộ phận (mỗi dòng "Bộ phận: nhóm (gợi ý); nhóm; …" — dòng "Chung" áp cho mọi bộ phận). AI tự xếp mỗi điều vào đúng nhóm; không hợp nhóm nào thì để "Khác" và đề xuất nhóm mới.<textarea name="memoryGroups" rows="6"></textarea></label>
           <p class="full muted" id="mem-suggest"></p>
           <label class="full">Hướng dẫn thêm cho AI (vd mẫu báo cáo sếp hay dùng)<textarea name="extraPrompt" rows="5"></textarea></label>
@@ -226,15 +227,15 @@
           <table class="tbl"><tr><th>Vai trò</th><th>Được làm</th></tr>
           <tr><td>Quản trị cao nhất</td><td>Mọi thứ: khóa API, chi phí, gửi email, hệ thống, xem trò chuyện của mọi người, cấp và gỡ quyền quản trị. Chỉ một người.</td></tr>
           <tr><td>Quản trị</td><td>Tạo, sửa, khóa tài khoản nhân viên; toàn quyền tài sản; duyệt kiến thức toàn công ty; xem số liệu (không xem ghi nhớ riêng) của nhân viên. Không thấy khóa API, chi phí, trò chuyện của người khác; không tạo quản trị.</td></tr>
-          <tr><td>Trưởng bộ phận</td><td>Duyệt kiến thức của bộ phận mình; xem tài sản và sổ số liệu của nhân viên cùng bộ phận. Phải có Bộ phận.</td></tr>
-          <tr><td>Kế toán</td><td>Xem toàn bộ tài sản kèm giá mua, xuất Excel; hạn mức ghi nhớ theo dòng "Kế toán".</td></tr>
+          <tr><td>Trưởng phòng</td><td>Trưởng của bộ phận ghi ở cột Bộ phận (vd Bộ phận "Bán hàng" + vai trò Trưởng phòng = Trưởng phòng Bán hàng). Duyệt kiến thức của phòng mình; xem tài sản và sổ số liệu của nhân viên cùng phòng.</td></tr>
+          <tr><td>Kế toán (xem giá tài sản)</td><td>Quyền, không phải phòng ban: người của phòng Kế toán mà cần xem giá tài sản thì chọn quyền này. Xem toàn bộ tài sản kèm giá mua, xuất Excel; hạn mức ghi nhớ theo dòng "Kế toán".</td></tr>
           <tr><td>Nhân viên</td><td>Dùng AI; chỉ thấy dữ liệu, máy và sổ của chính mình.</td></tr></table>
-          <p class="muted">"Phân tích kỹ", hạn mức, số ảnh mỗi ngày vẫn chỉnh riêng từng người.</p>
+          <p class="muted"><b>Bộ phận</b> là phòng ban (Bán hàng, Kho, Kế toán…), sửa danh sách ở Hệ thống → "Danh sách bộ phận". <b>Vai trò</b> là quyền trên cổng. "Phân tích kỹ", hạn mức, số ảnh mỗi ngày vẫn chỉnh riêng từng người.</p>
         </details>
         <p class="muted">Sửa thẳng trong bảng (ô đã sửa tô vàng), rồi bấm <b>Lưu thay đổi</b> một lần cho tất cả. Muốn đặt cùng một giá trị cho nhiều người: tick các dòng → điền ở thanh dưới → <b>Áp cho dòng đã chọn</b>.</p>
         <div class="bulk-bar">
           <b id="bulk-count">Chưa chọn dòng nào</b>
-          <input id="bk-dept" list="depts" placeholder="Bộ phận">
+          <select id="bk-dept"></select>
           <input id="bk-vnd" placeholder="Hạn mức đ/chu kỳ (md = mặc định)">
           <input id="bk-hours" placeholder="Chu kỳ giờ (md = mặc định)">
           <input id="bk-img" placeholder="Ảnh/ngày (md = mặc định)">
@@ -243,6 +244,11 @@
         </div>
         <div class="tblwrap"><table class="tbl utbl" id="tbl-users"></table></div>
         <div class="row"><button class="btn primary" type="button" id="btn-users-save" disabled>Lưu thay đổi</button><button class="btn" type="button" id="btn-users-undo">Bỏ thay đổi</button><span class="muted" id="users-save-out"></span></div>
+
+        <details id="archived-box" class="roles-help" hidden><summary id="archived-sum">Tài khoản đã xóa</summary>
+          <p class="muted">Dữ liệu của tài khoản đã xóa được cất lại ở đây. Chỉ quản trị cao nhất thấy.</p>
+          <div class="tblwrap"><table class="tbl" id="tbl-archived"></table></div>
+        </details>
 
         <h2>Thêm nhiều tài khoản</h2>
         <p class="muted">Dán từ Excel, mỗi dòng một người: <b>Tên đăng nhập | Họ tên | Bộ phận | Mật khẩu</b>. Bỏ trống mật khẩu thì máy tự tạo và hiện ra bên dưới để anh gửi cho từng người.</p>
@@ -254,7 +260,7 @@
         <form id="f-user" class="grid">
           <label>Tên đăng nhập<input name="u" required autocapitalize="none" placeholder="vd: kho.nghean, ketoan.lan"></label>
           <label>Họ tên<input name="name"></label>
-          <label>Bộ phận<input name="dept" list="depts" placeholder="vd: Kho Nghệ An, Kế toán, Bán hàng"></label>
+          <label>Bộ phận<select name="dept"></select></label>
           <label>Email (không bắt buộc, chỉ để liên hệ)<input name="email" type="email" autocomplete="off"></label>
           <datalist id="depts"><option>Kho</option><option>Bán hàng</option><option>Kế toán</option><option>Hành chính – Nhân sự</option><option>Kỹ thuật – Bảo hành</option><option>Ban Giám đốc</option></datalist>
           <label>Mật khẩu (để trống nếu không đổi)<input name="pw" type="text" autocomplete="off"></label>

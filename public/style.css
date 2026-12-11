@@ -333,3 +333,4 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 .roles-help summary{cursor:pointer;font-weight:600}
 .roles-help table{margin-top:8px}
 .roles-help td:first-child{white-space:nowrap;font-weight:600}
+.link.danger{color:#c0392b}
