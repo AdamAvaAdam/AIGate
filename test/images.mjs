@@ -13,9 +13,14 @@ let claudeCalls = []; let geminiCalls = []; let openaiCalls = [];
 
 const fake = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
-    res.writeHead(200, { 'content-type': 'application/json' });
+    res.setHeader('content-type', 'application/json');
     if (req.url.startsWith('/claude')) {
       const body = JSON.parse(b); claudeCalls.push(body);
+      // Như API thật: chỉ Haiku 5.5 trong các model ở đây cho ép tool_choice "tool"; model khác trả 400
+      if (body.tool_choice?.type === 'tool' && body.model !== 'claude-haiku-5-5') {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'tool_choice: type "tool" and "any" are not supported for this model.' } }));
+      }
       const last = body.messages[body.messages.length - 1];
       const isResult = Array.isArray(last.content) && last.content[0]?.type === 'tool_result';
       if (!isResult && body.tools?.some((t) => t.name === 'tao_anh')) {
@@ -77,6 +82,25 @@ try {
   assert.equal(geminiCalls[0].body.generationConfig.imageConfig.aspectRatio, '9:16');
   assert.deepEqual(claudeCalls.at(-2).tool_choice, { type: 'tool', name: 'tao_anh' });
   assert.equal(r.j.message.vnd, Math.round(((1000 * 0.1 + 50 * 0.5) + (1200 * 0.1 + 30 * 0.5)) / 1e6 * 26500) + 1000);
+  // Phân tích kỹ (Sonnet 5.5) + Tạo ảnh: không gửi tool_choice ép buộc, vẫn tạo được ảnh
+  let n0 = claudeCalls.length;
+  let r2 = await call('/api/chat', { text: 'vẽ banner tủ đông', image: true, deep: true });
+  assert.equal(r2.status, 200, JSON.stringify(r2.j));
+  assert.equal(r2.j.message.images.length, 1);
+  assert.equal(claudeCalls[n0].model, 'claude-sonnet-5-5');
+  assert.equal(claudeCalls[n0].tool_choice, undefined);
+  assert.ok(JSON.stringify(claudeCalls[n0].messages.at(-1)).includes('tao_anh'));
+  console.log('✓ Phân tích kỹ + Tạo ảnh không lỗi');
+  // Model lạ bị API từ chối ép công cụ → tự gọi lại không ép
+  await call('/api/admin/settings', { modelFast: 'claude-moi-chua-biet' });
+  n0 = claudeCalls.length;
+  r2 = await call('/api/chat', { text: 'vẽ logo', image: true });
+  assert.equal(r2.status, 200, JSON.stringify(r2.j));
+  assert.equal(r2.j.message.images.length, 1);
+  assert.deepEqual(claudeCalls[n0].tool_choice, { type: 'tool', name: 'tao_anh' });
+  assert.equal(claudeCalls[n0 + 1].tool_choice, undefined);
+  await call('/api/admin/settings', { modelFast: 'claude-haiku-5-5' });
+  console.log('✓ model từ chối ép công cụ → gọi lại không ép');
   const img = await call('/api/img/' + r.j.message.images[0].id);
   assert.equal(img.status, 200); assert.equal(img.ct, 'image/png'); assert.ok(img.j.equals(PNG));
   console.log('✓ tạo ảnh qua Gemini, tính tiền, tải ảnh');
@@ -87,14 +111,14 @@ try {
   assert.equal(openaiCalls.length, 1); assert.equal(openaiCalls[0].size, '1024x1536');
   console.log('✓ tạo ảnh qua OpenAI');
 
-  // Hạn mức ảnh: đặt người dùng 2 ảnh/ngày → đã dùng 2 → lần sau báo lỗi
-  await call('/api/admin/users', { u: 'dung', imagesPerDay: 2 });
+  // Hạn mức ảnh: đặt người dùng 4 ảnh/ngày → đã dùng 4 → lần sau báo lỗi
+  await call('/api/admin/users', { u: 'dung', imagesPerDay: 4 });
   r = await call('/api/me/usage'); assert.equal(r.j.imagesLeft, 0);
   r = await call('/api/chat', { text: 'vẽ nữa' });
   assert.equal(r.status, 200);
   const tr = claudeCalls.at(-1).messages.at(-1).content[0];
-  assert.equal(tr.type, 'tool_result'); assert.ok(tr.is_error); assert.match(tr.content, /đủ 2 ảnh/);
-  assert.equal(geminiCalls.length + openaiCalls.length, 2);
+  assert.equal(tr.type, 'tool_result'); assert.ok(tr.is_error); assert.match(tr.content, /đủ 4 ảnh/);
+  assert.equal(geminiCalls.length + openaiCalls.length, 4);
   console.log('✓ hạn mức ảnh/ngày');
   await call('/api/admin/users', { u: 'dung', imagesPerDay: 0 });
   await call('/api/chat', { text: 'vẽ' });

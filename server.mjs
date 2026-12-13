@@ -440,6 +440,11 @@ Cách trả lời:
 - Dữ liệu trên hệ thống thuộc về ${s.legalName || 'công ty'}.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
 }
 
+// Các model mới (Sonnet 5.5, Opus 5.5, Fable/Mythos 5.1–5.2) không cho ép gọi một công cụ (tool_choice "tool"/"any" → lỗi 400).
+// Với các model này chỉ dặn bằng lời; model lạ mà vẫn bị từ chối thì gọi lại không ép (xem call() trong trả lời).
+const NO_FORCED_TOOL = /claude-(sonnet|opus)-5-5|claude-(fable|mythos)-5-[12]/;
+const canForceTool = (model) => !NO_FORCED_TOOL.test(String(model || ''));
+
 async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock }) {
   const s = settings();
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
@@ -998,7 +1003,7 @@ async function handleChat(u, body, emit) {
   const messages = recent.map((m) => {
     if (m.role === 'assistant') return { role: 'assistant', content: m.raw || m.text || '...' };
     const content = [...fileBlocks(u.u, (m.files || []).map((f) => f.id))];
-    content.push({ type: 'text', text: (m.text || '(Xem file đính kèm)') + (m.adds?.length ? '\n[Bổ sung]\n' + m.adds.join('\n') : '') + (m.wantImage ? '\n(Người dùng bấm nút "Tạo ảnh": hãy dùng công cụ tao_anh.)' : '') });
+    content.push({ type: 'text', text: (m.text || '(Xem file đính kèm)') + (m.adds?.length ? '\n[Bổ sung]\n' + m.adds.join('\n') : '') + (m.wantImage ? '\n(Người dùng bấm nút "Tạo ảnh": hãy gọi công cụ tao_anh ngay ở bước đầu, không hỏi lại.)' : '') });
     return { role: 'user', content };
   });
   // Đánh dấu cache cho lượt cuối để các lượt sau rẻ hơn
@@ -1063,6 +1068,11 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
     let x;
     try { x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts }); }
     catch (e) {
+      // Model không cho ép gọi công cụ (tool_choice) → gọi lại không ép, lời dặn trong tin nhắn vẫn bảo AI dùng tao_anh
+      if (opts.toolChoice && /tool_choice/i.test(e.message)) {
+        logErr('tool_choice', `${model}: ${e.message}`);
+        return call({ ...opts, toolChoice: undefined });
+      }
       // Tra mạng bị từ chối (vùng, model, tài khoản) → bỏ công cụ tra mạng và trả lời tiếp, không làm hỏng câu hỏi
       const wi = tools.findIndex((t) => t.name === 'web_search');
       if (wi < 0 || !/web_search|server.?tool/i.test(e.message)) throw e;
@@ -1085,7 +1095,7 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
   let raw = '', stopped = false, restarts = 0;
   outer: for (;;) {
     for (let step = 0; step < 8; step++) {
-      j = await call({ toolChoice: tools && body.image && step === 0 && !restarts ? { type: 'tool', name: 'tao_anh' } : undefined });
+      j = await call({ toolChoice: tools && body.image && step === 0 && !restarts && canForceTool(model) ? { type: 'tool', name: 'tao_anh' } : undefined });
       if (j.stop_reason === 'aborted') break;
       if (j.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: j.content }); continue; }
       const calls = (j.content || []).filter((b) => b.type === 'tool_use');
