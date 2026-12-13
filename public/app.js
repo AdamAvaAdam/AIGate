@@ -591,7 +591,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
   if (b.dataset.tab === 't-users') loadUsers();
   if (b.dataset.tab === 't-usage') loadUsageAdmin();
-  if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); }
+  if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); loadBackup(); }
   if (b.dataset.tab === 't-kb') loadKb();
 }));
 
@@ -1031,6 +1031,47 @@ $('#f-dom').addEventListener('submit', async (e) => {
     if (sec > 1500) { out.textContent = 'Quá lâu chưa xong. Thử mở https://' + r.domain + ' xem đã vào được chưa.'; break; }
   }
 });
+// ---- Sao lưu cuối ngày ----
+const vnTime = (t) => new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+async function loadBackup() {
+  let b; try { b = await api('/api/admin/backup'); } catch (err) { $('#bk-state').textContent = err.message; return; }
+  const f = $('#f-bk');
+  f.hour.value = b.hour; f.keep.value = b.keep; f.on.checked = b.on;
+  f.pass.placeholder = b.hasPass ? 'Đã có mật khẩu (gõ để đổi)' : 'Mật khẩu sao lưu (≥ 12 ký tự)';
+  const last = b.last ? (b.last.ok ? `✓ bản gần nhất ${vnTime(b.last.at)} (${mb(b.last.size)})` : `✗ lần sao lưu ${vnTime(b.last.at)} lỗi: ${esc(b.last.error)}`) : 'chưa sao lưu lần nào';
+  const pull = b.lastPull ? `laptop tải lần cuối ${vnTime(b.lastPull.at)}` : (b.hasToken ? 'laptop chưa tải lần nào' : 'chưa cài laptop');
+  $('#bk-state').innerHTML = `${b.on ? `<b>Đang bật</b>, tự sao lưu sau ${b.hour}:00 mỗi ngày` : '<b>Đang tắt</b>'} · ${last} · ${pull}${b.freeMB != null ? ` · ổ máy chủ còn trống ${(b.freeMB / 1024).toFixed(1)} GB` : ''}${b.running ? ' · đang sao lưu…' : ''}`;
+  $('#bk-files').innerHTML = b.files.length ? 'Trên máy chủ: ' + b.files.map((x) => `${esc(x.name)} (${mb(x.size)})`).join(' · ') : '';
+}
+$('#f-bk').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, out = $('#bk-out'), body = { on: f.on.checked, hour: +f.hour.value, keep: +f.keep.value };
+  if (f.pass.value || f.pass2.value) {
+    if (f.pass.value !== f.pass2.value) { out.textContent = '✗ Hai lần gõ mật khẩu không giống nhau'; return; }
+    if (!confirm('Lưu mật khẩu sao lưu này? Anh chép nó ra nơi an toàn: quên mật khẩu thì không mở được các bản sao lưu làm bằng nó.')) return;
+    body.pass = f.pass.value;
+  }
+  try { await api('/api/admin/backup', { body }); f.pass.value = f.pass2.value = ''; out.textContent = '✓ Đã lưu'; loadBackup(); } catch (err) { out.textContent = '✗ ' + err.message; }
+});
+$('#btn-bk-run').onclick = async () => {
+  const out = $('#bk-out'); out.textContent = 'Đang sao lưu… (vài giây đến vài phút)';
+  try { const r = await api('/api/admin/backup/run', { body: {} }); out.textContent = `✓ Đã tạo ${r.name} (${mb(r.size)})`; } catch (err) { out.textContent = '✗ ' + err.message; }
+  loadBackup();
+};
+$('#btn-bk-laptop').onclick = async () => {
+  if (!confirm('Tạo bộ cài mới cho laptop? Mã tải cũ (nếu đã cài trước đây) sẽ hết hiệu lực, laptop cũ phải cài lại bằng tệp mới.')) return;
+  const out = $('#bk-out');
+  try {
+    const r = await api('/api/admin/backup/laptop', { body: {} });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([r.script], { type: 'application/octet-stream' }));
+    a.download = r.fileName; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    out.textContent = `✓ Đã tải ${r.fileName}. Trên laptop: bấm chuột phải vào tệp → "Run with PowerShell". Tệp có mã tải riêng, đừng gửi cho ai; cài xong tệp tự xóa.`;
+  } catch (err) { out.textContent = '✗ ' + err.message; }
+  loadBackup();
+};
 $('#btn-update').onclick = async () => {
   if (!confirm('Tải bản mới và khởi động lại cổng? Người đang hỏi dở có thể bị gián đoạn vài giây.')) return;
   $('#update-out').textContent = 'Đang cập nhật…';

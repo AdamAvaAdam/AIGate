@@ -17,7 +17,7 @@ Cuối lệnh in ra **địa chỉ cổng** (dạng `https://<ip>.sslip.io`) và
 ## Dữ liệu
 `/var/lib/aigate`: `users.json` (mật khẩu đã băm scrypt), `settings.json` (khóa API mã hóa AES-256-GCM bằng `secret.key`), `convs/` (trò chuyện), `files/` (file tải lên), `out/` (Excel AI tạo), `usage.jsonl` (chi phí từng lượt).
 
-Sao lưu: chép cả thư mục `/var/lib/aigate`.
+Sao lưu: xem mục **Sao lưu cuối ngày (0.16.0)** bên dưới; chép tay thì chép cả thư mục `/var/lib/aigate`.
 
 ## Chạy thử trên máy
 ```bash
@@ -67,3 +67,14 @@ Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nh
 - Trưởng phòng xem sổ số liệu và tài sản của nhân viên phòng mình (theo cột Bộ phận), cộng các phòng tick ở "Xem thêm phòng khác…" dưới ô vai trò (trường `manages`). Ví dụ kế toán trưởng xem thêm Kho; trưởng phòng Bán hàng xem nhân viên Bán hàng.
 - Không xem quản trị, không xem ghi nhớ riêng, không sửa. Duyệt kiến thức vẫn chỉ phòng của mình. Kiểm thử: `node test/heads.mjs`.
 - Vai trò **Nhân viên bán hàng** (`banhang`, 0.15.1): quyền như Nhân viên; chọn vai trò này khi chưa có Bộ phận thì Bộ phận tự là Bán hàng.
+
+## Sao lưu cuối ngày về laptop (0.16.0)
+- Quản trị → Hệ thống → **Sao lưu cuối ngày về laptop** (chỉ quản trị cao nhất): đặt mật khẩu sao lưu (≥ 12 ký tự), giờ (mặc định 22h, giờ Việt Nam), số bản giữ trên máy chủ (mặc định 3, tối đa 14), tick **Bật**, Lưu. "Sao lưu ngay" để thử.
+- Mỗi ngày sau giờ hẹn máy chủ nén cả `/var/lib/aigate` (trừ chính thư mục `backups/`) thành `backups/aigate-YYYY-MM-DD-HHmm.aigbk`, **mã hóa AES-256-GCM bằng khóa suy từ mật khẩu sao lưu** (scrypt). Máy chủ không giữ mật khẩu dạng chữ. Ổ còn ít chỗ thì bỏ bớt bản cũ, vẫn thiếu thì dừng và ghi lỗi, không làm đầy ổ.
+- Laptop Windows: bấm **Tải bộ cài cho laptop** → tệp `cai-sao-luu-aigate.ps1` (có mã tải riêng; tạo bộ cài mới thì mã cũ hết hiệu lực) → trên laptop chuột phải → Run with PowerShell. Bộ cài cất mã tải bằng DPAPI vào `Tài liệu\SaoLuuAIGate`, tạo việc "Sao luu AIGate" chạy mỗi ngày lúc giờ hẹn + 45 phút (máy tắt thì chạy khi mở lại), tải bản laptop chưa có, kiểm tra SHA-256, giữ 14 bản, ghi `nhat-ky.txt`, rồi tự xóa tệp cài.
+- Laptop tải bằng `GET /api/backup/list` và `/api/backup/file/<tên>` với `Authorization: Bearer <mã tải>`; sai mã 5 lần thì khóa IP 5 phút. Máy chủ chỉ lưu băm SHA-256 của mã tải.
+- Khôi phục (trên máy có Node, vd máy chủ mới): `node tools/restore.mjs aigate-....aigbk thu-muc-trong` → nhập mật khẩu sao lưu → `systemctl stop aigate`, chép nội dung vào `/var/lib/aigate`, `chown -R aigate:aigate /var/lib/aigate`, `systemctl start aigate`.
+- Kiểm thử: `node test/backup.mjs`.
+
+## Sửa lỗi tạo ảnh khi bật Phân tích kỹ (0.16.0)
+Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "tool"), nên bật "Phân tích kỹ" rồi bấm "Tạo ảnh" bị lỗi 400. Nay với các model đó chỉ dặn AI gọi `tao_anh` bằng lời; model lạ mà API vẫn từ chối thì tự gọi lại không ép. Kiểm thử: `node test/images.mjs`.

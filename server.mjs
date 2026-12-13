@@ -16,8 +16,10 @@ import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS } from './lib/assets.mjs';
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
+import { makeBackup, listBackups, deriveKey, NAME_RE as BACKUP_NAME } from './lib/backup.mjs';
+import { laptopScript } from './lib/backup-laptop.mjs';
 
-const VERSION = '0.15.1';
+const VERSION = '0.16.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -67,6 +69,42 @@ function dec(b64) {
   d.setAuthTag(b.subarray(12, 28));
   return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
 }
+
+// ---------- Sao lưu cuối ngày (tệp mã hóa ở DATA/backups, laptop tải về bằng mã tải) ----------
+const BK_DIR = P('backups');
+const BK_FILE = P('backup.json'); // { on, hour, keep, salt, keyEnc, tokenHash, last, lastDay, lastPull }
+const bkCfg = () => ({ on: false, hour: 22, keep: 3, ...readJson(BK_FILE, {}) });
+const saveBkCfg = (c) => writeJson(BK_FILE, c);
+const sha256hex = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+let bkRunning = null;
+function runBackup(by) {
+  if (bkRunning) return bkRunning;
+  const c = bkCfg();
+  if (!c.keyEnc) return Promise.reject(Object.assign(new Error('Chưa đặt mật khẩu sao lưu'), { code: 400 }));
+  const t0 = Date.now();
+  bkRunning = makeBackup({ dataDir: DATA, outDir: BK_DIR, key: Buffer.from(dec(c.keyEnc), 'hex'), salt: Buffer.from(c.salt, 'hex'), keep: c.keep })
+    .then((r) => {
+      const c2 = bkCfg(); c2.last = { at: Date.now(), ok: true, name: r.name, size: r.size, ms: Date.now() - t0, by }; c2.lastDay = vnDate(); saveBkCfg(c2);
+      logErr('backup', `${by}: tạo ${r.name} ${Math.round(r.size / 1048576)} MB trong ${Math.round((Date.now() - t0) / 1000)} giây`);
+      return r;
+    }, (e) => {
+      const c2 = bkCfg(); c2.last = { at: Date.now(), ok: false, error: e.message, by }; saveBkCfg(c2);
+      logErr('backup', `${by}: lỗi ${e.message}`);
+      throw e;
+    })
+    .finally(() => { bkRunning = null; });
+  return bkRunning;
+}
+// Mỗi 5 phút: đã bật, đã qua giờ hẹn (giờ Việt Nam), hôm nay chưa có bản → tạo. Lỗi thì 1 giờ sau thử lại.
+function backupTick() {
+  const c = bkCfg();
+  if (!c.on || !c.keyEnc || bkRunning || c.lastDay === vnDate()) return;
+  if (new Date(Date.now() + 7 * 3600000).getUTCHours() < c.hour) return;
+  if (c.last && !c.last.ok && Date.now() - c.last.at < 3600000) return;
+  runBackup('tự động').catch(() => {});
+}
+setInterval(backupTick, +process.env.BACKUP_TICK_MS || 5 * 60000).unref();
+setTimeout(backupTick, 60000).unref(); // máy chủ vừa khởi động lại sau giờ hẹn
 
 // Mã thiết lập lần đầu (chỉ người cài máy chủ biết)
 const SETUP_FILE = P('setup-code.txt');
@@ -1359,6 +1397,26 @@ async function route(req, res) {
   if (m === 'GET' && p === '/healthz') return send(res, 200, { ok: true, version: VERSION, uptimeSec: Math.round((Date.now() - STARTED) / 1000), rssMB: Math.round(process.memoryUsage().rss / 1048576) });
 
   if (!p.startsWith('/api/')) return send(res, 404, { error: 'Không tìm thấy' });
+
+  // --- Laptop tải bản sao lưu (mã tải, không cần đăng nhập; tệp đã mã hóa bằng mật khẩu sao lưu) ---
+  if (m === 'GET' && (p === '/api/backup/list' || p.startsWith('/api/backup/file/'))) {
+    const key = 'backup|' + clientIp(req);
+    const wait = lockedFor(key);
+    if (wait) return send(res, 429, { error: `Sai mã nhiều lần, thử lại sau ${wait} phút` });
+    const c = bkCfg();
+    const tok = /^Bearer\s+(\S{20,200})$/i.exec(String(req.headers.authorization || ''))?.[1] || '';
+    const ok = !!(c.tokenHash && tok) && crypto.timingSafeEqual(Buffer.from(sha256hex(tok), 'hex'), Buffer.from(c.tokenHash, 'hex'));
+    if (!ok) { noteFail(key); return send(res, 401, { error: 'Mã tải sao lưu không đúng' }); }
+    if (p === '/api/backup/list') return send(res, 200, { files: listBackups(BK_DIR).map(({ name, size, sha256, at }) => ({ name, size, sha256, at })) }, { 'Cache-Control': 'no-store' });
+    const name = decodeURIComponent(p.slice('/api/backup/file/'.length));
+    if (!BACKUP_NAME.test(name) || !fs.existsSync(path.join(BK_DIR, name))) return send(res, 404, { error: 'Không có bản sao lưu này' });
+    const file = path.join(BK_DIR, name);
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    fs.createReadStream(file).pipe(res);
+    const c2 = bkCfg(); c2.lastPull = { at: Date.now(), name, ip: clientIp(req) }; saveBkCfg(c2);
+    logErr('backup', `laptop tải ${name} từ ${clientIp(req)}`);
+    return;
+  }
   // Chống gửi lệnh từ trang khác
   if (m !== 'GET' && req.headers['x-aig'] !== '1') return send(res, 403, { error: 'Yêu cầu không hợp lệ' });
 
@@ -1647,7 +1705,7 @@ async function route(req, res) {
   if (p.startsWith('/api/admin/')) {
     const kbPath = /^\/api\/admin\/kb(\/item)?$/.test(p); // trưởng bộ phận duyệt kiến thức của bộ phận mình
     if (!isAdmin(u) && !(u.role === 'truongbp' && u.dept && kbPath)) return send(res, 403, { error: 'Chỉ quản trị' });
-    if (!isOwner(u) && /^\/api\/admin\/(settings|test-|usage|convs\/|as$|diag|update|ops|domain|users\/delete|archived)/.test(p)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
+    if (!isOwner(u) && /^\/api\/admin\/(settings|test-|usage|convs\/|as$|diag|update|ops|domain|backup|users\/delete|archived)/.test(p)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
     const s = settings();
     if (p === '/api/admin/settings' && m === 'GET') {
       const tail = (e) => { try { return e ? dec(e).slice(-4) : ''; } catch { return '?'; } };
@@ -1846,6 +1904,44 @@ async function route(req, res) {
       logErr('update', 'Cập nhật lên ' + v.out.trim() + ', khởi động lại');
       setTimeout(() => process.exit(0), 500);
       return;
+    }
+    // ---- Sao lưu cuối ngày (chỉ quản trị cao nhất) ----
+    if (p === '/api/admin/backup' && m === 'GET') {
+      const c = bkCfg();
+      let freeMB = null; try { const st = fs.statfsSync(DATA); freeMB = Math.round(st.bavail * st.bsize / 1048576); } catch {}
+      return send(res, 200, { on: !!c.on, hour: c.hour, keep: c.keep, hasPass: !!c.keyEnc, hasToken: !!c.tokenHash, last: c.last || null, lastPull: c.lastPull || null, running: !!bkRunning, freeMB, files: listBackups(BK_DIR) });
+    }
+    if (p === '/api/admin/backup' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const c = bkCfg();
+      if (b.pass !== undefined) {
+        const pass = String(b.pass);
+        if (pass.length < 12) return send(res, 400, { error: 'Mật khẩu sao lưu tối thiểu 12 ký tự' });
+        const salt = crypto.randomBytes(16);
+        c.salt = salt.toString('hex'); c.keyEnc = enc(deriveKey(pass, salt).toString('hex'));
+        logErr('backup', `${u.u} đặt mật khẩu sao lưu mới`);
+      }
+      if (b.on !== undefined) c.on = !!b.on;
+      if (c.on && !c.keyEnc) return send(res, 400, { error: 'Đặt mật khẩu sao lưu trước khi bật' });
+      if (b.hour !== undefined) { const h = Math.floor(+b.hour); if (!(h >= 0 && h <= 23)) return send(res, 400, { error: 'Giờ sao lưu từ 0 đến 23' }); c.hour = h; }
+      if (b.keep !== undefined) { const k = Math.floor(+b.keep); if (!(k >= 1 && k <= 14)) return send(res, 400, { error: 'Giữ trên máy chủ từ 1 đến 14 bản' }); c.keep = k; }
+      saveBkCfg(c);
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/admin/backup/run' && m === 'POST') {
+      const r = await runBackup(u.u);
+      return send(res, 200, { ok: true, ...r });
+    }
+    if (p === '/api/admin/backup/laptop' && m === 'POST') {
+      const c = bkCfg();
+      if (!c.keyEnc) return send(res, 400, { error: 'Đặt mật khẩu sao lưu trước' });
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      const url = (settings().publicUrl || (host ? 'https://' + host : '')).replace(/\/+$/, '');
+      if (!/^https:\/\//.test(url)) return send(res, 400, { error: 'Cổng chưa có địa chỉ https nên laptop không tải an toàn được' });
+      const token = crypto.randomBytes(32).toString('base64url');
+      c.tokenHash = sha256hex(token); c.tokenAt = Date.now(); saveBkCfg(c);
+      logErr('backup', `${u.u} tạo bộ cài laptop mới (mã tải cũ hết hiệu lực)`);
+      return send(res, 200, { fileName: 'cai-sao-luu-aigate.ps1', script: laptopScript({ url, token, at: `${String(Math.min(23, c.hour)).padStart(2, '0')}:45` }) });
     }
     // ---- Tên miền riêng: kiểm tra DNS đã trỏ về máy chủ này, ghi domain.txt, chạy lại bộ cài để Caddy lấy chứng chỉ HTTPS ----
     if (p === '/api/admin/domain' && m === 'GET') {

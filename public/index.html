@@ -286,6 +286,20 @@
           <button class="btn primary">Kiểm tra và dùng tên miền này</button>
         </form>
         <p class="muted" id="dom-out"></p>
+        <h2>Sao lưu cuối ngày về laptop</h2>
+        <p class="muted">Mỗi tối máy chủ đóng gói toàn bộ dữ liệu (trò chuyện, sổ số liệu, tài sản, kiến thức, tài khoản, khóa API) thành một tệp <b>mã hóa bằng mật khẩu sao lưu</b>, giữ vài bản gần nhất. Laptop của anh tự tải về thư mục <b>Tài liệu\SaoLuuAIGate</b>. Mất mật khẩu sao lưu thì không mở được bản sao lưu: chép mật khẩu ra giấy hoặc nơi an toàn ngoài máy chủ.</p>
+        <p id="bk-state"></p>
+        <form id="f-bk" class="row">
+          <input name="pass" type="password" placeholder="Mật khẩu sao lưu (≥ 12 ký tự)" autocomplete="new-password" style="flex:1;min-width:180px">
+          <input name="pass2" type="password" placeholder="Gõ lại mật khẩu" autocomplete="new-password" style="flex:1;min-width:150px">
+          <label class="muted">Giờ <input name="hour" type="number" min="0" max="23" style="width:56px"></label>
+          <label class="muted">Giữ <input name="keep" type="number" min="1" max="14" style="width:56px"> bản</label>
+          <label><input name="on" type="checkbox"> Bật</label>
+          <button class="btn primary">Lưu</button>
+        </form>
+        <div class="row"><button class="btn" id="btn-bk-run">Sao lưu ngay</button><button class="btn" id="btn-bk-laptop">Tải bộ cài cho laptop</button></div>
+        <p class="muted" id="bk-out"></p>
+        <div id="bk-files" class="muted"></div>
         <h2>Nhật ký lỗi (120 dòng cuối)</h2>
         <pre id="sys-log" class="log"></pre>
       </div>
