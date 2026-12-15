@@ -67,6 +67,7 @@
           <button class="link" id="btn-assets">Tài sản<span id="as-badge" class="badge" hidden></span></button>
           <button class="link" id="btn-ledger">Sổ số liệu</button>
           <button class="link" id="btn-cust">Sổ tay khách</button>
+          <button class="link" id="btn-coach">Luyện tập</button>
           <button class="link" id="btn-admin" hidden>Quản trị</button>
           <button class="link" id="btn-install" hidden>📲 Cài lên điện thoại</button>
           <button class="link" id="btn-pw">Đổi mật khẩu</button>
@@ -153,6 +154,42 @@
         <div class="row"><select id="cu-from" style="width:auto"></select><span>→</span><select id="cu-to" style="width:auto"></select><button class="btn" type="button" id="cu-move">Chuyển sổ</button></div>
       </div>
       <div id="cu-list" class="cu-list"></div>
+    </div>
+  </section>
+
+  <!-- Luyện tập: kèm nhân viên mới -->
+  <section id="v-coach" class="admin hidden">
+    <div class="admin-head">
+      <button class="btn" id="btn-coach-back">← Về trò chuyện</button>
+      <h1>Luyện tập bán buôn</h1>
+      <div class="co-tabs" id="co-tabs">
+        <button type="button" data-co="co-quiz" class="on">Thi thử</button>
+        <button type="button" data-co="co-role">Tình huống bán hàng</button>
+        <button type="button" data-co="co-me">Kết quả của tôi</button>
+        <button type="button" data-co="co-team" hidden>Kết quả nhân viên</button>
+      </div>
+    </div>
+    <div class="admin-body">
+      <div class="card co-card" id="co-quiz">
+        <h2>Thi thử</h2>
+        <p class="muted">Mỗi lượt 5 câu trắc nghiệm, soạn từ kho kiến thức và danh mục sản phẩm của công ty. Chọn đáp án là biết đúng sai ngay, kèm giải thích và câu trích trong tài liệu. Câu trả lời sai sẽ được hỏi lại ở lượt sau.</p>
+        <div class="co-topics" id="co-topics"></div>
+        <div id="co-q"></div>
+      </div>
+      <div class="card co-card hidden" id="co-role">
+        <h2>Tình huống bán hàng</h2>
+        <p class="muted">AI đóng vai khách (đại lý, chủ cửa hàng). Anh/chị trả lời như đang nói chuyện thật, tối đa <span id="co-maxturns">6</span> lượt, rồi bấm <b>Kết thúc và chấm bài</b>. Bài được chấm theo tài liệu công ty, không theo hiểu biết bên ngoài.</p>
+        <div class="co-topics" id="co-scens"></div>
+        <div id="co-rp"></div>
+      </div>
+      <div class="card co-card hidden" id="co-me"></div>
+      <div class="card co-card hidden" id="co-team">
+        <h2>Kết quả luyện tập của nhân viên</h2>
+        <p class="muted">Bấm vào một người để xem câu hay sai và các buổi tập tình huống.</p>
+        <div class="tblwrap"><table class="tbl" id="co-people"></table></div>
+        <div id="co-person"></div>
+      </div>
+      <p class="muted co-note">Quản trị và trưởng phòng xem được kết quả luyện tập để kèm thêm cho anh/chị.</p>
     </div>
   </section>
 

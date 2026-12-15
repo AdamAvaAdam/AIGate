@@ -24,9 +24,10 @@ import { appIcon } from './lib/icon.mjs';
 import { genVapid, sendPush, allowedEndpoint } from './lib/push.mjs';
 import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mjs';
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
+import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.23.0';
+const VERSION = '0.24.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -853,7 +854,7 @@ function deleteAccount(uname, me) {
   const dir = P('archive', key);
   fs.mkdirSync(dir, { recursive: true });
   const moved = [];
-  for (const [src, dst] of [[P('convs', x.u), 'convs'], [P('files', x.u), 'files'], [P('out', x.u), 'out'], [P('ledger', x.u + '.json'), 'ledger.json'], [P('customers', x.u + '.json'), 'customers.json']]) {
+  for (const [src, dst] of [[P('convs', x.u), 'convs'], [P('files', x.u), 'files'], [P('out', x.u), 'out'], [P('ledger', x.u + '.json'), 'ledger.json'], [P('customers', x.u + '.json'), 'customers.json'], [P('coach', 'u', x.u + '.json'), 'coach.json']]) {
     if (fs.existsSync(src)) { fs.renameSync(src, path.join(dir, dst)); moved.push(dst); }
   }
   const { salt, hash, ...keep } = x;
@@ -1079,6 +1080,181 @@ async function lookupSpec(x) {
   return stock.updateSpec(x.code, { status: 'cho_duyet', text: specText(x, r), title: r.title, conf: r.conf, sources: r.sources, note: r.note, vnd, doneAt: Date.now(), error: undefined });
 }
 setInterval(() => specTick().catch((e) => logErr('spec', e.message)), +process.env.SPEC_TICK_MS || 120000).unref();
+
+// ---------- Kèm nhân viên mới (0.22.0): thi thử + tình huống bán hàng ----------
+// Đề chỉ soạn từ kho kiến thức (tài liệu gốc + điều đã duyệt) trong phạm vi người đó được xem; bảng giá soạn thẳng, không cần AI.
+// Mọi lượt gọi AI dùng mô hình thường, tính vào hạn mức của chính người luyện, ghi sổ chi phí là "luyện tập".
+const coach = new Coach(P('coach'));
+const coachBusy = new Set();
+const coachErr = (msg, code = 400) => Object.assign(new Error(msg), { code });
+function coachPassages(u) {
+  const see = kbSeeFor(u), docs = [], dir = P('kb', 'docs');
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []) {
+    if (!f.endsWith('.json')) continue;
+    try { const d = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); if (see(d.scope)) docs.push(d); } catch {}
+  }
+  return passagesFrom({ docs, items: kb.items().filter((x) => x.status === 'da_duyet' && see(x.scope)) });
+}
+function coachTopics(u, all = coachPassages(u)) {
+  const n = (id) => (id === 'mix' ? all.length : id === 'gia' ? (canSeePrice(u) ? stock.prices()?.items?.length || 0 : 0) : all.filter((p) => p.topic === id).length);
+  return TOPICS.map((t) => ({ ...t, count: n(t.id) })).filter((t) => t.count > 0 || t.id === 'mix');
+}
+function coachGuard(u) {
+  const s = settings();
+  if (!s.apiKeyEnc) throw coachErr('Quản trị chưa nhập khóa API.', 503);
+  const win = windowUse(u);
+  if (win.cap > 0 && win.used >= win.cap) throw coachErr(`Đã dùng hết 100% lượt AI trong chu kỳ ${win.hours} giờ.${win.resetAt ? ` Luyện tiếp được từ ${hhmm(win.resetAt)}.` : ''}`, 429);
+  if (s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(vnDate().slice(0, 7))) >= s.monthlyVnd) throw coachErr('Cổng đã dùng hết ngân sách tháng này. Báo quản trị.', 429);
+}
+async function coachAi(u, { system, messages, maxTokens, what }) {
+  const s = settings();
+  const j = await callClaude({ model: s.modelFast, system, messages, maxTokens, signal: AbortSignal.timeout(+process.env.COACH_TIMEOUT_MS || 90000), extra: /haiku-5-5/.test(s.modelFast) ? { thinking: { type: 'disabled' } } : undefined });
+  const usd = costUsd(s.modelFast, j.usage || {});
+  if (j.usage) fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: u.u, kind: 'coach', what, model: s.modelFast, ...j.usage, usd: +usd.toFixed(6), vnd: Math.round(usd * s.usdVnd) }) + '\n');
+  return textOfMsg(j);
+}
+// Mỗi người một việc luyện tập tại một thời điểm (tránh bấm hai lần ra hai lượt gọi AI)
+async function coachOnce(u, fn) {
+  if (coachBusy.has(u.u)) throw coachErr('Em đang xử lý lượt trước, anh/chị đợi chút.', 429);
+  coachBusy.add(u.u);
+  try { return await fn(); } finally { coachBusy.delete(u.u); }
+}
+const srcName = (it) => (it.section && it.section !== it.doc ? `${it.doc} · ${it.section}` : it.doc || '');
+const priceKey = (code) => 'gia:' + looseCoach(code).replace(/ /g, '');
+async function coachQuiz(u, topic) {
+  if (!TOPIC_NAME[topic]) topic = 'mix';
+  const x = coach.load(u.u);
+  let items = [];
+  if (topic === 'gia') {
+    if (!canSeePrice(u)) throw coachErr('Tài khoản này chưa được xem bảng giá.', 403);
+    const c = stock.prices();
+    if (!c?.items?.length) throw coachErr('Hệ thống chưa có bảng giá để luyện.');
+    const recentOk = new Set(x.answers.filter((a) => a.t === 'gia' && a.ok && Date.now() - a.at < 7 * 86400000).map((a) => a.k));
+    const opt = { updatedAt: vnTime(c.checkedAt) };
+    items = priceQuestions(c.items, 5, { ...opt, pick: (it) => !recentOk.has(priceKey(it.code)) });
+    if (items.length < 5) items = [...items, ...priceQuestions(c.items, 5 - items.length, { ...opt, pick: (it) => !items.some((q) => q.key === priceKey(it.code)) })];
+    items = items.map((q) => ({ ...q, id: newId() }));
+  } else {
+    const all = coachPassages(u);
+    const pool = topic === 'mix' ? all : all.filter((p) => p.topic === topic);
+    if (!pool.length) throw coachErr('Kho kiến thức chưa có tài liệu cho phần này. Báo quản trị nạp tài liệu ở Quản trị → Kiến thức.');
+    const chosen = pickPassages(pool, x.answers, 5);
+    const bank = coach.bank(), asked = new Set(x.answers.map((a) => a.q)), right = new Set(x.answers.filter((a) => a.ok).map((a) => a.q));
+    const need = [];
+    for (const p of chosen) {
+      const list = bank[p.key] || [];
+      let q = list.find((y) => !asked.has(y.id));
+      if (!q && list.length >= 4) q = list.find((y) => !right.has(y.id)) || list[Math.floor(Math.random() * list.length)];
+      if (q) items.push({ ...shuffleOptions(q), key: p.key, section: p.section, doc: p.doc, topic: p.topic });
+      else need.push(p);
+    }
+    if (need.length) {
+      coachGuard(u);
+      const text = await coachAi(u, { system: QUIZ_SYSTEM, messages: [{ role: 'user', content: quizPrompt(need) }], maxTokens: 2500, what: 'quiz' });
+      const qs = validateQuestions(parseJsonLoose(text), need).map((q) => ({ ...q, id: newId() }));
+      if (qs.length < need.length) logErr('coach', `soạn được ${qs.length}/${need.length} câu hợp lệ`);
+      coach.addToBank(qs);
+      for (const q of qs) { const p = need.find((y) => y.key === q.key); items.push({ ...shuffleOptions(q), key: p.key, section: p.section, doc: p.doc, topic: p.topic }); }
+    }
+  }
+  if (!items.length) throw coachErr('Em chưa soạn được câu hỏi từ phần này, anh/chị bấm lại hoặc chọn phần khác.', 502);
+  const quiz = { id: newId(), topic, at: Date.now(), items: items.map((i) => ({ id: i.id, key: i.key, topic: i.topic, section: i.section, doc: i.doc, q: i.q, options: i.options, a: i.a, why: i.why, quote: i.quote, picked: null })) };
+  const y = coach.load(u.u); y.quizzes.push(quiz); coach.save(u.u, y);
+  return { quizId: quiz.id, topic, topicName: TOPIC_NAME[topic], items: quiz.items.map(({ id, q, options, section, doc }) => ({ id, q, options, nguon: srcName({ section, doc }) })) };
+}
+function coachAnswer(u, b) {
+  const x = coach.load(u.u);
+  const quiz = x.quizzes.find((q) => q.id === b.quizId);
+  const it = quiz?.items.find((i) => i.id === b.id);
+  if (!it) throw coachErr('Không thấy câu hỏi này (đề cũ đã hết hạn). Anh/chị bấm ra đề mới.', 404);
+  const pick = +b.pick;
+  if (it.picked === null) {
+    if (!Number.isInteger(pick) || pick < 0 || pick > 3) throw coachErr('Chưa chọn đáp án');
+    it.picked = pick;
+    const ok = pick === it.a;
+    x.answers.push({ q: it.id, k: it.key, t: it.topic, s: it.section, ok, at: Date.now(), ...(ok ? {} : { text: it.q.slice(0, 300), pick: it.options[pick], right: it.options[it.a] }) });
+    coach.save(u.u, x);
+  }
+  const done = quiz.items.filter((i) => i.picked !== null);
+  return { ok: it.picked === it.a, a: it.a, why: it.why, quote: it.quote, nguon: srcName(it), done: done.length === quiz.items.length, score: done.filter((i) => i.picked === i.a).length, of: quiz.items.length };
+}
+// Đoạn hướng dẫn cho tình huống: tìm trong phần không phải danh mục sản phẩm, khớp nhiều từ khóa của tình huống nhất
+function guideRefs(all, sc, n = 3) {
+  const ws = looseCoach(sc.guide).split(' ').filter((w) => w.length > 1);
+  return all.filter((p) => p.topic !== 'sp').map((p) => { const t = ' ' + looseCoach(p.section + ' ' + p.text) + ' '; return [ws.filter((w) => t.includes(' ' + w + ' ')).length + (ws.some((w) => looseCoach(p.section).split(' ').includes(w)) ? 2 : 0), p]; })
+    .filter(([s]) => s >= 2).sort((a, b) => b[0] - a[0]).slice(0, n).map(([, p]) => p);
+}
+const custText = (t) => String(t || '').replace(/\[H[ẾE]T\]/gi, '').trim().slice(0, 800) || '…';
+function roleMessages(role) {
+  const msgs = role.turns[0]?.who === 'cust' ? [{ role: 'user', content: '(Bắt đầu buổi tập. Bạn là khách, hãy mở lời trước.)' }] : [];
+  for (const t of role.turns) if (t.text) msgs.push({ role: t.who === 'staff' ? 'user' : 'assistant', content: t.text });
+  return msgs;
+}
+const roleView = (r) => ({ id: r.id, scenario: { id: r.sc, name: SCENARIO[r.sc]?.name || r.sc }, staffFirst: !!SCENARIO[r.sc]?.staffFirst, product: r.product?.section || null, at: r.at, turns: r.turns.map(({ who, text }) => ({ who, text })), done: !!r.done, result: r.result || null, maxTurns: MAX_TURNS, refs: [...(r.refs || []).map((x) => x.section), ...(r.product ? [r.product.section] : [])] });
+async function coachRoleStart(u, scId) {
+  const sc = SCENARIO[scId] || SCENARIOS[Math.floor(Math.random() * SCENARIOS.length)];
+  const all = coachPassages(u);
+  const products = all.filter((p) => p.topic === 'sp' && /ma hang|thong so/.test(looseCoach(p.text)));
+  const product = sc.product && products.length ? products[Math.floor(Math.random() * products.length)] : null;
+  const refs = guideRefs(all, sc);
+  if (!refs.length && !product) throw coachErr('Kho kiến thức chưa có tài liệu về chính sách, quy trình hay kỹ năng bán hàng để chấm tình huống. Báo quản trị nạp tài liệu.');
+  const role = { id: newId(), sc: sc.id, at: Date.now(), product: product ? { key: product.key, section: product.section, text: product.text.slice(0, 1800) } : null, refs: refs.map(({ key, section, text }) => ({ key, section, text })), turns: [], done: false };
+  if (!sc.staffFirst) {
+    coachGuard(u);
+    const t = await coachAi(u, { system: customerSystem(sc, role.product?.text, settings().orgName), messages: [{ role: 'user', content: '(Bắt đầu buổi tập. Bạn là khách, hãy mở lời trước.)' }], maxTokens: 300, what: 'role' });
+    role.turns.push({ who: 'cust', text: custText(t), at: Date.now() });
+  }
+  const x = coach.load(u.u); x.roles.push(role); coach.save(u.u, x);
+  return roleView(role);
+}
+function saveRole(u, role) { const x = coach.load(u.u); const i = x.roles.findIndex((r) => r.id === role.id); if (i >= 0) x.roles[i] = role; else x.roles.push(role); coach.save(u.u, x); }
+async function coachRoleSay(u, b) {
+  const text = String(b.text || '').trim().slice(0, 1500);
+  if (!text) throw coachErr('Anh/chị chưa nhập câu trả lời');
+  const role = coach.load(u.u).roles.find((r) => r.id === b.roleId);
+  if (!role) throw coachErr('Không thấy buổi tập này', 404);
+  if (role.done) throw coachErr('Buổi tập đã kết thúc. Bấm "Chấm bài" để xem nhận xét.');
+  role.turns.push({ who: 'staff', text, at: Date.now() });
+  const staffN = role.turns.filter((t) => t.who === 'staff').length;
+  let reply = null;
+  if (staffN >= MAX_TURNS) role.done = true;
+  else {
+    try {
+      coachGuard(u);
+      const t = await coachAi(u, { system: customerSystem(SCENARIO[role.sc], role.product?.text, settings().orgName), messages: roleMessages(role), maxTokens: 300, what: 'role' });
+      reply = custText(t);
+      role.turns.push({ who: 'cust', text: reply, at: Date.now() });
+      if (/\[H[ẾE]T\]/i.test(t)) role.done = true;
+    } catch (e) { role.turns.pop(); throw e; } // AI lỗi: bỏ câu vừa gửi để gửi lại được
+  }
+  saveRole(u, role);
+  return { reply, done: role.done, turnsLeft: Math.max(0, MAX_TURNS - staffN) };
+}
+async function coachRoleEnd(u, b) {
+  const role = coach.load(u.u).roles.find((r) => r.id === b.roleId);
+  if (!role) throw coachErr('Không thấy buổi tập này', 404);
+  if (role.result) return roleView(role);
+  if (!role.turns.some((t) => t.who === 'staff')) throw coachErr('Anh/chị chưa trả lời lượt nào nên chưa chấm được.');
+  coachGuard(u);
+  const refs = [...role.refs, ...(role.product ? [role.product] : [])];
+  const t = await coachAi(u, { system: GRADE_SYSTEM, messages: [{ role: 'user', content: gradePrompt(SCENARIO[role.sc], role.turns, refs) }], maxTokens: 1500, what: 'grade' });
+  const g = parseGrade(t, refs);
+  if (!g) throw coachErr('Em chưa chấm được bài này, anh/chị bấm "Chấm bài" lại.', 502);
+  role.result = g; role.done = true;
+  saveRole(u, role);
+  return roleView(role);
+}
+// Ai xem được kết quả luyện tập của ai: như sổ số liệu (quản trị: nhân viên; trưởng phòng: phòng mình + phòng xem thêm)
+const coachPeople = (u) => ledgerPeople(u).filter((x) => x.u !== u.u && !isAdmin(x));
+const coachCanSee = (u, who) => who === u.u || (!!who && coachPeople(u).some((x) => x.u === who));
+function coachPerson(who) {
+  const x = coach.load(who), p = users().find((y) => y.u === who);
+  return {
+    u: who, name: p?.name || who, dept: p?.dept || '', stats: statsOf(x),
+    wrong: x.answers.filter((a) => !a.ok && a.text).slice(-20).reverse().map((a) => ({ at: a.at, topic: TOPIC_NAME[a.t] || a.t, section: a.s, q: a.text, pick: a.pick, right: a.right })),
+    roles: x.roles.filter((r) => r.turns.some((t) => t.who === 'staff')).slice(-10).reverse().map(roleView),
+  };
+}
 
 // ---------- Tài sản công ty (máy tính, laptop, máy in, điện thoại…) ----------
 const assets = new Assets(P('assets'));
@@ -2082,6 +2258,28 @@ async function route(req, res) {
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
     return send(res, 404, { error: 'Không tìm thấy' });
+  }
+
+  // --- Luyện tập: kèm nhân viên mới (0.24.0) ---
+  if (p.startsWith('/api/coach')) {
+    const run = async (fn) => { try { return send(res, 200, await fn()); } catch (e) { if (!e.code || e.code >= 500) logErr('coach', e.message); return send(res, e.code && e.code >= 400 && e.code < 600 ? e.code : 500, { error: e.message }); } };
+    if (p === '/api/coach' && m === 'GET') return run(async () => ({ topics: coachTopics(u), scenarios: SCENARIOS.map(({ id, name, staffFirst }) => ({ id, name, staffFirst: !!staffFirst })), me: statsOf(coach.load(u.u)), team: coachPeople(u).length > 0, maxTurns: MAX_TURNS, topicNames: TOPIC_NAME }));
+    if (p === '/api/coach/quiz' && m === 'POST') { const b = await readJsonBody(req); return run(() => coachOnce(u, () => coachQuiz(u, String(b.topic || 'mix')))); }
+    if (p === '/api/coach/answer' && m === 'POST') { const b = await readJsonBody(req); return run(async () => coachAnswer(u, b)); }
+    if (p === '/api/coach/role/start' && m === 'POST') { const b = await readJsonBody(req); return run(() => coachOnce(u, () => coachRoleStart(u, String(b.scenario || '')))); }
+    if (p === '/api/coach/role/say' && m === 'POST') { const b = await readJsonBody(req); return run(() => coachOnce(u, () => coachRoleSay(u, b))); }
+    if (p === '/api/coach/role/end' && m === 'POST') { const b = await readJsonBody(req); return run(() => coachOnce(u, () => coachRoleEnd(u, b))); }
+    if (p === '/api/coach/people' && m === 'GET') {
+      const list = coachPeople(u);
+      if (!list.length) return send(res, 403, { error: 'Tài khoản này không xem kết quả của người khác' });
+      return send(res, 200, { people: list.map((x) => ({ u: x.u, name: x.name, dept: x.dept || '', roleName: ROLES[x.role] || '', active: x.active !== false, stats: statsOf(coach.load(x.u)) })) });
+    }
+    if (p === '/api/coach/person' && m === 'GET') {
+      const who = String(url.searchParams.get('u') || u.u);
+      if (!coachCanSee(u, who)) return send(res, 403, { error: 'Không được xem kết quả của người này' });
+      return send(res, 200, coachPerson(who));
+    }
+    return send(res, 404, { error: 'Không có' });
   }
 
   // --- Sổ số liệu: mình xem sổ mình; quản trị cao nhất xem tất cả; quản trị và trưởng bộ phận chỉ xem SỐ LIỆU (không xem ghi nhớ riêng) ---

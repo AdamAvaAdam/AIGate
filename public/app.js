@@ -101,7 +101,7 @@ function md(src) {
 
 // ---------- Màn hình ----------
 function show(id) {
-  for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger', '#v-assets', '#v-cust']) $(v).classList.toggle('hidden', v !== id);
+  for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger', '#v-assets', '#v-cust', '#v-coach']) $(v).classList.toggle('hidden', v !== id);
 }
 let setupMode = false;
 function authView(which) { for (const id of ['#f-auth', '#f-forgot', '#f-reset']) $(id).classList.toggle('hidden', id !== which); }
@@ -1169,7 +1169,7 @@ async function loadUsageAdmin() {
   const max = Math.max(1, ...days.map((d) => d[1]));
   $('#usage-days').innerHTML = days.map(([d, v]) => `<div style="height:${(v / max) * 100}%" data-t="${d.slice(8)}/${d.slice(5, 7)}: ${fmtVnd(v)}"></div>`).join('');
   $('#tbl-recent').innerHTML = '<tr><th>Lúc</th><th>Người</th><th>Mô hình</th><th>Token vào/ra</th><th>Chi phí</th></tr>' +
-    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : x.kind === 'spec' ? ' <span class="tag">tìm thông số mã mới</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
+    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : x.kind === 'spec' ? ' <span class="tag">tìm thông số mã mới</span>' : x.kind === 'coach' ? ' <span class="tag">luyện tập</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
 }
 
 $('#f-imgkey').addEventListener('submit', async (e) => {
@@ -1816,6 +1816,143 @@ $('#cu-move').onclick = async () => {
 };
 $('#btn-cust').onclick = () => { CU.u = ''; $('#cu-q').value = ''; $('#f-cust').hidden = true; show('#v-cust'); $('#v-main').classList.remove('open'); loadCust(); };
 $('#btn-cust-back').onclick = () => show('#v-main');
+
+// ---------- Luyện tập: kèm nhân viên mới (0.24.0) ----------
+const CO = { info: null, quiz: null, qi: 0, score: 0, role: null, busy: false };
+const coDate = (ms) => (ms ? new Date(ms).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—');
+function coTab(id) {
+  $$('#co-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.co === id));
+  for (const t of ['co-quiz', 'co-role', 'co-me', 'co-team']) $('#' + t).classList.toggle('hidden', t !== id);
+  if (id === 'co-me') coLoadMe();
+  if (id === 'co-team') coLoadTeam();
+}
+$$('#co-tabs button').forEach((b) => (b.onclick = () => coTab(b.dataset.co)));
+$('#btn-coach').onclick = async () => {
+  show('#v-coach'); $('#v-main').classList.remove('open');
+  try { CO.info = await api('/api/coach'); } catch (e) { return toast(e.message); }
+  $('#co-tabs [data-co="co-team"]').hidden = !CO.info.team;
+  $('#co-maxturns').textContent = CO.info.maxTurns;
+  $('#co-topics').innerHTML = CO.info.topics.map((t) => `<button type="button" class="btn co-topic" data-topic="${esc(t.id)}">${esc(t.name)}${t.id !== 'mix' ? ` <span class="muted">${t.count}</span>` : ''}</button>`).join('');
+  $$('#co-topics [data-topic]').forEach((b) => (b.onclick = () => coQuiz(b.dataset.topic)));
+  $('#co-scens').innerHTML = CO.info.scenarios.map((s) => `<button type="button" class="btn co-topic" data-sc="${esc(s.id)}">${esc(s.name)}</button>`).join('') + '<button type="button" class="btn co-topic" data-sc="">Ngẫu nhiên</button>';
+  $$('#co-scens [data-sc]').forEach((b) => (b.onclick = () => coRoleStart(b.dataset.sc)));
+  if (!CO.quiz) $('#co-q').innerHTML = `<p class="muted">${CO.info.me.total ? `Anh/chị đã làm ${CO.info.me.total} câu, đúng ${CO.info.me.pct}%.` : 'Chọn một phần ở trên để bắt đầu.'}</p>`;
+};
+$('#btn-coach-back').onclick = () => { show('#v-main'); loadUsage(); };
+
+// --- Thi thử ---
+async function coQuiz(topic) {
+  if (CO.busy) return;
+  CO.busy = true;
+  $('#co-q').innerHTML = '<p class="muted">⏳ Đang soạn đề từ kho kiến thức…</p>';
+  try { CO.quiz = await api('/api/coach/quiz', { body: { topic } }); CO.qi = 0; CO.score = 0; coShowQ(); }
+  catch (e) { $('#co-q').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  CO.busy = false;
+}
+function coShowQ() {
+  const z = CO.quiz, it = z.items[CO.qi];
+  $('#co-q').innerHTML = `<div class="co-qbox"><div class="muted">${esc(z.topicName)} · câu ${CO.qi + 1}/${z.items.length}${it.nguon ? ` · ${esc(it.nguon)}` : ''}</div>
+    <p class="co-question">${esc(it.q)}</p>
+    <div class="co-opts">${it.options.map((o, i) => `<button type="button" class="co-opt" data-i="${i}"><b>${'ABCD'[i]}.</b> ${esc(o)}</button>`).join('')}</div>
+    <div id="co-fb"></div></div>`;
+  $$('#co-q .co-opt').forEach((b) => (b.onclick = () => coPick(+b.dataset.i)));
+}
+async function coPick(i) {
+  if (CO.busy) return;
+  const z = CO.quiz, it = z.items[CO.qi];
+  CO.busy = true; $$('#co-q .co-opt').forEach((b) => (b.disabled = true));
+  let r;
+  try { r = await api('/api/coach/answer', { body: { quizId: z.quizId, id: it.id, pick: i } }); }
+  catch (e) { CO.busy = false; $$('#co-q .co-opt').forEach((b) => (b.disabled = false)); return toast(e.message); }
+  CO.busy = false;
+  $$('#co-q .co-opt').forEach((b) => { const k = +b.dataset.i; b.classList.toggle('right', k === r.a); b.classList.toggle('wrong', k === i && !r.ok); });
+  const last = CO.qi + 1 >= z.items.length;
+  $('#co-fb').innerHTML = `<div class="co-fb ${r.ok ? 'ok' : 'no'}"><b>${r.ok ? '✓ Đúng' : '✗ Chưa đúng'}</b>${r.why ? ` · ${esc(r.why)}` : ''}${r.quote ? `<blockquote>“${esc(r.quote)}”</blockquote>` : ''}${r.nguon ? `<div class="muted">Nguồn: ${esc(r.nguon)}</div>` : ''}</div>
+    ${last ? `<div class="co-done"><b>Kết quả lượt này: ${r.score}/${r.of} câu đúng.</b>${r.score < r.of ? ' Câu sai sẽ được hỏi lại ở lượt sau.' : ''}</div><button type="button" class="btn primary" id="co-again">Làm lượt mới</button>` : '<button type="button" class="btn primary" id="co-next">Câu tiếp →</button>'}`;
+  if (last) $('#co-again').onclick = () => coQuiz(z.topic); else $('#co-next').onclick = () => { CO.qi++; coShowQ(); };
+}
+
+// --- Tình huống ---
+async function coRoleStart(sc) {
+  if (CO.busy) return;
+  CO.busy = true;
+  $('#co-rp').innerHTML = '<p class="muted">⏳ Đang dựng tình huống…</p>';
+  try { CO.role = await api('/api/coach/role/start', { body: { scenario: sc } }); coShowRole(); }
+  catch (e) { $('#co-rp').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  CO.busy = false;
+}
+const coTurnHtml = (t) => `<div class="co-turn ${t.who === 'staff' ? 'me' : 'cust'}"><small>${t.who === 'staff' ? 'Anh/chị' : 'Khách'}</small><div>${esc(t.text)}</div></div>`;
+function coResultHtml(g, refs) {
+  if (!g) return '';
+  const ul = (a) => (a?.length ? `<ul>${a.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  return `<div class="co-result"><div class="co-score"><b>${g.score}</b>/10</div>${g.summary ? `<p>${esc(g.summary)}</p>` : ''}
+    ${g.good?.length ? `<h4>Làm tốt</h4>${ul(g.good)}` : ''}${g.fix?.length ? `<h4>Cần sửa</h4>${ul(g.fix)}` : ''}
+    ${g.wrong?.length ? `<h4>Nói chưa đúng tài liệu</h4><ul>${g.wrong.map((w) => `<li>${esc(w.noi)} → <b>${esc(w.dung)}</b><blockquote>“${esc(w.trich)}”</blockquote></li>`).join('')}</ul>` : ''}
+    ${g.check?.length ? `<h4>Cần kiểm tra lại (tài liệu chưa có)</h4>${ul(g.check)}` : ''}
+    ${g.sample ? `<h4>Câu trả lời mẫu</h4><p class="co-sample">${esc(g.sample)}</p>` : ''}
+    ${refs?.length ? `<p class="muted">Chấm theo: ${refs.map(esc).join(' · ')}</p>` : ''}</div>`;
+}
+function coShowRole() {
+  const r = CO.role, staffN = r.turns.filter((t) => t.who === 'staff').length;
+  $('#co-rp').innerHTML = `<div class="co-rpbox"><div class="co-rphead"><b>${esc(r.scenario.name)}</b>${r.product ? ` <span class="muted">· sản phẩm: ${esc(r.product)}</span>` : ''}</div>
+    <div class="co-log" id="co-log">${r.staffFirst && !r.turns.length ? '<p class="muted">Anh/chị gọi trước: mở lời chào hàng như đang gọi điện cho chủ cửa hàng.</p>' : ''}${r.turns.map(coTurnHtml).join('')}</div>
+    ${r.result ? coResultHtml(r.result, r.refs) : `${r.done ? '<p class="muted">Cuộc nói chuyện đã kết thúc.</p>' : `<form id="co-say" class="co-say"><textarea name="t" rows="2" placeholder="Anh/chị trả lời khách…" maxlength="1500"></textarea><button class="btn primary">Gửi</button></form><p class="muted">Còn ${Math.max(0, r.maxTurns - staffN)} lượt trả lời.</p>`}
+    <div class="row"><button type="button" class="btn${r.done ? ' primary' : ''}" id="co-end"${staffN ? '' : ' disabled'}>Kết thúc và chấm bài</button></div>`}
+    ${r.result ? '<div class="row"><button type="button" class="btn primary" id="co-rp-again">Tập tình huống khác</button></div>' : ''}</div>`;
+  const log = $('#co-log'); log.scrollTop = log.scrollHeight;
+  const f = $('#co-say');
+  if (f) {
+    f.t.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); f.requestSubmit(); } };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const t = f.t.value.trim(); if (!t || CO.busy) return;
+      CO.busy = true; f.querySelector('button').disabled = true;
+      $('#co-log').insertAdjacentHTML('beforeend', coTurnHtml({ who: 'staff', text: t }) + '<p class="muted" id="co-wait">⏳ Khách đang trả lời…</p>');
+      try {
+        const x = await api('/api/coach/role/say', { body: { roleId: r.id, text: t } });
+        r.turns.push({ who: 'staff', text: t }); if (x.reply) r.turns.push({ who: 'cust', text: x.reply }); r.done = x.done;
+      } catch (err) { toast(err.message); }
+      CO.busy = false; coShowRole();
+      if (!r.done) $('#co-say')?.t.focus();
+    };
+    f.t.focus();
+  }
+  const end = $('#co-end');
+  if (end) end.onclick = async () => {
+    if (CO.busy) return;
+    CO.busy = true; end.disabled = true; end.textContent = '⏳ Đang chấm…';
+    try { CO.role = await api('/api/coach/role/end', { body: { roleId: r.id } }); } catch (err) { toast(err.message); }
+    CO.busy = false; coShowRole();
+  };
+  const again = $('#co-rp-again'); if (again) again.onclick = () => { CO.role = null; $('#co-rp').innerHTML = ''; $('#co-scens').scrollIntoView({ behavior: 'smooth' }); };
+}
+
+// --- Kết quả ---
+function coStatsHtml(p, self) {
+  const s = p.stats, names = CO.info?.topicNames || {};
+  const topics = Object.entries(s.byTopic || {});
+  return `<div class="lg-sum co-sum"><div><small>Câu đã làm</small><b>${s.total}</b></div><div><small>Trả lời đúng</small><b>${s.pct ?? '—'}${s.pct !== null ? '%' : ''}</b></div><div><small>Tình huống đã chấm</small><b>${s.roles}${s.roleAvg !== null ? ` <span class="muted">· TB ${s.roleAvg}/10</span>` : ''}</b></div><div><small>Luyện 7 ngày qua</small><b>${s.week}</b></div></div>
+    ${topics.length ? `<h4>Theo phần</h4><ul class="co-bars">${topics.map(([k, v]) => `<li><span>${esc(names[k] || k)}</span><i><em style="width:${v.pct}%"></em></i><b>${v.pct}%</b><small class="muted">${v.ok}/${v.n}</small></li>`).join('')}</ul>` : ''}
+    ${s.weak?.length ? `<h4>Phần ${self ? 'anh/chị' : 'còn'} cần ôn thêm</h4><ul>${s.weak.map((w) => `<li>${esc(w.section)} <span class="muted">· sai ${w.wrong}/${w.n} đoạn</span></li>`).join('')}</ul>` : s.total ? '<p class="muted">Chưa thấy phần nào yếu rõ.</p>' : ''}
+    ${p.wrong?.length ? `<h4>Câu trả lời sai gần đây</h4><ul class="co-wrong">${p.wrong.map((w) => `<li><div>${esc(w.q)}</div><div class="muted">Chọn: ${esc(w.pick)} · Đúng: <b>${esc(w.right)}</b> · ${esc(w.section || w.topic)} · ${coDate(w.at)}</div></li>`).join('')}</ul>` : ''}
+    ${p.roles?.length ? `<h4>Tình huống đã tập</h4>${p.roles.map((r) => `<details class="co-rdet"><summary>${esc(r.scenario.name)} · ${coDate(r.at)} · ${r.result ? `<b>${r.result.score}/10</b>` : 'chưa chấm'}</summary><div class="co-log">${r.turns.map(coTurnHtml).join('')}</div>${coResultHtml(r.result, r.refs)}</details>`).join('')}` : ''}`;
+}
+async function coLoadMe() {
+  $('#co-me').innerHTML = '<p class="muted">Đang tải…</p>';
+  try { const p = await api('/api/coach/person'); $('#co-me').innerHTML = `<h2>Kết quả của tôi</h2>${p.stats.total || p.roles.length ? coStatsHtml(p, true) : '<p class="muted">Chưa luyện lần nào. Làm thử một lượt Thi thử nhé.</p>'}`; }
+  catch (e) { $('#co-me').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+async function coLoadTeam() {
+  $('#co-person').innerHTML = '';
+  let r; try { r = await api('/api/coach/people'); } catch (e) { return toast(e.message); }
+  const list = r.people.sort((a, b) => (b.stats.lastAt || 0) - (a.stats.lastAt || 0));
+  $('#co-people').innerHTML = '<tr><th>Nhân viên</th><th>Câu đã làm</th><th>% đúng</th><th>Tình huống</th><th>Phần còn yếu</th><th>7 ngày qua</th><th>Lần cuối</th></tr>' +
+    list.map((x) => `<tr class="co-prow" data-u="${esc(x.u)}"><td><b>${esc(x.name || x.u)}</b>${x.dept ? ` <span class="muted">· ${esc(x.dept)}</span>` : ''}${x.active ? '' : ' <span class="tag">đã khóa</span>'}</td><td>${x.stats.total}</td><td>${x.stats.pct ?? '—'}${x.stats.pct !== null ? '%' : ''}</td><td>${x.stats.roles}${x.stats.roleAvg !== null ? ` · TB ${x.stats.roleAvg}/10` : ''}</td><td>${x.stats.weak.slice(0, 2).map((w) => esc(w.section)).join('; ') || '—'}</td><td>${x.stats.week}</td><td>${coDate(x.stats.lastAt)}</td></tr>`).join('');
+  $$('#co-people .co-prow').forEach((tr) => (tr.onclick = async () => {
+    $$('#co-people .co-prow').forEach((y) => y.classList.toggle('on', y === tr));
+    try { const p = await api('/api/coach/person?u=' + encodeURIComponent(tr.dataset.u)); $('#co-person').innerHTML = `<h3>${esc(p.name)}${p.dept ? ` <span class="muted">· ${esc(p.dept)}</span>` : ''}</h3>${coStatsHtml(p, false)}`; $('#co-person').scrollIntoView({ behavior: 'smooth' }); }
+    catch (e) { toast(e.message); }
+  }));
+}
 
 $$('[data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()));
 

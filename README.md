@@ -86,6 +86,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Kèm nhân viên mới: Luyện tập (0.24.0)
+- Nút **Luyện tập** ở thanh trên. Ba phần: **Thi thử**, **Tình huống**, **Kết quả của tôi**; quản trị và trưởng phòng có thêm **Nhân viên**.
+- **Thi thử**: 5 câu trắc nghiệm theo phần (Sản phẩm và thông số, Chính sách và quy trình, Kỹ năng bán buôn, Về công ty, Trộn tất cả). Đề soạn từ kho kiến thức người đó được xem (đúng phạm vi phòng ban), bỏ dòng có số điện thoại và dòng thông số còn ⚠ chưa chắc. Mỗi câu phải kèm câu trích nguyên văn có trong tài liệu và đáp án phải bám chữ trong tài liệu, không đạt thì loại (AI không bịa được đề). Chọn xong thấy ngay đúng/sai, giải thích và câu trích. Câu sai được hỏi lại ở lượt sau.
+- **Bảng giá**: người được xem giá có thêm phần thi giá, soạn thẳng từ bảng giá đã đẩy lên, không gọi AI.
+- **Tình huống**: AI đóng vai khách (hỏi thông số, ép giá, so đối thủ, xin nợ thêm, nhân viên gọi chào hàng, khiếu nại), tối đa 6 lượt; xong thì chấm điểm 0–10 theo tài liệu: làm tốt, cần sửa, chỗ nói sai (kèm trích tài liệu, chỗ trích không có thật bị bỏ), điều cần kiểm tra lại, câu mẫu.
+- **Chi phí**: dùng mô hình nhanh, sổ chi phí ghi "luyện tập". Câu hỏi đã soạn được lưu theo đoạn tài liệu và dùng lại cho người sau, nên đề lặp lại gần như không tốn tiền. Theo hạn mức chu kỳ và ngân sách tháng như hỏi đáp.
+- **Ai xem kết quả**: giống Sổ số liệu: quản trị xem mọi người, trưởng phòng xem phòng mình và phòng được giao, nhân viên chỉ xem của mình. Xóa tài khoản thì kết quả luyện tập dời vào archive.
+- Kiểm thử: `node test/coach.mjs`.
+
 ## Sổ tay khách hàng, nói thay gõ (0.23.0)
 - **Sổ tay khách hàng** (nút *Sổ tay khách* ở thanh bên): mỗi người một sổ ghi về khách quen: khu vực, người liên hệ, hay lấy hàng gì, giá đã báo, thanh toán/công nợ quen, lưu ý, kèm nhật ký có ngày. Kể với AI về khách thì AI tự ghi (`ghi_khach`); hỏi về khách thì AI đọc sổ (`tra_khach`), khách được nhắc tên trong câu hỏi thì thẻ khách đưa sẵn vào lời dặn. Giá trong sổ AI luôn nói là giá đã báo trước đây, kèm ngày. "Bình Minh" khớp với "Điện máy Bình Minh".
 - Quyền: nhân viên chỉ xem, sửa sổ của mình. Quản trị và quản trị cao nhất xem sổ của mọi người (chỉ đọc) và **chuyển sổ** người nghỉ sang người thay (cả sổ của tài khoản đã xóa, nằm trong lưu trữ). Khách trùng tên thì gộp: mục còn trống lấy từ sổ cũ, mục khác nhau giữ cả hai, nhật ký gộp theo ngày. Sổ cũ trống sau khi chuyển.
