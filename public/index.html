@@ -163,6 +163,7 @@
         <button data-tab="t-usage">Chi phí</button>
         <button data-tab="t-sys">Hệ thống</button>
         <button data-tab="t-kb">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
+        <button data-tab="t-stock">Hàng tồn <span id="st-badge" class="badge" hidden></span></button>
         <button data-tab="t-zalo">Zalo trực</button>
       </div>
     </header>
@@ -321,6 +322,36 @@
         <div class="row"><select id="kb-doc-scope" style="width:auto"></select><label class="btn" style="flex-direction:row;cursor:pointer">Chọn tài liệu…<input type="file" id="kb-doc" multiple hidden accept=".docx,.xlsx,.csv,.txt,.md"></label><span class="muted" id="kb-doc-out"></span></div>
         <table class="tbl" id="kb-docs"></table>
         </div>
+      </div>
+      <div id="t-stock" class="tab card hidden">
+        <h2>Hàng tồn</h2>
+        <p class="muted">AI trả lời "còn hàng không, tồn bao nhiêu" theo bảng tồn mới nhất ở đây, luôn kèm giờ cập nhật. Máy chủ công ty có tường lửa nên AIGate không đọc thẳng Warehouse: bảng tính bán hàng tự gửi tab Hàng tồn lên, hoặc anh tải tệp xuất từ Bravo / Warehouse.</p>
+        <div id="st-state" class="muted"></div>
+        <div class="row"><label class="btn" style="flex-direction:row;cursor:pointer">Tải tệp tồn kho (Excel / CSV)…<input type="file" id="st-file" hidden accept=".xlsx,.xlsm,.csv,.tsv,.txt"></label><span class="muted" id="st-file-out"></span></div>
+        <div class="owner-only" id="st-push-sec">
+          <h2>Bảng tính tự gửi bảng tồn</h2>
+          <p class="muted" id="st-push-state"></p>
+          <div class="row"><button class="btn" id="st-push">Tạo mã gửi và đoạn mã cho bảng tính</button></div>
+          <div id="st-script-box" hidden>
+            <p class="muted">Mở bảng tính có tab <b>Hàng tồn</b> → <b>Tiện ích mở rộng → Apps Script</b> → xóa nội dung sẵn có, dán đoạn dưới vào, bấm <b>Lưu</b>. Chọn hàm <b>caiLich</b> rồi bấm <b>Chạy</b>, đồng ý cấp quyền khi Google hỏi. Từ đó bảng tự gửi 15 phút một lần. Đoạn mã có mã gửi riêng: đừng gửi cho ai; tạo mã mới thì mã cũ hết hiệu lực.</p>
+            <textarea id="st-script" rows="8" readonly style="font-family:monospace;font-size:12px"></textarea>
+            <div class="row"><button class="btn primary" id="st-copy">Chép đoạn mã</button></div>
+          </div>
+          <h2>Tự tìm thông số mã mới</h2>
+          <form id="f-st-cfg" class="row">
+            <label>Tự tìm <select name="autoSpec"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
+            <label>Tối đa mỗi ngày <input name="specPerDay" type="number" min="0" max="100" style="width:80px"> mã</label>
+            <label>Báo số cũ sau <input name="staleHours" type="number" min="1" max="720" style="width:80px"> giờ</label>
+            <button class="btn">Lưu</button>
+          </form>
+        </div>
+        <h2>Mã mới chưa có trong danh mục</h2>
+        <p class="muted" id="st-spec-state"></p>
+        <div class="row" id="st-resume-row" hidden><button class="btn" id="st-resume">Tìm thông số cho các mã đang tạm dừng</button></div>
+        <div id="st-specs" class="kb-list"></div>
+        <h2>Xem bảng tồn</h2>
+        <div class="row"><input id="st-q" placeholder="Gõ mã hoặc tên hàng…"></div>
+        <div class="tblwrap"><table class="tbl" id="st-items"></table></div>
       </div>
       <div id="t-zalo" class="tab card hidden">
         <h2>Bản trực Zalo AI</h2>

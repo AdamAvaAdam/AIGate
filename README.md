@@ -85,3 +85,17 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Giữ chi phí: ngân sách tháng đã dùng trên 90%, hoặc người hỏi đã dùng trên 80% hạn mức chu kỳ, thì không tự lên mô hình kỹ. Tắt hẳn ở Quản trị → Cài đặt → "Tự lên mô hình kỹ khi câu khó". Nút "Phân tích kỹ" vẫn dành cho người được bật.
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
+
+## Hàng tồn và thông số mã mới (0.18.0)
+
+AI trả lời "còn hàng không, tồn bao nhiêu" theo bảng tồn mới nhất (công cụ `tra_ton_kho`), luôn kèm giờ cập nhật; bảng để quá lâu (mặc định 24 giờ) thì AI nói rõ số có thể đã cũ. Bảng tồn không có giá.
+
+Máy chủ công ty có tường lửa nên AIGate không gọi thẳng Warehouse/Bravo. Có hai đường, dùng song song được:
+
+- **Bảng tính tự gửi:** Quản trị → Hàng tồn → "Tạo mã gửi và đoạn mã cho bảng tính" (chỉ quản trị cao nhất). Dán đoạn Apps Script vào bảng tính có tab `Hàng tồn` (Tiện ích mở rộng → Apps Script), chạy hàm `caiLich` một lần và cấp quyền. Bảng tự gửi 15 phút một lần tới `/api/stock/push` bằng mã gửi riêng (máy chủ chỉ giữ mã đã băm, sai nhiều lần bị khóa như mã sao lưu). Không phải chia sẻ công khai bảng tính, AIGate không giữ khóa Google nào. Gửi trùng nội dung thì chỉ ghi giờ kiểm tra.
+- **Tải tệp:** Quản trị → Hàng tồn → "Tải tệp tồn kho" (Excel/CSV xuất từ Bravo/Warehouse). Nhận bố cục có dòng tiêu đề ("Mã hàng", "Tên hàng", "ĐVT", "Kho", "Tồn cuối"/"Số lượng tồn"…; nhiều kho thì cộng theo mã) hoặc bố cục tab Hàng tồn (A mã, B tên, C ĐVT, D tồn, dòng nhóm có A trống). Ô tồn ghi "Có" nghĩa là còn nhiều hàng.
+
+Mã có trong bảng tồn mà kho kiến thức (tài liệu gốc như danh mục sản phẩm + điều đã duyệt) chưa có thì AI tự tìm thông số trên mạng bằng mô hình thường + tìm kiếm web: ưu tiên trang hãng, bỏ mọi chữ giá/khuyến mãi, chỉ giữ link nguồn thật sự có trong kết quả tìm kiếm. Kết quả **chờ duyệt**: trong lúc đó AI vẫn dùng được nhưng luôn kèm nhãn "chưa duyệt"; quản trị sửa câu chữ rồi bấm Duyệt thì vào kho kiến thức chung (chặn nếu còn chữ giống giá). Mỗi 2 phút tìm một mã, tối đa 15 mã/ngày (đổi được), dừng khi ngân sách tháng đã dùng 90%. Chi phí ghi trong sổ chi phí là "Tự tìm thông số mã mới" (khoảng 1.000đ/mã). Một lần gửi mà ra hơn 30 mã mới (thường do chưa nạp danh mục) thì tạm dừng, nạp danh mục xong các mã đã có tự bỏ, hoặc bấm "Tìm thông số cho các mã đang tạm dừng".
+
+Dữ liệu ở `DATA_DIR/stock/` (`current.json`, `history.jsonl`, `specs.json`, `config.json`).
+Kiểm thử: `node test/stock.mjs`.

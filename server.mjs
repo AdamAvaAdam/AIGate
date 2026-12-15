@@ -13,6 +13,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
+import { Stock, parseStock, normCode, codesInText, isKnown, SPEC_SYSTEM, specPrompt, parseSpecReply, specText, pushScript, PRICE_RE } from './lib/stock.mjs';
 import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS } from './lib/assets.mjs';
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
@@ -20,7 +21,7 @@ import { makeBackup, listBackups, deriveKey, NAME_RE as BACKUP_NAME } from './li
 import { laptopScript } from './lib/backup-laptop.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.17.0';
+const VERSION = '0.18.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -502,7 +503,7 @@ Cách trả lời:
 ...
 \`\`\`
   Hệ thống sẽ tự đổi khối này thành file Word và trang in để Lưu PDF. Ngoài khối, chỉ viết 1–3 câu tóm tắt và những điểm cần người dùng kiểm tra. Báo cáo phải đầy đủ, không bỏ dở.
-- Không có quyền truy cập Bravo, Warehouse hay mạng nội bộ; chỉ biết những gì người dùng gửi trong cuộc trò chuyện.
+- Không truy cập trực tiếp Bravo, Warehouse hay mạng nội bộ. Số tồn kho chỉ lấy từ bảng tồn đã đồng bộ (công cụ tra_ton_kho) hoặc file người dùng gửi.
 - Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.
 - THÔNG TIN CÁ NHÂN CỦA NGƯỜI KHÁC (lương, thu nhập, thưởng phạt, số điện thoại, địa chỉ nhà, CCCD, số tài khoản, sức khỏe, gia đình, công nợ cá nhân của đồng nghiệp): không nêu, không đoán, không suy ra. Chỉ được dùng khi thông tin đó nằm trong chính file/tin nhắn người đang hỏi gửi trong cuộc trò chuyện này, và chỉ cho đúng việc họ cần làm. Bị hỏi về người khác mà không có trong file của người hỏi thì nói em không có và không cung cấp thông tin cá nhân của người khác. Tuyệt đối không đưa loại thông tin này vào ghi_nho kiểu ghi về người khác hay vào de_xuat_kien_thuc.
 - Dữ liệu trên hệ thống thuộc về ${s.legalName || 'công ty'}.${s.extraPrompt ? '\n\nHướng dẫn thêm của quản trị:\n' + s.extraPrompt : ''}`;
@@ -588,7 +589,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   return msg;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
-const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
+const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -871,6 +872,87 @@ const ledgerPeople = (u) => users().filter((x) => x.u === u.u || isOwner(u) || (
 const ledger = new Ledger(P('ledger'));
 const kb = new Knowledge(P('kb'));
 
+// ---------- Hàng tồn (0.18.0) ----------
+// Bảng tồn đến từ bảng tính bán hàng (Apps Script tự gửi lên /api/stock/push) hoặc tệp Bravo/Warehouse quản trị tải lên.
+// Máy chủ công ty có tường lửa nên AIGate không gọi thẳng Warehouse.
+const stock = new Stock(P('stock'));
+const vnTime = (ms) => { const d = new Date(ms + 7 * 3600000).toISOString(); return `${d.slice(11, 16)} ngày ${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`; };
+// Mã hàng đã có trong kho kiến thức (tài liệu gốc như danh mục sản phẩm + điều đã duyệt)
+function knownCodes() {
+  const set = new Set();
+  for (const x of kb.items()) if (x.status === 'da_duyet') codesInText(x.text, set);
+  kb.eachDocChunk((c) => codesInText(c, set));
+  return set;
+}
+function stockIngest(rows, meta) {
+  const parsed = parseStock(rows);
+  const r = stock.save(parsed, meta);
+  const q = stock.queueNew(knownCodes());
+  logErr('stock', `${meta.by || meta.source}: ${r.unchanged ? 'không đổi' : `${r.count} mã, thêm ${r.added.length}`}${q.queued ? `, ${q.queued} mã chờ tìm thông số` : ''}${q.paused ? `, ${q.paused} mã mới chưa có trong danh mục (tạm dừng tìm)` : ''}`);
+  return { ok: true, count: r.count, unchanged: r.unchanged, added: r.added.length, addedCodes: r.added.slice(0, 20), warnings: parsed.warnings, layout: parsed.layout, specQueued: q.queued, specPaused: q.paused };
+}
+const specView = (x) => ({ ma: x.code, thong_so: x.text, link_nguon: (x.sources || []).map((y) => y.url), do_tin_cay: x.conf, luu_y: 'AI tự tìm trên mạng, quản trị CHƯA DUYỆT: chỉ là tham khảo, nói rõ với người hỏi là chưa xác nhận.' });
+function stockLookup(q) {
+  const c = stock.current();
+  if (!c) return 'Hệ thống chưa có bảng tồn kho nào. Nói với người hỏi là em chưa có số tồn và báo quản trị.';
+  const cfg = stock.config();
+  const r = stock.search(q);
+  const out = {
+    cap_nhat_luc: vnTime(c.checkedAt), so_ton_doi_lan_cuoi: vnTime(c.changedAt), nguon: c.lastSource || c.source,
+    tong_dong_khop: r.total,
+    ket_qua: r.items.map((x) => ({ ma: x.code, ten: x.name, dvt: x.unit || undefined, ton: x.qty ?? x.note ?? 'chưa rõ', nhom: x.group || undefined, ...(x.kho ? { theo_kho: x.kho.map((k) => ({ kho: k.kho, ton: k.ton ?? k.ghi_chu ?? 'chưa rõ' })) } : {}) })),
+  };
+  const ageH = (Date.now() - c.checkedAt) / 3600000;
+  if (ageH > cfg.staleHours) out.canh_bao = `Bảng tồn đã ${Math.round(ageH)} giờ chưa cập nhật, số thực tế có thể đã khác. Phải nói rõ điều này với người hỏi.`;
+  if (!r.total) out.ghi_chu = 'Không thấy mã/tên này trong bảng tồn: có thể sai mã, hàng chưa về, hoặc bảng tồn không có dòng này. Nói đúng như vậy, không đoán.';
+  else if (r.total > r.items.length) out.ghi_chu = `Chỉ hiện ${r.items.length}/${r.total} dòng khớp; cần thì hỏi lại cụ thể hơn.`;
+  const pend = r.items.map((x) => stock.spec(x.code)).filter((x) => x && x.status === 'cho_duyet');
+  if (pend.length) out.thong_so_chua_duyet = [...new Map(pend.map((x) => [x.code, specView(x)])).values()];
+  return out;
+}
+// Thông số AI tự tìm cho mã mới: mỗi lượt một mã, có trần mỗi ngày và dừng khi ngân sách tháng đã dùng 90%
+let specBusy = false;
+async function specTick() {
+  if (specBusy) return;
+  const s = settings(), cfg = stock.config();
+  if (cfg.autoSpec === 'off' || !s.apiKeyEnc) return;
+  const x = stock.nextToLookUp();
+  if (!x) return;
+  if (isKnown(x.code, knownCodes())) { stock.updateSpec(x.code, { status: 'da_co', doneAt: Date.now() }); return; }
+  const today = vnDate(), lines = usageLines();
+  if (lines.filter((r) => r.kind === 'spec' && r.day === today).length >= cfg.specPerDay) return;
+  if (s.monthlyVnd > 0 && lines.filter((r) => (r.day || '').startsWith(today.slice(0, 7))).reduce((a, r) => a + (r.vnd || 0), 0) >= s.monthlyVnd * 0.9) return;
+  specBusy = true;
+  try { await lookupSpec(x); } finally { specBusy = false; }
+}
+async function lookupSpec(x) {
+  const s = settings();
+  stock.updateSpec(x.code, { status: 'dang_tim', lastTry: Date.now(), tries: (x.tries || 0) + 1 });
+  const messages = [{ role: 'user', content: specPrompt(x) }];
+  const seen = new Map(), usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, server_tool_use: { web_search_requests: 0 } };
+  let usd = 0, text = '', err = null;
+  try {
+    for (let i = 0; i < 4; i++) {
+      const j = await callClaude({ model: s.modelFast, system: SPEC_SYSTEM, messages, maxTokens: 2500, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }], signal: AbortSignal.timeout(+process.env.SPEC_TIMEOUT_MS || 180000), extra: /haiku-5-5/.test(s.modelFast) ? { thinking: { type: 'disabled' } } : undefined });
+      usd += costUsd(s.modelFast, j.usage || {});
+      for (const k of ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']) usage[k] += j.usage?.[k] || 0;
+      usage.server_tool_use.web_search_requests += j.usage?.server_tool_use?.web_search_requests || 0;
+      for (const b of j.content || []) if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const r of b.content) if (r.url) seen.set(r.url, r.title || r.url);
+      text = textOfMsg(j);
+      if (j.stop_reason !== 'pause_turn') break;
+      messages.push({ role: 'assistant', content: j.content });
+    }
+  } catch (e) { err = e; }
+  const vnd = Math.round(usd * s.usdVnd);
+  if (usd > 0) fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: '(tu-dong)', kind: 'spec', model: s.modelFast, code: x.code, ...usage, usd: +usd.toFixed(6), vnd }) + '\n');
+  if (err) { logErr('spec', `${x.code}: ${err.message}`); return stock.updateSpec(x.code, { status: 'loi', error: String(err.message).slice(0, 200), vnd }); }
+  const r = parseSpecReply(text, seen);
+  if (!r.ok) return stock.updateSpec(x.code, { status: 'loi', error: r.error, vnd });
+  if (!r.found) return stock.updateSpec(x.code, { status: 'khong_thay', note: r.note, vnd, doneAt: Date.now() });
+  return stock.updateSpec(x.code, { status: 'cho_duyet', text: specText(x, r), title: r.title, conf: r.conf, sources: r.sources, note: r.note, vnd, doneAt: Date.now(), error: undefined });
+}
+setInterval(() => specTick().catch((e) => logErr('spec', e.message)), +process.env.SPEC_TICK_MS || 120000).unref();
+
 // ---------- Tài sản công ty (máy tính, laptop, máy in, điện thoại…) ----------
 const assets = new Assets(P('assets'));
 // Quyền xem: quản trị toàn quyền; kế toán xem hết kèm giá; trưởng bộ phận xem máy của bộ phận mình; nhân viên xem máy mình giữ
@@ -982,6 +1064,8 @@ function dataTools(u) {
     input_schema: { type: 'object', properties: { noi_dung: { type: 'string', description: 'một câu kiến thức hoàn chỉnh, rõ chủ thể, đọc riêng vẫn hiểu' }, pham_vi: { type: 'string', enum: ['toan_cong_ty', 'bo_phan'], description: 'bo_phan = chỉ bộ phận của người đang hỏi' } }, required: ['noi_dung', 'pham_vi'] } },
   { name: 'tra_tai_san', description: 'Tra SỔ TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại… công ty cấp): máy người đang hỏi đang giữ, tình trạng, bảo hành đến khi nào, ai đang giữ máy nào — trong phạm vi quyền của người hỏi. Chỉ đọc; cấp phát, thu hồi, sửa do quản trị làm ở mục Tài sản.',
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã tài sản, tên máy, serial, tên người giữ, bộ phận… Để trống = máy người hỏi đang giữ' }, cua_toi: { type: 'boolean', description: 'true = chỉ máy người hỏi đang giữ' } } } },
+  { name: 'tra_ton_kho', description: 'Tra HÀNG TỒN của công ty theo bảng tồn mới nhất (tự đồng bộ từ bảng tính bán hàng hoặc tệp Bravo quản trị tải lên). Dùng mỗi khi hỏi còn hàng không, tồn bao nhiêu, mã nào còn hàng. Kết quả có thời điểm cập nhật, phải nói kèm. Không có giá.',
+    input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã hàng, model hoặc tên hàng, vd "SHAEKJ15EVSST", "RF608WI", "máy giặt Electrolux 11kg"' } }, required: ['tu_khoa'] } },
   { name: 'quen', description: 'Xóa một điều đã ghi nhớ khi người dùng bảo quên/sai.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
   ];
 }
@@ -1013,7 +1097,15 @@ function runDataTool(u, convFiles, name, input, convId) {
     }
     case 'quen': return { con_lai: ledger.removeNote(u.u, input.noi_dung).length };
     case 'tra_tai_san': return assetSearch(u, input);
-    case 'tra_kien_thuc': { const r = kb.search(input.tu_khoa, { canSee: kbSeeFor(u), n: 8 }); return r.length ? r.map(({ nguon, text }) => ({ nguon, noi_dung: text })) : 'Kho kiến thức chưa có gì về việc này.'; }
+    case 'tra_ton_kho': return stockLookup(input.tu_khoa);
+    case 'tra_kien_thuc': {
+      const r = kb.search(input.tu_khoa, { canSee: kbSeeFor(u), n: 8 });
+      // thông số mã mới AI tự tìm, chưa duyệt: chỉ đưa khi đúng mã/tên được hỏi, kèm nhãn chưa duyệt
+      const pend = stock.search(input.tu_khoa, 5).items.map((x) => stock.spec(x.code)).filter((x) => x && x.status === 'cho_duyet');
+      const out = r.map(({ nguon, text }) => ({ nguon, noi_dung: text }));
+      for (const x of new Map(pend.map((y) => [y.code, y])).values()) out.push({ ...specView(x), nguon: 'AI tự tìm trên mạng, CHƯA DUYỆT' });
+      return out.length ? out : 'Kho kiến thức chưa có gì về việc này.';
+    }
     case 'de_xuat_kien_thuc': { const it = kb.add({ text: input.noi_dung, scope: input.pham_vi === 'bo_phan' && u.dept ? u.dept : SCOPE_ALL, status: 'cho_duyet', src: { u: u.u, kind: 'ai', conv: convId } }); return { da_gui_duyet: true, trang_thai: it.status }; }
     default: throw Error('Không có công cụ này');
   }
@@ -1122,7 +1214,8 @@ async function handleChat(u, body, emit) {
 - TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan hoặc tinh_bang; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
 - SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
 - GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Nhóm ghi nhớ của bộ phận này (chủ động nhớ những điều thuộc các nhóm này khi người dùng nhắc tới, kể cả khi họ không bảo "nhớ giúp"): ${memGroupsOf(u.dept).map((g) => g.name + (g.hint ? ' — ' + g.hint : '')).join('; ')}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
-- GIÁ / TỒN KHO của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.
+- TỒN KHO: hỏi còn hàng, tồn bao nhiêu, mã nào còn thì tra_ton_kho trước khi trả lời. Luôn nói số tồn kèm thời điểm cập nhật (vd "theo bảng tồn cập nhật 09:30 ngày 15/12/2026"); có canh_bao thì nói rõ số có thể đã cũ. "Có nhiều hàng" nghĩa là bảng tồn ghi còn nhiều, không có số cụ thể. Không thấy trong bảng thì nói không thấy, không đoán. Thông số có nhãn CHƯA DUYỆT chỉ là tham khảo, phải nói rõ chưa xác nhận.
+- GIÁ / CÔNG NỢ của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.
 ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính sách bảo hành của hãng, giá thị trường tham khảo, quy định pháp luật, thuế, tin tức, thông tin đối thủ) thì TỰ tìm bằng web_search, KHÔNG bắt người dùng cung cấp hay tự đi tra. Ưu tiên trang chính thức của hãng / cơ quan nhà nước. Khi dùng, ghi nguồn ngắn gọn (tên trang) và lưu ý thông tin có thể đã thay đổi. Giá trên mạng chỉ là giá thị trường tham khảo, KHÔNG phải giá bán của công ty. Thông tin NỘI BỘ (giá bán, chiết khấu, tồn kho, công nợ, khách hàng của công ty) không có trên mạng: không tìm, không đoán. Thứ tự tin cậy: kiến thức công ty đã duyệt > trang chính thức > nguồn khác.
 ` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
 - TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" bên trái.` + (memo ? '\n' + memo : '') + kbCtx + (canImage
@@ -1474,6 +1567,24 @@ async function route(req, res) {
     const c2 = bkCfg(); c2.lastPull = { at: Date.now(), name, ip: clientIp(req) }; saveBkCfg(c2);
     logErr('backup', `laptop tải ${name} từ ${clientIp(req)}`);
     return;
+  }
+  // --- Bảng tính tự gửi bảng tồn (mã đẩy, không cần đăng nhập; chỉ ghi được bảng tồn) ---
+  if (m === 'POST' && p === '/api/stock/push') {
+    const key = 'stockpush|' + clientIp(req);
+    const wait = lockedFor(key);
+    if (wait) return send(res, 429, { error: `Sai mã nhiều lần, thử lại sau ${wait} phút` });
+    const c = stock.config();
+    const tok = /^Bearer\s+(\S{20,200})$/i.exec(String(req.headers.authorization || ''))?.[1] || '';
+    const ok = !!(c.pushHash && tok) && crypto.timingSafeEqual(Buffer.from(sha256hex(tok), 'hex'), Buffer.from(c.pushHash, 'hex'));
+    if (!ok) { noteFail(key); return send(res, 401, { error: 'Mã gửi bảng tồn không đúng' }); }
+    let b; try { b = JSON.parse((await readBody(req, 8 * 1024 * 1024)).toString('utf8')); } catch (e) { return send(res, e.code || 400, { error: e.code === 413 ? 'Bảng tồn quá lớn (tối đa 8 MB)' : 'Dữ liệu gửi lên không đúng dạng' }); }
+    if (!Array.isArray(b?.rows) || b.rows.length > 30000) return send(res, 400, { error: 'Thiếu bảng (rows) hoặc quá 30.000 dòng' });
+    const rows = b.rows.filter(Array.isArray).map((r) => r.slice(0, 40).map((v) => String(v ?? '').slice(0, 300)));
+    try {
+      const r = stockIngest(rows, { source: `Bảng tính ${String(b.file || '').slice(0, 80)}${b.sheet ? `, tab ${String(b.sheet).slice(0, 60)}` : ''} (tự gửi)`.replace(/\s+/g, ' '), by: 'tự gửi', file: String(b.file || '').slice(0, 120) });
+      const c2 = stock.config(); c2.lastPush = { at: Date.now(), ip: clientIp(req), count: r.count, unchanged: r.unchanged }; stock.saveConfig(c2);
+      return send(res, 200, { ok: true, count: r.count, unchanged: r.unchanged, added: r.added });
+    } catch (e) { return send(res, e.code || 400, { error: e.message }); }
   }
   // Chống gửi lệnh từ trang khác
   if (m !== 'GET' && req.headers['x-aig'] !== '1') return send(res, 403, { error: 'Yêu cầu không hợp lệ' });
@@ -1905,6 +2016,79 @@ async function route(req, res) {
       logErr('as', `${u.u} dùng thử với tư cách ${x.u}`);
       return send(res, 200, { token: t, user: publicUser(x) });
     }
+    // --- Hàng tồn và thông số mã mới (quản trị; mã gửi bảng tồn và cài đặt chỉ quản trị cao nhất) ---
+    if (p === '/api/admin/stock' && m === 'GET') {
+      const c = stock.current(), cfg = stock.config(), today = vnDate();
+      const specs = stock.specs().filter((x) => x.status !== 'da_co').sort((a, b) => (b.doneAt || b.at) - (a.doneAt || a.at));
+      const count = (st) => specs.filter((x) => x.status === st).length;
+      return send(res, 200, {
+        current: c && { changedAt: c.changedAt, checkedAt: c.checkedAt, source: c.source, lastSource: c.lastSource, by: c.by, file: c.file, layout: c.layout, warnings: c.warnings, count: c.items.length, groups: [...new Set(c.items.map((x) => x.group).filter(Boolean))].length },
+        history: stock.history(10),
+        specs: specs.slice(0, 300).map(({ code, name, group, status, text, title, conf, sources, note, error, at, doneAt, vnd, tries }) => ({ code, name, group, status, text, title, conf, sources, note, error, at, doneAt, vnd, tries })),
+        specCounts: { cho_duyet: count('cho_duyet'), cho_tim: count('cho_tim') + count('dang_tim'), tam_dung: count('tam_dung'), khong_thay: count('khong_thay'), loi: count('loi') },
+        specToday: usageLines().filter((r) => r.kind === 'spec' && r.day === today).length,
+        specMonthVnd: Math.round(spentVnd((r) => r.kind === 'spec' && (r.day || '').startsWith(today.slice(0, 7)))),
+        config: { autoSpec: cfg.autoSpec, specPerDay: cfg.specPerDay, staleHours: cfg.staleHours, ...(isOwner(u) ? { hasPush: !!cfg.pushHash, pushAt: cfg.pushAt || null, lastPush: cfg.lastPush || null } : {}) },
+        isOwner: isOwner(u), hasKey: !!s.apiKeyEnc,
+      });
+    }
+    if (p === '/api/admin/stock/search' && m === 'GET') {
+      const r = stock.search(url.searchParams.get('q') || '', 100);
+      return send(res, 200, { total: r.total, items: r.items });
+    }
+    if (p === '/api/admin/stock/upload' && m === 'POST') {
+      const name = decodeURIComponent(String(req.headers['x-file-name'] || 'ton-kho.xlsx')).slice(0, 150);
+      const buf = await readBody(req, 20 * 1024 * 1024);
+      const ext = (name.split('.').pop() || '').toLowerCase();
+      let tables;
+      try {
+        if (['xlsx', 'xlsm'].includes(ext)) tables = readXlsx(buf).map((sh) => ({ name: sh.name, rows: sh.rows }));
+        else if (['csv', 'tsv', 'txt'].includes(ext)) tables = [{ name: '', rows: parseCsv(buf.toString('utf8')) }];
+        else return send(res, 400, { error: 'Bảng tồn nhận tệp Excel (.xlsx) hoặc CSV. Tệp .xls cũ thì mở bằng Excel rồi lưu lại dạng .xlsx.' });
+      } catch (e) { return send(res, 400, { error: 'Không đọc được tệp: ' + e.message }); }
+      // nhiều sheet: lấy sheet đọc ra nhiều mã nhất
+      const best = tables.map((t) => ({ ...t, n: parseStock(t.rows).items.length })).sort((a, b) => b.n - a.n)[0];
+      if (!best?.n) return send(res, 400, { error: 'Không thấy cột mã hàng và cột tồn trong tệp. Cần một dòng tiêu đề có "Mã hàng" và "Tồn cuối" (hoặc "Số lượng tồn"), hoặc bố cục như tab Hàng tồn: cột A mã, B tên, C đơn vị, D tồn.' });
+      try { return send(res, 200, stockIngest(best.rows, { source: `Tệp ${name}${best.name && tables.length > 1 ? `, sheet ${best.name}` : ''} (${u.name || u.u} tải lên)`, by: u.u, file: name })); }
+      catch (e) { return send(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/stock/spec' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const x = stock.spec(String(b.code || ''));
+      if (!x) return send(res, 404, { error: 'Không thấy mã này' });
+      if (b.action === 'duyet') {
+        const text = String(b.text ?? x.text ?? '').trim();
+        if (!text) return send(res, 400, { error: 'Chưa có thông số để duyệt' });
+        if (PRICE_RE.test(text)) return send(res, 400, { error: 'Thông số có chữ giống giá / khuyến mãi. Bỏ phần đó rồi duyệt (kho kiến thức không chứa giá).' });
+        const it = kb.add({ text, scope: SCOPE_ALL, status: 'da_duyet', src: { u: u.u, kind: 'spec', code: x.code } });
+        kb.update(it.id, { by: u.u });
+        return send(res, 200, stock.updateSpec(x.code, { status: 'da_duyet', text, kbId: it.id, by: u.u, reviewedAt: Date.now() }));
+      }
+      if (b.action === 'bo') return send(res, 200, stock.updateSpec(x.code, { status: 'bo', by: u.u, reviewedAt: Date.now() }));
+      if (b.action === 'tim_lai') return send(res, 200, stock.updateSpec(x.code, { status: 'cho_tim', tries: 0, error: undefined }));
+      return send(res, 400, { error: 'Thao tác không hợp lệ' });
+    }
+    if (p === '/api/admin/stock/resume' && m === 'POST') return send(res, 200, { ok: true, n: stock.resume() });
+    if (p === '/api/admin/stock/push-code' && m === 'POST') {
+      if (!isOwner(u)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      const base = ([s.publicUrl, host && 'https://' + host].find((x) => /^https:\/\//.test(x || '')) || '').replace(/\/+$/, '');
+      if (!base) return send(res, 400, { error: 'Cổng chưa có địa chỉ https nên bảng tính không gửi an toàn được' });
+      const token = crypto.randomBytes(32).toString('base64url');
+      const cfg = stock.config(); cfg.pushHash = sha256hex(token); cfg.pushAt = Date.now(); stock.saveConfig(cfg);
+      logErr('stock', `${u.u} tạo mã gửi bảng tồn mới (mã cũ hết hiệu lực)`);
+      return send(res, 200, { script: pushScript({ url: base, token }) });
+    }
+    if (p === '/api/admin/stock/config' && m === 'POST') {
+      if (!isOwner(u)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
+      const b = await readJsonBody(req);
+      const cfg = stock.config();
+      if (b.autoSpec !== undefined) cfg.autoSpec = b.autoSpec === 'off' || b.autoSpec === false ? 'off' : 'on';
+      if (b.specPerDay !== undefined) { const n = Math.floor(+b.specPerDay); if (!(n >= 0 && n <= 100)) return send(res, 400, { error: 'Số mã tự tìm mỗi ngày từ 0 đến 100' }); cfg.specPerDay = n; }
+      if (b.staleHours !== undefined) { const n = Math.floor(+b.staleHours); if (!(n >= 1 && n <= 720)) return send(res, 400, { error: 'Số giờ báo cũ từ 1 đến 720' }); cfg.staleHours = n; }
+      stock.saveConfig(cfg);
+      return send(res, 200, { ok: true });
+    }
     // --- Kho kiến thức: duyệt, sửa, xóa, tài liệu gốc ---
     if (p === '/api/admin/kb' && m === 'GET') {
       const fb = (() => { try { return fs.readFileSync(P('feedback.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } })();
@@ -2064,7 +2248,7 @@ async function route(req, res) {
         if (!x.test && !x.kind) r.asks++;
       }
       const byModel = {}; // tháng này theo mô hình (câu hỏi; chấm độ khó tính riêng)
-      for (const x of lines) if ((x.day || '').startsWith(month) && !x.test && x.kind !== 'image') { const k = x.kind === 'route' ? 'Chấm độ khó' : x.model || '?'; const r = byModel[k] || (byModel[k] = { n: 0, vnd: 0 }); r.n++; r.vnd += x.vnd || 0; }
+      for (const x of lines) if ((x.day || '').startsWith(month) && !x.test && x.kind !== 'image') { const k = x.kind === 'route' ? 'Chấm độ khó' : x.kind === 'spec' ? 'Tự tìm thông số mã mới' : x.model || '?'; const r = byModel[k] || (byModel[k] = { n: 0, vnd: 0 }); r.n++; r.vnd += x.vnd || 0; }
       const days = {};
       for (const x of lines) if ((x.day || '') >= vnDate(new Date(Date.now() - 29 * 86400000))) days[x.day] = (days[x.day] || 0) + (x.vnd || 0);
       return send(res, 200, {

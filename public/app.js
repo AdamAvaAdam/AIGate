@@ -512,7 +512,7 @@ $('#f-pw').addEventListener('submit', async (e) => {
 
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-key', 't-users', 't-usage', 't-sys', 't-kb', 't-zalo'], admin: ['t-users', 't-kb'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-key', 't-users', 't-usage', 't-sys', 't-kb', 't-stock', 't-zalo'], admin: ['t-users', 't-kb', 't-stock'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -593,7 +593,78 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-usage') loadUsageAdmin();
   if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); loadBackup(); }
   if (b.dataset.tab === 't-kb') loadKb();
+  if (b.dataset.tab === 't-stock') loadStock();
 }));
+
+// ---------- Hàng tồn + thông số mã mới (quản trị) ----------
+const ST_STATUS = { cho_duyet: 'Chờ anh duyệt', cho_tim: 'Chờ tìm', dang_tim: 'Đang tìm', tam_dung: 'Tạm dừng', khong_thay: 'Không tìm thấy', loi: 'Lỗi', da_duyet: 'Đã duyệt', bo: 'Đã bỏ' };
+const CONF_VI = { cao: 'cao', trung_binh: 'trung bình', thap: 'thấp' };
+const stTime = (t) => (t ? new Date(t).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+async function loadStock() {
+  let r;
+  try { r = await api('/api/admin/stock'); } catch (e) { return toast(e.message); }
+  const c = r.current;
+  $('#st-state').innerHTML = c
+    ? `Đang có <b>${c.count.toLocaleString('vi-VN')}</b> mã. Số tồn đổi lần cuối: <b>${esc(stTime(c.changedAt))}</b> · kiểm tra lần cuối: ${esc(stTime(c.checkedAt))} · nguồn: ${esc(c.lastSource || c.source)}${c.warnings?.length ? `<br>⚠ ${esc(c.warnings.join('; '))}` : ''}`
+    : 'Chưa có bảng tồn. Tải tệp tồn kho hoặc cài cho bảng tính tự gửi.';
+  const cfg = r.config;
+  if (r.isOwner) {
+    $('#st-push-state').textContent = cfg.hasPush ? `Mã gửi tạo lúc ${stTime(cfg.pushAt)}.${cfg.lastPush ? ` Bảng tính gửi lần cuối ${stTime(cfg.lastPush.at)} (${cfg.lastPush.count} mã${cfg.lastPush.unchanged ? ', không đổi' : ''}).` : ' Bảng tính chưa gửi lần nào.'}` : 'Chưa cài. Bấm nút dưới để lấy đoạn mã dán vào bảng tính.';
+    const f = $('#f-st-cfg'); f.autoSpec.value = cfg.autoSpec; f.specPerDay.value = cfg.specPerDay; f.staleHours.value = cfg.staleHours;
+  }
+  const n = r.specCounts;
+  $('#st-badge').hidden = !n.cho_duyet; $('#st-badge').textContent = n.cho_duyet || '';
+  $('#st-spec-state').textContent = `Mã có trong bảng tồn mà kho kiến thức chưa có thì AI tự tìm thông số trên trang hãng (không lấy giá), ghi nguồn, rồi chờ anh duyệt mới đưa vào kiến thức chung. Trước khi duyệt, AI vẫn nói được nhưng luôn kèm câu "chưa xác nhận". `
+    + `Chờ duyệt ${n.cho_duyet} · chờ tìm ${n.cho_tim} · tạm dừng ${n.tam_dung} · không tìm thấy ${n.khong_thay}${n.loi ? ` · lỗi ${n.loi}` : ''}. Hôm nay đã tìm ${r.specToday}/${cfg.specPerDay} mã${r.isOwner ? `, tháng này hết ${r.specMonthVnd.toLocaleString('vi-VN')}đ` : ''}.${cfg.autoSpec === 'off' ? ' Đang tắt tự tìm.' : ''}${r.hasKey ? '' : ' Chưa có khóa API nên chưa tìm được.'}`;
+  $('#st-resume-row').hidden = !n.tam_dung;
+  if (n.tam_dung) $('#st-resume').textContent = `Tìm thông số cho ${n.tam_dung} mã đang tạm dừng`;
+  const order = ['cho_duyet', 'dang_tim', 'cho_tim', 'loi', 'khong_thay', 'tam_dung', 'da_duyet', 'bo'];
+  const list = [...r.specs].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status)).slice(0, 150);
+  $('#st-specs').innerHTML = list.length ? list.map((x, i) => `<div class="kb-item" data-i="${i}">
+      <div class="meta-line"><span class="tag">${esc(ST_STATUS[x.status] || x.status)}</span> <b>${esc(x.code)}</b> · ${esc(x.name)}${x.group ? ' · ' + esc(x.group) : ''}${x.conf ? ` · độ tin cậy ${esc(CONF_VI[x.conf] || x.conf)}` : ''}</div>
+      ${x.status === 'cho_duyet' ? `<textarea rows="4">${esc(x.text)}</textarea>` : x.text ? `<div>${esc(x.text)}</div>` : ''}
+      ${x.sources?.length ? `<div class="meta-line">Nguồn: ${x.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a>`).join(' · ')}</div>` : ''}
+      ${x.note || x.error ? `<div class="meta-line">${esc(x.note || x.error)}</div>` : ''}
+      <div class="acts">${x.status === 'cho_duyet' ? '<button class="btn primary" data-a="duyet">Duyệt vào kiến thức</button>' : ''}${['cho_duyet', 'khong_thay', 'loi', 'cho_tim', 'tam_dung'].includes(x.status) ? '<button class="btn" data-a="bo">Bỏ</button>' : ''}${['khong_thay', 'loi', 'bo', 'cho_duyet'].includes(x.status) ? '<button class="btn" data-a="tim_lai">Tìm lại</button>' : ''}</div>
+    </div>`).join('') : '<p class="muted">Chưa có mã mới nào.</p>';
+  $$('#st-specs [data-a]').forEach((b) => (b.onclick = async () => {
+    const box = b.closest('[data-i]'); const x = list[+box.dataset.i];
+    try { await api('/api/admin/stock/spec', { body: { code: x.code, action: b.dataset.a, ...(b.dataset.a === 'duyet' ? { text: box.querySelector('textarea').value } : {}) } }); toast(b.dataset.a === 'duyet' ? 'Đã đưa vào kho kiến thức' : 'Đã lưu'); loadStock(); }
+    catch (e) { toast(e.message); }
+  }));
+  stSearch();
+}
+async function stSearch() {
+  const q = $('#st-q').value.trim();
+  const host = $('#st-items');
+  if (!q) { host.innerHTML = '<tr><td class="muted">Gõ mã hoặc tên hàng để xem số tồn.</td></tr>'; return; }
+  try {
+    const r = await api('/api/admin/stock/search?q=' + encodeURIComponent(q));
+    host.innerHTML = '<tr><th>Mã</th><th>Tên</th><th>ĐVT</th><th>Tồn</th><th>Nhóm</th></tr>' + (r.items.length ? r.items.map((x) => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.unit)}</td><td>${x.qty !== null && x.qty !== undefined ? x.qty.toLocaleString('vi-VN') : esc(x.note || 'chưa rõ')}${x.kho ? `<br><small class="muted">${x.kho.map((k) => esc(k.kho + ': ' + (k.ton ?? k.ghi_chu ?? '?'))).join('; ')}</small>` : ''}</td><td>${esc(x.group)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">Không thấy.</td></tr>') + (r.total > r.items.length ? `<tr><td colspan="5" class="muted">Còn ${r.total - r.items.length} dòng nữa, gõ cụ thể hơn.</td></tr>` : '');
+  } catch (e) { host.innerHTML = `<tr><td>${esc(e.message)}</td></tr>`; }
+}
+let stTimer;
+$('#st-q').oninput = () => { clearTimeout(stTimer); stTimer = setTimeout(stSearch, 250); };
+$('#st-file').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const out = $('#st-file-out'); out.textContent = `Đang đọc ${f.name}…`;
+  try {
+    const r = await api('/api/admin/stock/upload', { raw: true, headers: { 'x-file-name': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' }, body: f });
+    out.textContent = r.unchanged ? `✓ ${r.count} mã, số tồn không đổi so với bản đang có.` : `✓ Đã cập nhật ${r.count} mã${r.added ? `, ${r.added} mã mới` : ''}.${r.specQueued ? ` AI sẽ tìm thông số cho ${r.specQueued} mã chưa có trong danh mục.` : ''}${r.specPaused ? ` ${r.specPaused} mã chưa có trong danh mục: tạm chưa tìm (nạp danh mục sản phẩm vào Kiến thức trước).` : ''}${r.warnings?.length ? ' ⚠ ' + r.warnings.join('; ') : ''}`;
+  } catch (err) { out.textContent = '✗ ' + err.message; }
+  e.target.value = ''; loadStock();
+};
+$('#st-push').onclick = async () => {
+  if (!confirm('Tạo mã gửi mới? Đoạn mã cũ trong bảng tính (nếu có) sẽ ngừng gửi được, phải dán đoạn mới.')) return;
+  try { const r = await api('/api/admin/stock/push-code', { body: {} }); $('#st-script').value = r.script; $('#st-script-box').hidden = false; loadStock(); }
+  catch (e) { toast(e.message); }
+};
+$('#st-copy').onclick = async () => { try { await navigator.clipboard.writeText($('#st-script').value); toast('Đã chép đoạn mã'); } catch { $('#st-script').select(); toast('Bấm Ctrl+C để chép'); } };
+$('#st-resume').onclick = async () => { try { const r = await api('/api/admin/stock/resume', { body: {} }); toast(`Sẽ tìm ${r.n} mã, mỗi 2 phút một mã, trong hạn mức mỗi ngày`); loadStock(); } catch (e) { toast(e.message); } };
+$('#f-st-cfg').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target;
+  try { await api('/api/admin/stock/config', { body: { autoSpec: f.autoSpec.value, specPerDay: f.specPerDay.value, staleHours: f.staleHours.value } }); toast('Đã lưu'); loadStock(); } catch (err) { toast(err.message); }
+});
 
 // ---------- Kho kiến thức (quản trị) ----------
 let kbData = null;
@@ -938,7 +1009,7 @@ async function loadUsageAdmin() {
   const max = Math.max(1, ...days.map((d) => d[1]));
   $('#usage-days').innerHTML = days.map(([d, v]) => `<div style="height:${(v / max) * 100}%" data-t="${d.slice(8)}/${d.slice(5, 7)}: ${fmtVnd(v)}"></div>`).join('');
   $('#tbl-recent').innerHTML = '<tr><th>Lúc</th><th>Người</th><th>Mô hình</th><th>Token vào/ra</th><th>Chi phí</th></tr>' +
-    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
+    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : x.kind === 'spec' ? ' <span class="tag">tìm thông số mã mới</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
 }
 
 $('#f-imgkey').addEventListener('submit', async (e) => {
