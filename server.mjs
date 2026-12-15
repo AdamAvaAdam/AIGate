@@ -18,8 +18,9 @@ import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 import { makeBackup, listBackups, deriveKey, NAME_RE as BACKUP_NAME } from './lib/backup.mjs';
 import { laptopScript } from './lib/backup-laptop.mjs';
+import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.16.0';
+const VERSION = '0.17.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -113,10 +114,13 @@ const DEFAULT_SETTINGS = {
   apiKeyEnc: '',
   modelFast: 'claude-haiku-5-5',
   modelDeep: 'claude-sonnet-5-5',
-  // Giá USD / 1 triệu token. Haiku 5.5 có 2 bậc: prompt ≤ 100k token và > 100k token.
+  modelMax: '', // mô hình cho câu rất khó (vd claude-opus-5-5); trống = dùng mô hình kỹ
+  autoRoute: 'on', // tự lên mô hình kỹ khi câu khó (Haiku vẫn là mặc định)
+  // Giá USD / 1 triệu token. Haiku 5.5 có 2 bậc: prompt ≤ 100k token và > 100k token. cacheRead: giá đọc bộ nhớ đệm (không có thì 10% giá vào).
   prices: {
     'claude-haiku-5-5': { in: 0.10, out: 0.50, inLong: 0.50, outLong: 2.50, longFrom: 100000 },
-    'claude-sonnet-5-5': { in: 2, out: 10 },
+    'claude-sonnet-5-5': { in: 2, out: 10, cacheRead: 0.10 },
+    'claude-opus-5-5': { in: 4, out: 20, cacheRead: 0.20 },
   },
   usdVnd: 26500,
   defaultDailyVnd: 20000, // hạn mức tiền mỗi chu kỳ
@@ -306,7 +310,8 @@ function costUsd(model, usage) {
   const long = p.longFrom && promptTotal > p.longFrom;
   const pin = long ? p.inLong ?? p.in : p.in;
   const pout = long ? p.outLong ?? p.out : p.out;
-  return (inTok * pin + cw * pin * 1.25 + cr * pin * 0.1 + out * pout) / 1e6 + (usage.server_tool_use?.web_search_requests || 0) * 0.01;
+  const pcr = !long && p.cacheRead !== undefined ? p.cacheRead : pin * 0.1;
+  return (inTok * pin + cw * pin * 1.25 + cr * pcr + out * pout) / 1e6 + (usage.server_tool_use?.web_search_requests || 0) * 0.01;
 }
 // Sổ chi phí chỉ ghi thêm ở cuối, nên giữ sẵn trong bộ nhớ và mỗi lần chỉ đọc phần mới ghi thêm.
 // Trước đây mỗi câu hỏi đọc lại cả sổ (2 lần): sổ dài ra sau vài tháng thì mọi người phải chờ.
@@ -508,7 +513,8 @@ Cách trả lời:
 const NO_FORCED_TOOL = /claude-(sonnet|opus)-5-5|claude-(fable|mythos)-5-[12]/;
 const canForceTool = (model) => !NO_FORCED_TOOL.test(String(model || ''));
 
-async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock }) {
+const textOfMsg = (x) => (x?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock, extra }) {
   const s = settings();
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
@@ -520,7 +526,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}), ...(onText ? { stream: true } : {}) }),
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(extra || {}), ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}), ...(onText ? { stream: true } : {}) }),
     });
     if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal, onBlock);
     const j = await r.json().catch(() => ({}));
@@ -1039,15 +1045,15 @@ async function handleChat(u, body, emit) {
   const text = String(body.text || '').trim().slice(0, 20000);
   const fileIds = Array.isArray(body.fileIds) ? body.fileIds.filter(safeId).slice(0, 10) : [];
   if (!text && !fileIds.length) throw Object.assign(new Error('Chưa có câu hỏi'), { code: 400 });
-  const deep = !!body.deep && (u.allowDeep || isAdmin(u));
-  const model = deep ? s.modelDeep : s.modelFast;
+  const manualDeep = !!body.deep && (u.allowDeep || isAdmin(u));
 
   // Hạn mức
   const today = vnDate();
   const win = windowUse(u);
   if (win.cap > 0 && win.used >= win.cap) throw Object.assign(new Error(`Đã dùng hết 100% lượt AI trong chu kỳ ${win.hours} giờ.${win.resetAt ? ` Dùng tiếp được từ ${hhmm(win.resetAt)}.` : ''}${isOwner(u) ? ' (Nâng hạn mức ở Quản trị → Tài khoản.)' : ' Cần gấp thì nhờ quản trị nâng hạn mức.'}`), { code: 429 });
   const month = today.slice(0, 7);
-  if (s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(month)) >= s.monthlyVnd) {
+  const monthSpent = s.monthlyVnd > 0 ? spentVnd((x) => (x.day || '').startsWith(month)) : 0;
+  if (s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd) {
     throw Object.assign(new Error('Cổng đã dùng hết ngân sách tháng này. Báo quản trị.'), { code: 429 });
   }
 
@@ -1057,7 +1063,34 @@ async function handleChat(u, body, emit) {
   let conv = body.convId && safeId(body.convId) ? readJson(convPath(u.u, body.convId), null) : null;
   if (!conv) conv = { id: newId(), title: (text || 'File đính kèm').slice(0, 60), created: Date.now(), updated: Date.now(), msgs: [] };
 
-  const fileMetas = fileIds.map((id) => readJson(P('files', u.u, id + '.json'), null)).filter(Boolean).map((m) => ({ id: m.id, name: m.name }));
+  const fileRaw = fileIds.map((id) => readJson(P('files', u.u, id + '.json'), null)).filter(Boolean);
+  const fileMetas = fileRaw.map((m) => ({ id: m.id, name: m.name }));
+
+  // Chọn mô hình: Haiku mặc định, câu khó tự lên mô hình kỹ (xem lib/route.mjs)
+  const prevAi = [...conv.msgs].reverse().find((x) => x.role === 'assistant');
+  const prevUser = [...conv.msgs].reverse().find((x) => x.role === 'user');
+  const guard = s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd * 0.9 ? 'ngân sách tháng đã dùng trên 90%'
+    : win.cap > 0 && win.used >= win.cap * 0.8 ? 'người này đã dùng trên 80% hạn mức chu kỳ' : '';
+  let route = quickRoute(text, {
+    manualDeep, auto: s.autoRoute !== 'off', guard, wantImage: !!body.image,
+    files: fileRaw.map((m) => ({ name: m.name, size: m.size })),
+    prevTier: prevAi?.route?.auto ? prevAi.route.tier : 1, maxOn: !!s.modelMax,
+  });
+  if (!route) {
+    emit?.('status', { text: 'Đang xem câu hỏi…' });
+    let tier = 1, why = 'mô hình thường tự chấm: 1';
+    try {
+      const r = await callClaude({ model: s.modelFast, maxTokens: 16, system: CLASSIFY_SYSTEM, messages: [{ role: 'user', content: classifyPrompt(text, fileRaw.map((m) => ({ name: m.name, size: m.size })), prevUser?.text) }], signal: AbortSignal.timeout(+process.env.ROUTE_TIMEOUT_MS || 8000), extra: /haiku-5-5/.test(s.modelFast) ? { thinking: { type: 'disabled' } } : undefined });
+      tier = parseTier(textOfMsg(r)); why = `mô hình thường tự chấm: ${tier}`;
+      const rv = costUsd(s.modelFast, r.usage || {}) * s.usdVnd;
+      if (r.usage) fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: today, u: u.u, kind: 'route', model: s.modelFast, ...r.usage, usd: +(rv / s.usdVnd).toFixed(6), vnd: Math.round(rv) }) + '\n');
+    } catch (e) { logErr('route', e.message); why = 'chấm độ khó lỗi, dùng mô hình thường'; }
+    route = { tier, why };
+  }
+  route.auto = !manualDeep;
+  const model = modelForTier(route.tier, s);
+  const deep = tierOfModel(model, s) >= 2;
+  if (deep && route.auto) emit?.('status', { text: 'Câu này cần suy nghĩ kỹ, em dùng mô hình mạnh hơn…' });
   conv.msgs.push({ role: 'user', text, files: fileMetas, at: Date.now(), wantImage: !!body.image });
 
   // Dựng lịch sử gửi AI
@@ -1214,11 +1247,11 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
   raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
   const { text: shown, files } = materializeExcel(u.u, raw, convFiles);
   const vnd = totalUsd * s.usdVnd;
-  conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
+  conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, route: { tier: tierOfModel(model, s), auto: route.auto, why: route.why }, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
@@ -1745,6 +1778,8 @@ async function route(req, res) {
       const next = { ...s };
       if (b.webSearch === 'on' || b.webSearch === 'off') next.webSearch = b.webSearch;
       if (b.webSearchMax !== undefined && +b.webSearchMax >= 1 && +b.webSearchMax <= 10) next.webSearchMax = Math.round(+b.webSearchMax);
+      if (typeof b.modelMax === 'string') next.modelMax = b.modelMax.trim().slice(0, 100);
+      if (b.autoRoute === 'on' || b.autoRoute === 'off') next.autoRoute = b.autoRoute;
       for (const k of ['modelFast', 'modelDeep', 'extraPrompt', 'orgName', 'legalName', 'geminiImageModel', 'openaiImageModel', 'memoryLimits', 'memoryGroups', 'departments']) if (typeof b[k] === 'string' && (b[k].trim() || k === 'extraPrompt')) next[k] = b[k].trim().slice(0, 4000);
       if (b.limitHours !== undefined && +b.limitHours >= 1 && +b.limitHours <= 168) next.limitHours = Math.round(+b.limitHours);
       for (const k of ['usdVnd', 'defaultDailyVnd', 'monthlyVnd', 'imagesPerDay', 'imageVndGemini', 'imageVndOpenai']) if (b[k] !== undefined && b[k] !== '' && isFinite(+b[k]) && +b[k] >= 0) next[k] = +b[k];
@@ -2025,16 +2060,19 @@ async function route(req, res) {
         const r = byUser[x.u] || (byUser[x.u] = { u: x.u, today: 0, month: 0, all: 0, asks: 0, monthAsks: 0, monthImages: 0 });
         r.all += x.vnd || 0;
         if (x.day === today) r.today += x.vnd || 0;
-        if ((x.day || '').startsWith(month)) { r.month += x.vnd || 0; if (!x.test && x.kind !== 'image') r.monthAsks++; if (x.kind === 'image') r.monthImages++; }
-        if (!x.test) r.asks++;
+        if ((x.day || '').startsWith(month)) { r.month += x.vnd || 0; if (!x.test && !x.kind) r.monthAsks++; if (!x.test && !x.kind && (x.tier || 1) >= 2) r.monthDeep = (r.monthDeep || 0) + 1; if (x.kind === 'image') r.monthImages++; }
+        if (!x.test && !x.kind) r.asks++;
       }
+      const byModel = {}; // tháng này theo mô hình (câu hỏi; chấm độ khó tính riêng)
+      for (const x of lines) if ((x.day || '').startsWith(month) && !x.test && x.kind !== 'image') { const k = x.kind === 'route' ? 'Chấm độ khó' : x.model || '?'; const r = byModel[k] || (byModel[k] = { n: 0, vnd: 0 }); r.n++; r.vnd += x.vnd || 0; }
       const days = {};
       for (const x of lines) if ((x.day || '') >= vnDate(new Date(Date.now() - 29 * 86400000))) days[x.day] = (days[x.day] || 0) + (x.vnd || 0);
       return send(res, 200, {
         byUser: Object.values(byUser).map((r) => { const usr = users().find((x) => x.u === r.u); const w = usr ? windowUse(usr, lines) : { cap: 0 }; return { ...r, today: Math.round(r.today), month: Math.round(r.month), all: Math.round(r.all), dailyCap: w.cap, hours: w.hours, winUsed: Math.round(w.used || 0), todayPct: w.cap > 0 ? Math.round((w.used / w.cap) * 100) : null }; }),
         days,
+        byModel: Object.entries(byModel).map(([model, r]) => ({ model, n: r.n, vnd: Math.round(r.vnd) })).sort((a, b) => b.vnd - a.vnd),
         monthTotal: Math.round(lines.filter((x) => (x.day || '').startsWith(month)).reduce((a, x) => a + (x.vnd || 0), 0)),
-        recent: lines.slice(-50).reverse().map(({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind }) => ({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind })),
+        recent: lines.slice(-50).reverse().map(({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind, tier, why }) => ({ at, u: who, model, vnd, input_tokens, output_tokens, files, test, kind, tier, why })),
       });
     }
     if ((mm = /^\/api\/admin\/convs\/([a-z0-9._-]+)$/i.exec(p)) && m === 'GET') {

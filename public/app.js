@@ -273,7 +273,7 @@ function renderMsg(m, idx) {
     const imgs = (m.images || []).map((im) => `<img class="gen-img" src="/api/img/${im.id}${q}" alt="Ảnh AI tạo" loading="lazy" onclick="window.open(this.src)">` +
       `<div class="img-actions"><a href="/api/img/${im.id}${q ? q + '&' : '?'}dl=1">⬇ Tải ảnh</a><a href="/api/img/${im.id}${q}" target="_blank">Mở cỡ lớn</a></div>`).join('');
     el.innerHTML = `<div class="ai-mark" aria-hidden="true">VT</div>` + imgs + `<div class="bubble">${md(m.text || '')}</div>` + `<div class="msg-tools"><button class="link copy-btn" title="Sao chép câu trả lời">⧉ Sao chép</button>${!viewOwner && typeof idx === 'number' ? `<button class="fb-btn${m.fb?.vote === 1 ? ' on' : ''}" data-v="1" title="Trả lời tốt">👍</button><button class="fb-btn${m.fb?.vote === -1 ? ' on' : ''}" data-v="-1" title="Chưa đúng — chỉ cho AI chỗ sai">👎</button>` : ''}${m.fb?.vote === -1 && m.fb.note ? '<span class="fb-done">Đã ghi nhận đính chính</span>' : ''}</div>` +
-      `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}</div>`;
+      `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}${m.route?.tier >= 2 ? (m.route.auto ? 'Câu khó: đã dùng mô hình kỹ' : 'Phân tích kỹ') : ''}</div>`;
   }
   el.querySelectorAll('.fb-btn').forEach((fbBtn) => (fbBtn.onclick = () => giveFeedback(el, m, idx, +fbBtn.dataset.v)));
   const cb = el.querySelector('.copy-btn');
@@ -665,7 +665,7 @@ async function loadAdmin() {
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
-  for (const k of ['webSearch', 'webSearchMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['webSearch', 'webSearchMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   const fm = $('#f-mail');
   for (const k of ['adminEmail', 'smtpUser', 'smtpHost', 'smtpPort']) fm.elements[k].value = s[k] ?? '';
   fm.smtpPass.value = '';
@@ -691,7 +691,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   const f = e.target.elements;
   try {
     await api('/api/admin/settings', { body: {
-      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, departments: f.departments.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, departments: f.departments.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, legalName: f.legalName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,
@@ -926,9 +926,10 @@ document.addEventListener('click', async (e) => {
 async function loadUsageAdmin() {
   const r = await api('/api/admin/usage');
   const names = Object.fromEntries((usersCache.length ? usersCache : await api('/api/admin/users')).map((u) => [u.u, u.name]));
-  $('#usage-sum').innerHTML = `Tháng này cả cổng: <b>${fmtVnd(r.monthTotal)}</b> <span class="muted">(ước tính theo bảng giá trong cài đặt; số chính xác xem trên Claude Console)</span>`;
-  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>% hạn mức (chu kỳ hiện tại)</th><th>Tháng này</th><th>Số câu hỏi tháng</th><th>Số ảnh tháng</th><th>Từ trước tới nay</th></tr>' +
-    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${x.todayPct === null ? '<span class="muted">không giới hạn</span>' : x.todayPct + '% · ' + fmtVnd(x.winUsed) + ' / ' + fmtVnd(x.dailyCap) + ' trong ' + x.hours + ' giờ'}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}</td><td>${x.monthImages || 0}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
+  $('#usage-sum').innerHTML = `Tháng này cả cổng: <b>${fmtVnd(r.monthTotal)}</b> <span class="muted">(ước tính theo bảng giá trong cài đặt; số chính xác xem trên Claude Console)</span>` +
+    (r.byModel?.length ? '<br>Theo mô hình: ' + r.byModel.map((x) => `${esc(x.model)} <b>${x.n.toLocaleString('vi-VN')}</b> lượt, ${fmtVnd(x.vnd)}`).join(' · ') : '');
+  $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>% hạn mức (chu kỳ hiện tại)</th><th>Tháng này</th><th>Số câu hỏi tháng (câu khó)</th><th>Số ảnh tháng</th><th>Từ trước tới nay</th></tr>' +
+    r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${x.todayPct === null ? '<span class="muted">không giới hạn</span>' : x.todayPct + '% · ' + fmtVnd(x.winUsed) + ' / ' + fmtVnd(x.dailyCap) + ' trong ' + x.hours + ' giờ'}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}${x.monthDeep ? ` (${x.monthDeep})` : ''}</td><td>${x.monthImages || 0}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
   const days = [];
   for (let i = 29; i >= 0; i--) {
     const d = new Date(Date.now() + 7 * 3600000 - i * 86400000).toISOString().slice(0, 10);
@@ -937,7 +938,7 @@ async function loadUsageAdmin() {
   const max = Math.max(1, ...days.map((d) => d[1]));
   $('#usage-days').innerHTML = days.map(([d, v]) => `<div style="height:${(v / max) * 100}%" data-t="${d.slice(8)}/${d.slice(5, 7)}: ${fmtVnd(v)}"></div>`).join('');
   $('#tbl-recent').innerHTML = '<tr><th>Lúc</th><th>Người</th><th>Mô hình</th><th>Token vào/ra</th><th>Chi phí</th></tr>' +
-    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}</td><td>${esc(x.model || '')}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
+    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
 }
 
 $('#f-imgkey').addEventListener('submit', async (e) => {

@@ -197,8 +197,10 @@
         </form>
         <h2>Cài đặt</h2>
         <form id="f-set" class="grid">
-          <label>Mô hình thường<input name="modelFast"></label>
-          <label>Mô hình "Phân tích kỹ"<input name="modelDeep"></label>
+          <label>Mô hình thường (mặc định cho mọi câu)<input name="modelFast"></label>
+          <label>Mô hình kỹ (câu khó, và nút "Phân tích kỹ")<input name="modelDeep"></label>
+          <label>Mô hình rất kỹ cho câu rất khó (vd claude-opus-5-5, đắt gấp 2 mô hình kỹ; để trống = tắt)<input name="modelMax" placeholder="để trống = tắt"></label>
+          <label>Tự lên mô hình kỹ khi câu khó (ngân sách tháng trên 90% hoặc người hỏi đã dùng trên 80% hạn mức thì giữ mô hình thường)<select name="autoRoute"><option value="on">Bật</option><option value="off">Tắt (chỉ mô hình thường, trừ người được bật Phân tích kỹ)</option></select></label>
           <label>Hạn mức mặc định / người / chu kỳ (đ, 0 = không giới hạn; nhân viên chỉ thấy %)<input name="defaultDailyVnd" type="number" min="0" step="1000"></label>
           <label>Chu kỳ hạn mức mặc định (giờ, 1–168; tính lùi từ lúc hỏi — vd 5 = tiền dùng trong 5 giờ gần nhất)<input name="limitHours" type="number" min="1" max="168"></label>
           <label>Ngân sách cả cổng / tháng (đ, 0 = không giới hạn)<input name="monthlyVnd" type="number" min="0"></label>

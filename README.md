@@ -78,3 +78,10 @@ Lên bản này: quản trị tạo sớm nhất tự thành Quản trị cao nh
 
 ## Sửa lỗi tạo ảnh khi bật Phân tích kỹ (0.16.0)
 Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "tool"), nên bật "Phân tích kỹ" rồi bấm "Tạo ảnh" bị lỗi 400. Nay với các model đó chỉ dặn AI gọi `tao_anh` bằng lời; model lạ mà API vẫn từ chối thì tự gọi lại không ép. Kiểm thử: `node test/images.mjs`.
+
+## Tự chọn mô hình theo độ khó (0.17.0)
+- Mọi câu hỏi mặc định dùng **mô hình thường** (Claude Haiku 5.5). Câu khó tự lên **mô hình kỹ** (Claude Sonnet 5.5) cho mọi người, không cần bật "Phân tích kỹ". Câu rất khó lên **mô hình rất kỹ** (vd `claude-opus-5-5`) chỉ khi quản trị điền ô này; để trống thì dùng mô hình kỹ.
+- Cách nhận câu khó (`lib/route.mjs`): xã giao, câu ngắn không có dấu hiệu việc khó, tạo ảnh → mô hình thường ngay. Từ 3 tệp, câu trên 2.500 ký tự, hoặc từ 3 dấu hiệu việc khó (phân tích, so sánh, kế hoạch, hợp đồng, thuế, công thức Excel…) → mô hình kỹ ngay. Còn lại mô hình thường chấm nhanh 1/2/3 (khoảng 1đ, ghi sổ là "chấm độ khó"). Hỏi tiếp trong cuộc trò chuyện đang trả lời kỹ thì giữ mô hình đó.
+- Giữ chi phí: ngân sách tháng đã dùng trên 90%, hoặc người hỏi đã dùng trên 80% hạn mức chu kỳ, thì không tự lên mô hình kỹ. Tắt hẳn ở Quản trị → Cài đặt → "Tự lên mô hình kỹ khi câu khó". Nút "Phân tích kỹ" vẫn dành cho người được bật.
+- Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
+- Kiểm thử: `node test/route.mjs`.
