@@ -124,6 +124,12 @@ label.check input{width:auto}
 .img-offer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));background:color-mix(in srgb,var(--accent-soft) 55%,var(--panel));border-radius:12px;padding:12px 14px;margin:8px 0}
 .img-offer>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .img-offer span{font-size:13.5px;color:var(--muted)}
+.chart-card{margin:10px 0;max-width:680px}
+.chart-box{background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px;overflow:hidden}
+.chart-box svg{display:block;width:100%;height:auto}
+.chart-png{font-size:13px;margin-top:4px}
+#dlg-install ol{padding-left:20px;margin:6px 0}
+#dlg-install li{margin:4px 0}
 .msg-tools{display:flex;gap:12px;margin-top:4px;opacity:0;font-size:12.5px;transition:opacity .15s}
 .msg.ai:hover .msg-tools,.msg.ai:focus-within .msg-tools{opacity:1}
 @media (hover:none){.msg-tools{opacity:.7}}

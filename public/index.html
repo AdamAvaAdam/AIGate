@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI nội bộ Việt Tuấn</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0d6b53">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AI Việt Tuấn">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
@@ -58,6 +66,7 @@
           <button class="link" id="btn-assets">Tài sản<span id="as-badge" class="badge" hidden></span></button>
           <button class="link" id="btn-ledger">Sổ số liệu</button>
           <button class="link" id="btn-admin" hidden>Quản trị</button>
+          <button class="link" id="btn-install" hidden>📲 Cài lên điện thoại</button>
           <button class="link" id="btn-pw">Đổi mật khẩu</button>
           <button class="link" id="btn-logout">Thoát</button>
         </div>
@@ -210,6 +219,8 @@
           <label>Tên pháp lý in trên biên bản tài sản<input name="legalName"></label>
           <label>AI tự tra thông tin trên mạng (thông số, bảo hành hãng, quy định…; khoảng 265đ/lượt tìm)<select name="webSearch"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
           <label>Số lượt tìm tối đa mỗi câu hỏi<input name="webSearchMax" type="number" min="1" max="10"></label>
+          <label>AI đọc nội dung link nhân viên dán vào (trang web, Google Docs/Sheets công khai, PDF; chặn địa chỉ nội bộ; chỉ tốn tiền đọc chữ)<select name="linkRead"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
+          <label>Số link đọc tối đa mỗi câu hỏi<input name="linkMax" type="number" min="1" max="10"></label>
           <label>Bên vẽ ảnh mặc định<select name="imageProvider"><option value="gemini">Gemini (rẻ)</option><option value="openai">OpenAI / ChatGPT</option></select></label>
           <label>Số ảnh mặc định / người / ngày (0 = tắt)<input name="imagesPerDay" type="number" min="0"></label>
           <label>Mô hình ảnh Gemini<input name="geminiImageModel"></label>
@@ -424,6 +435,22 @@
     <div class="row"><button class="btn primary" value="ok">Lưu</button><button class="btn" value="cancel" formnovalidate>Hủy</button></div>
   </form>
 </dialog>
+<dialog id="dlg-install">
+  <form method="dialog" class="card">
+    <h3>📲 Cài AI nội bộ lên điện thoại</h3>
+    <div id="inst-ios" hidden>
+      <p>Trên iPhone/iPad, mở trang này bằng <b>Safari</b> rồi:</p>
+      <ol><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) ở thanh dưới.</li><li>Kéo xuống, chọn <b>Thêm vào MH chính</b>.</li><li>Bấm <b>Thêm</b>. Biểu tượng <b>VT</b> hiện trên màn hình chính.</li></ol>
+      <p class="muted">Lần đầu mở từ biểu tượng, anh/chị đăng nhập lại một lần.</p>
+    </div>
+    <div id="inst-other" hidden>
+      <p>Mở trang này bằng <b>Chrome</b> (nếu đang mở trong Zalo/Facebook thì bấm <b>⋮</b> → <b>Mở bằng trình duyệt</b>), rồi:</p>
+      <ol><li>Bấm <b>⋮</b> ở góc trên bên phải.</li><li>Chọn <b>Thêm vào màn hình chính</b> hoặc <b>Cài đặt ứng dụng</b>.</li><li>Bấm <b>Cài đặt</b>.</li></ol>
+      <p class="muted">Máy tính dùng Chrome/Edge: bấm biểu tượng cài đặt ở cuối thanh địa chỉ.</p>
+    </div>
+    <div class="row"><button class="btn primary">Đã hiểu</button></div>
+  </form>
+</dialog>
 <dialog id="dlg-asset" class="as-dlg">
   <form id="f-asset" method="dialog" class="card">
     <div class="as-dlg-head"><h2 id="fa-title">Thiết bị</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
@@ -486,6 +513,7 @@
   </form>
 </dialog>
 <div id="toast" class="toast"></div>
+<script src="/chart.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

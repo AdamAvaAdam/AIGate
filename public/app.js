@@ -43,6 +43,8 @@ const b64d = (s) => decodeURIComponent(escape(atob(s)));
 function md(src) {
   // Khối đề xuất ảnh → thẻ có nút "Tạo ảnh này"
   src = String(src).replace(/```taoanh[^\n]*\n([\s\S]*?)```/g, (a, j) => `\n[[taoanh:${b64e(j.trim())}]]\n`);
+  // Khối biểu đồ → vẽ SVG ngay trong câu trả lời
+  src = src.replace(/```bieudo[^\n]*\n([\s\S]*?)```/g, (a, j) => `\n[[bieudo:${b64e(j.trim())}]]\n`);
   const lines = esc(src).split('\n');
   let html = '';
   let i = 0;
@@ -58,6 +60,13 @@ function md(src) {
     if (im) {
       let p = {}; try { p = JSON.parse(b64d(im[1])); } catch {}
       html += `<div class="img-offer"><div><b>🖼 Đề xuất ảnh</b><span>${esc(p.tom_tat || p.mo_ta || '')}${p.ti_le ? ` · khổ ${esc(p.ti_le)}` : ''}</span></div><button class="btn primary img-go" data-p="${im[1]}">Tạo ảnh này</button></div>`;
+      i++; continue;
+    }
+    const cm = /^\[\[bieudo:([A-Za-z0-9+/=]+)\]\]$/.exec(l.trim());
+    if (cm) {
+      let spec = null; try { spec = JSON.parse(b64d(cm[1])); } catch {}
+      const ch = spec && window.AigChart ? window.AigChart.svg(spec) : null;
+      html += ch ? `<div class="chart-card"><div class="chart-box">${ch.svg}</div><button type="button" class="link chart-png" data-name="${esc(ch.title || 'bieu-do')}">⬇ Tải ảnh PNG</button></div>` : '<p class="muted">(Không vẽ được biểu đồ từ số liệu này)</p>';
       i++; continue;
     }
     const fm = /^\[\[file:([a-z0-9]+):(.+)\]\]$/i.exec(l.trim());
@@ -367,7 +376,7 @@ q.addEventListener('input', () => { try { localStorage.setItem(DRAFT_KEY(), q.va
 function restoreDraft() { try { const v = localStorage.getItem(DRAFT_KEY()); if (v && !q.value) { q.value = v; autoSize(); } } catch {} }
 function clearDraft() { try { localStorage.removeItem(DRAFT_KEY()); } catch {} }
 // ---------- Trả lời dạng stream: chữ hiện dần, trạng thái từng bước ----------
-const hideBlocks = (t) => t.replace(/`{1,3}[a-z]*$/, '').replace(/```(excel|baocao|dienfile|taoanh)[\s\S]*?(```|$)/g, (all, kind, end) => kind === 'taoanh' && end ? all : `\n\n⏳ **${kind === 'baocao' ? 'Đang soạn file Word…' : kind === 'dienfile' ? 'Đang điền vào file mẫu…' : kind === 'taoanh' ? 'Đang chuẩn bị đề xuất ảnh…' : 'Đang tạo file Excel…'}**\n\n`);
+const hideBlocks = (t) => t.replace(/`{1,3}[a-z]*$/, '').replace(/```(excel|baocao|dienfile|taoanh|bieudo)[\s\S]*?(```|$)/g, (all, kind, end) => (kind === 'taoanh' || kind === 'bieudo') && end ? all : `\n\n⏳ **${kind === 'baocao' ? 'Đang soạn file Word…' : kind === 'dienfile' ? 'Đang điền vào file mẫu…' : kind === 'taoanh' ? 'Đang chuẩn bị đề xuất ảnh…' : kind === 'bieudo' ? 'Đang vẽ biểu đồ…' : 'Đang tạo file Excel…'}**\n\n`);
 function streamUi(wait) {
   const bubble = $('.bubble', wait), st = $('.live-status', wait), tm = $('.live-time', wait);
   let text = '', raf = 0;
@@ -499,6 +508,26 @@ $('#btn-new').onclick = () => { newChat(); $('#v-main').classList.remove('open')
 $('#btn-menu').onclick = () => $('#v-main').classList.toggle('open');
 $('#side-shade').onclick = () => $('#v-main').classList.remove('open');
 $('#btn-logout').onclick = async () => { await api('/api/logout', { body: {} }).catch(() => {}); me = null; showAuth(false); };
+// Tải biểu đồ thành ảnh PNG (dán vào báo cáo, slide, Zalo)
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.chart-png'); if (!b) return;
+  const sv = b.closest('.chart-card')?.querySelector('svg'); if (sv && window.AigChart) window.AigChart.png(sv, b.dataset.name);
+});
+// ---------- Cài lên màn hình điện thoại (PWA) ----------
+let installEvt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isMobile = () => isIos() || /android|mobile/i.test(navigator.userAgent);
+function refreshInstallBtn() { const b = $('#btn-install'); if (b) b.hidden = isStandalone() || !(installEvt || isMobile()); }
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; refreshInstallBtn(); });
+addEventListener('appinstalled', () => { installEvt = null; refreshInstallBtn(); toast('Đã cài AI nội bộ lên màn hình chính'); });
+refreshInstallBtn();
+$('#btn-install').onclick = async () => {
+  if (installEvt) { const ev = installEvt; installEvt = null; ev.prompt(); try { await ev.userChoice; } catch {} refreshInstallBtn(); return; }
+  $('#inst-ios').hidden = !isIos(); $('#inst-other').hidden = isIos();
+  $('#dlg-install').showModal();
+};
 $('#btn-pw').onclick = () => { $('#pw-err').textContent = ''; $('#dlg-pw').showModal(); };
 $('#f-pw').addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'ok') return;
@@ -763,7 +792,7 @@ async function loadAdmin() {
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
-  for (const k of ['webSearch', 'webSearchMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['webSearch', 'webSearchMax', 'linkRead', 'linkMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   const fm = $('#f-mail');
   for (const k of ['adminEmail', 'smtpUser', 'smtpHost', 'smtpPort']) fm.elements[k].value = s[k] ?? '';
   fm.smtpPass.value = '';
@@ -789,7 +818,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   const f = e.target.elements;
   try {
     await api('/api/admin/settings', { body: {
-      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, departments: f.departments.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, linkRead: f.linkRead.value, linkMax: f.linkMax.value, departments: f.departments.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, legalName: f.legalName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,

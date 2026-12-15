@@ -86,6 +86,12 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Đọc link, biểu đồ, cài lên điện thoại (0.21.0)
+- **Đọc link**: nhân viên dán link (bài báo, trang hãng, Google Docs/Sheets chia sẻ công khai, PDF, Excel/Word, ảnh) → AI tự đọc rồi trả lời. Máy chủ tự tải trang (`lib/link.mjs`): chỉ http/https cổng 80/443, chặn localhost, IP riêng, địa chỉ metadata, tên miền trỏ vào IP nội bộ (kiểm tra lại mỗi lần chuyển hướng), chặn tên miền của chính cổng; tối đa 8 MB, 15 giây, 30.000 chữ. Nội dung trang được đánh dấu là dữ liệu, AI không làm theo chỉ dẫn trong trang. Không tốn phí tra mạng, chỉ tốn token đọc chữ. Quản trị → Cài đặt: bật/tắt và số link tối đa mỗi câu (mặc định 3).
+- **Biểu đồ**: AI trả khối ```` ```bieudo {json} ```` (cột, đường, tròn, cột ngang, cột chồng); trang vẽ SVG ngay trong câu trả lời (`public/chart.js`) và có nút **Tải ảnh PNG** để dán vào báo cáo/slide. Chưa làm file PowerPoint.
+- **Cài lên điện thoại (PWA)**: `/manifest.webmanifest`, `/sw.js` (không lưu đệm dữ liệu, chỉ hiện trang "mất kết nối"), biểu tượng VT tự vẽ (`lib/icon.mjs`). Nút **📲 Cài lên điện thoại** ở góc trái dưới; iPhone: Safari → Chia sẻ → Thêm vào MH chính.
+- Kiểm thử: `node test/link.mjs`.
+
 ## Bảng giá cho nhân viên bán hàng (0.20.0)
 
 - Đoạn Apps Script (Quản trị → Hàng tồn → "Tạo mã gửi…") nay gửi luôn tab `Bảng giá` của bảng tính bán hàng cùng lượt với tab `Hàng tồn`, 15 phút một lần, cùng một mã gửi. Bảng giá lỗi thì vẫn nhận bảng tồn. Đã cài đoạn mã 0.18.0 thì tạo mã gửi mới rồi dán đè vào đúng tệp đó (hàm vẫn là `dayTonKho`, `caiLich`).
