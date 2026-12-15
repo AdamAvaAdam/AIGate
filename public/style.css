@@ -342,3 +342,17 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 .link.danger{color:#c0392b}
 .mg-wrap{margin-top:4px}.mg-wrap.chg{background:#fff6cf;border-radius:4px}.mg-wrap .link{font-size:12px}
 #dlg-manages{max-width:420px}#mg-list{display:grid;gap:6px;margin:10px 0}#mg-list .chk{display:flex;gap:8px;align-items:center}
+/* Nhắc việc (0.22.0) */
+.rm-due{margin:12px 20px 0;border:1px solid color-mix(in srgb,var(--accent,#0d6b53) 55%,var(--line));background:color-mix(in srgb,var(--accent,#0d6b53) 12%,var(--panel));border-radius:12px;padding:10px 14px;font-size:14px}
+.rm-due ul{margin:4px 0 8px;padding-left:18px}
+.rm-dlg{width:min(640px,96vw)}
+.rm-dlg h3{margin:14px 0 6px;font-size:14px}
+.rm-push{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
+.rm-push .row{flex-wrap:wrap;gap:8px;margin-top:6px}
+.rm-add{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;margin-top:10px}
+@media (max-width:640px){.rm-add{grid-template-columns:1fr 1fr}.rm-add input[name=text]{grid-column:1/-1}}
+.rm-list{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto}
+.rm-list li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
+.rm-list li .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.rm-list li .w{font-size:12px;color:var(--muted);white-space:nowrap}
+.rm-list li.empty{color:var(--muted);border:0}

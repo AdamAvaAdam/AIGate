@@ -198,6 +198,13 @@ async function loadUsage() {
     $('#deep-wrap').hidden = !u.allowDeep;
     $('#img-wrap').hidden = true; // tạo ảnh bằng lời, không cần tích ô
     $('#img-left').textContent = u.canImage ? `(còn ${u.imagesLeft}/${u.imageCap} ảnh hôm nay)` : '';
+    $('#rs-wrap').hidden = !u.canResearch;
+    $('#rs-left').textContent = u.canResearch ? `(còn ${u.researchLeft}/${u.researchCap} lần hôm nay)` : '';
+    if (!u.canResearch) $('#research').checked = false;
+    $('#btn-remind').hidden = !u.remind;
+    remindOnSrv = !!u.remind;
+    renderRemindBadge(u.remindUnseen || 0);
+    if (u.remindUnseen) checkDue(); else $('#rm-due').hidden = true;
     renderUsage(u);
     renderAssetTodo(u.assetTodo);
   } catch {}
@@ -484,7 +491,10 @@ $('#f-chat').addEventListener('submit', async (e) => {
   try {
     const wantImg = forceImage; forceImage = false;
     if (wantImg) ui.status('Đang vẽ ảnh… thường mất 10–40 giây');
-    const r = await chatStream({ runId, convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg }, ui);
+    const wantResearch = $('#research').checked && !$('#rs-wrap').hidden;
+    if (wantResearch) ui.status('Tìm hiểu sâu: em đang tra nhiều nguồn… thường mất 1–3 phút');
+    const r = await chatStream({ runId, convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg, research: wantResearch }, ui);
+    if (wantResearch) $('#research').checked = false;
     ui.stop();
     // gộp các bong bóng "Bổ sung" vào lượt hỏi (đã lưu trên máy chủ)
     const isNew = !convId;
@@ -507,7 +517,7 @@ $('#f-chat').addEventListener('submit', async (e) => {
 $('#btn-new').onclick = () => { newChat(); $('#v-main').classList.remove('open'); };
 $('#btn-menu').onclick = () => $('#v-main').classList.toggle('open');
 $('#side-shade').onclick = () => $('#v-main').classList.remove('open');
-$('#btn-logout').onclick = async () => { await api('/api/logout', { body: {} }).catch(() => {}); me = null; showAuth(false); };
+$('#btn-logout').onclick = async () => { await pushOff(true).catch(() => {}); await api('/api/logout', { body: {} }).catch(() => {}); me = null; showAuth(false); };
 // Tải biểu đồ thành ảnh PNG (dán vào báo cáo, slide, Zalo)
 document.addEventListener('click', (e) => {
   const b = e.target.closest('.chart-png'); if (!b) return;
@@ -528,6 +538,99 @@ $('#btn-install').onclick = async () => {
   $('#inst-ios').hidden = !isIos(); $('#inst-other').hidden = isIos();
   $('#dlg-install').showModal();
 };
+// ---------- Nhắc việc + thông báo đẩy (0.22.0) ----------
+let remindOnSrv = false;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && location.protocol === 'https:';
+const b64uToBytes = (s) => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+async function mySub() { if (!pushSupported()) return null; const reg = await navigator.serviceWorker.getRegistration('/'); return reg ? reg.pushManager.getSubscription() : null; }
+function renderRemindBadge(n) { $('#rm-badge').hidden = !n; $('#rm-badge').textContent = n; }
+const fmtWhen = (ms) => { const d = new Date(ms); const p = (x) => String(x).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())} ${p(d.getDate())}/${p(d.getMonth() + 1)}`; };
+async function checkDue() {
+  if (!me || !remindOnSrv || document.hidden) return;
+  try {
+    const r = await api('/api/reminders');
+    renderRemindBadge(r.unseen.length);
+    const box = $('#rm-due');
+    box.hidden = !r.unseen.length;
+    box.innerHTML = r.unseen.length ? `<b>⏰ Nhắc việc</b><ul>${r.unseen.map((x) => `<li>${esc(x.text)} <span class="muted">(${esc(x.firedWhen)})</span></li>`).join('')}</ul><button class="btn" type="button" id="rm-due-ok">Đã xem</button>` : '';
+  } catch {}
+}
+$('#rm-due').addEventListener('click', async (e) => {
+  if (!e.target.closest('#rm-due-ok')) return;
+  await api('/api/reminders/seen', { body: {} }).catch(() => {});
+  $('#rm-due').hidden = true; renderRemindBadge(0);
+});
+setInterval(checkDue, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDue(); });
+navigator.serviceWorker?.addEventListener?.('message', (e) => { if (e.data?.type === 'nhac') openRemind(); });
+async function pushState(devices) {
+  const el = $('#rm-push-state');
+  const sub = await mySub().catch(() => null);
+  const on = !!sub && Notification.permission === 'granted';
+  $('#rm-push-on').hidden = on; $('#rm-push-off').hidden = !on; $('#rm-push-test').hidden = !devices;
+  $('#rm-ios').hidden = !(isIos() && !isStandalone());
+  if (!pushSupported()) { el.textContent = isIos() && !isStandalone() ? 'Máy này chưa nhận được thông báo: cần cài AIGate lên màn hình chính trước.' : 'Trình duyệt này chưa hỗ trợ thông báo. Nhắc việc vẫn hiện khi anh/chị mở AIGate.'; $('#rm-push-on').hidden = true; return; }
+  if (Notification.permission === 'denied') { el.textContent = 'Máy này đang CHẶN thông báo của AIGate. Mở cài đặt trang (biểu tượng ổ khóa cạnh địa chỉ, hoặc Cài đặt → Thông báo trên điện thoại) cho phép thông báo rồi bấm lại.'; return; }
+  el.textContent = on ? `Máy này đã bật thông báo. Tổng ${devices} máy của anh/chị đang nhận nhắc việc.` : devices ? `Máy này chưa bật. ${devices} máy khác của anh/chị đang nhận nhắc việc.` : 'Chưa bật thông báo trên máy nào: đến giờ chỉ thấy nhắc khi đang mở AIGate.';
+}
+async function pushOn() {
+  if (!pushSupported()) return toast('Trình duyệt này chưa hỗ trợ thông báo');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { toast('Chưa được cho phép thông báo'); return loadRemind(); }
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const { key } = await api('/api/reminders');
+  let sub = await reg.pushManager.getSubscription();
+  if (sub) { const cur = sub.options?.applicationServerKey; if (cur && btoa(String.fromCharCode(...new Uint8Array(cur))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== key) { await sub.unsubscribe(); sub = null; } }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(key) });
+  await api('/api/push/subscribe', { body: sub.toJSON() });
+  toast('Đã bật thông báo trên máy này');
+  loadRemind();
+}
+async function pushOff(quiet) {
+  const sub = await mySub().catch(() => null);
+  if (!sub) return;
+  await api('/api/push/unsubscribe', { body: { endpoint: sub.endpoint } }).catch(() => {});
+  await sub.unsubscribe().catch(() => {});
+  if (!quiet) { toast('Đã tắt thông báo trên máy này'); loadRemind(); }
+}
+function remindLi(x, fired) {
+  return `<li><div class="t">${esc(x.text)}${x.repeat ? ` <span class="muted">· ${esc(x.repeatName)}</span>` : ''}${x.src === 'ai' ? ' <span class="muted">· AI đặt</span>' : ''}</div><span class="w">${esc(fired ? x.firedWhen : x.when)}</span><button class="icon-btn" type="button" data-rm-del="${esc(x.id)}" title="Xóa" aria-label="Xóa">✕</button></li>`;
+}
+async function loadRemind() {
+  const r = await api('/api/reminders');
+  $('#rm-active').innerHTML = r.active.length ? r.active.map((x) => remindLi(x)).join('') : '<li class="empty">Chưa có nhắc nào.</li>';
+  $('#rm-fired').innerHTML = r.fired.length ? r.fired.map((x) => remindLi(x, true)).join('') : '<li class="empty">Không có.</li>';
+  await pushState(r.devices);
+  if (r.unseen.length) { await api('/api/reminders/seen', { body: {} }).catch(() => {}); $('#rm-due').hidden = true; renderRemindBadge(0); }
+}
+async function openRemind() {
+  if (!$('#dlg-remind').open) $('#dlg-remind').showModal();
+  const f = $('#f-remind');
+  if (!f.at.value) { const d = new Date(Date.now() + 3600000); d.setMinutes(0, 0, 0); f.at.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
+  try { await loadRemind(); } catch (e) { toast(e.message); }
+}
+$('#btn-remind').onclick = () => { $('#v-main').classList.remove('open'); openRemind(); };
+$('#rm-close').onclick = () => $('#dlg-remind').close();
+$('#rm-push-on').onclick = () => pushOn().catch((e) => toast('Không bật được thông báo: ' + e.message));
+$('#rm-push-off').onclick = () => pushOff().catch((e) => toast(e.message));
+$('#rm-push-test').onclick = async () => {
+  try { const r = await api('/api/push/test', { body: {} }); toast(r.sent ? `Đã gửi thử tới ${r.sent} máy. Không thấy thông báo thì kiểm tra cài đặt thông báo của máy.` : 'Chưa gửi được tới máy nào, bấm Bật thông báo lại.'); loadRemind(); }
+  catch (e) { toast(e.message); }
+};
+$('#f-remind').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const at = new Date(f.at.value).getTime();
+  try { await api('/api/reminders', { body: { text: f.text.value, at, repeat: f.repeat.value } }); f.text.value = ''; toast(`Đã đặt nhắc lúc ${fmtWhen(at)}`); loadRemind(); }
+  catch (err) { toast(err.message); }
+});
+$('#dlg-remind').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-rm-del]'); if (!b) return;
+  try { await api('/api/reminders/delete', { body: { id: b.dataset.rmDel } }); loadRemind(); } catch (err) { toast(err.message); }
+});
+if (new URLSearchParams(location.search).has('nhac')) { history.replaceState(null, '', '/'); setTimeout(() => { if (me && remindOnSrv) openRemind(); }, 1500); }
+
 $('#btn-pw').onclick = () => { $('#pw-err').textContent = ''; $('#dlg-pw').showModal(); };
 $('#f-pw').addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'ok') return;
@@ -792,7 +895,7 @@ async function loadAdmin() {
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
-  for (const k of ['webSearch', 'webSearchMax', 'linkRead', 'linkMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['remind', 'research', 'researchModel', 'researchSearches', 'researchLinks', 'researchPerDay', 'webSearch', 'webSearchMax', 'linkRead', 'linkMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   const fm = $('#f-mail');
   for (const k of ['adminEmail', 'smtpUser', 'smtpHost', 'smtpPort']) fm.elements[k].value = s[k] ?? '';
   fm.smtpPass.value = '';
@@ -818,6 +921,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   const f = e.target.elements;
   try {
     await api('/api/admin/settings', { body: {
+      remind: f.remind.value, research: f.research.value, researchModel: f.researchModel.value, researchSearches: f.researchSearches.value, researchLinks: f.researchLinks.value, researchPerDay: f.researchPerDay.value,
       webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, linkRead: f.linkRead.value, linkMax: f.linkMax.value, departments: f.departments.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, legalName: f.legalName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,

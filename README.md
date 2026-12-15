@@ -86,6 +86,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Nhắc việc và Tìm hiểu sâu (0.22.0)
+- **Nhắc việc**: nhân viên nói với AI "nhắc em gọi khách A lúc 3 giờ chiều mai" → AI gọi `dat_nhac` (giờ Việt Nam; mỗi tin nhắn gửi kèm giờ gửi nên AI tính đúng "chiều mai", "thứ Hai tới"); lặp hằng ngày/tuần/tháng; AI xem và xóa nhắc bằng `xem_nhac`, `xoa_nhac`. Mỗi người chỉ thấy và xóa nhắc của mình, tối đa 50 nhắc đang chờ, xa nhất 1 năm. Mục **⏰ Nhắc việc** ở cột trái: bật thông báo trên máy này, gửi thử, thêm tay, xem nhắc sắp tới và đã báo.
+- **Thông báo đẩy**: Web Push chuẩn (`lib/push.mjs`: khóa VAPID tự tạo lần đầu ở `DATA/push/vapid.json`, mã hóa aes128gcm theo RFC 8291, chỉ gửi tới máy chủ thông báo của Google, Apple, Mozilla, Microsoft). Máy chủ xét nhắc đến giờ mỗi 30 giây (`lib/remind.mjs`, dữ liệu `DATA/reminders.json`). Một máy dùng chung chỉ nhận nhắc của người bật thông báo sau cùng; đăng xuất thì tắt thông báo trên máy đó; tài khoản bị khóa không nhận. Khi mở app mà có nhắc chưa xem thì hiện dải báo ở đầu trang.
+- **iPhone**: phải cài lên màn hình chính trước (Safari → Chia sẻ → Thêm vào MH chính, iOS 16.4 trở lên), mở từ biểu tượng đó rồi mới bật thông báo được. Android/máy tính bật ngay trong Chrome/Edge.
+- **Tìm hiểu sâu**: tích ô **🔎 Tìm hiểu sâu** dưới ô chat, hoặc gõ câu bắt đầu "Tìm hiểu sâu…". AI dùng mô hình kỹ, tra tối đa 8 lượt, đọc kỹ tối đa 6 trang, viết báo cáo có Tóm tắt, các mục, "Chưa rõ" và "Nguồn" đánh số. Chỉ tìm hiểu doanh nghiệp, đại lý, đối thủ, hãng, sản phẩm, thị trường; không dò đời tư một người cụ thể.
+- **Chi phí**: khoảng 9.000đ một lần với mô hình kỹ (khoảng 3.000đ nếu chọn mô hình thường), tính vào hạn mức của người hỏi, sổ chi phí ghi `research`. Mặc định 5 lần/người/ngày; chặn khi hạn mức chu kỳ còn không đủ hoặc ngân sách tháng đã dùng trên 90%.
+- Quản trị → Cài đặt: bật/tắt Nhắc việc, bật/tắt Tìm hiểu sâu, mô hình (kỹ/thường), số lượt tìm (3–20), số trang đọc (1–10), số lần/người/ngày (0–50, 0 = tắt). Tắt tra mạng thì Tìm hiểu sâu cũng tắt.
+- Kiểm thử: `node test/remind.mjs`, `node test/research.mjs`.
+
 ## Đọc link, biểu đồ, cài lên điện thoại (0.21.0)
 - **Đọc link**: nhân viên dán link (bài báo, trang hãng, Google Docs/Sheets chia sẻ công khai, PDF, Excel/Word, ảnh) → AI tự đọc rồi trả lời. Máy chủ tự tải trang (`lib/link.mjs`): chỉ http/https cổng 80/443, chặn localhost, IP riêng, địa chỉ metadata, tên miền trỏ vào IP nội bộ (kiểm tra lại mỗi lần chuyển hướng), chặn tên miền của chính cổng; tối đa 8 MB, 15 giây, 30.000 chữ. Nội dung trang được đánh dấu là dữ liệu, AI không làm theo chỉ dẫn trong trang. Không tốn phí tra mạng, chỉ tốn token đọc chữ. Quản trị → Cài đặt: bật/tắt và số link tối đa mỗi câu (mặc định 3).
 - **Biểu đồ**: AI trả khối ```` ```bieudo {json} ```` (cột, đường, tròn, cột ngang, cột chồng); trang vẽ SVG ngay trong câu trả lời (`public/chart.js`) và có nút **Tải ảnh PNG** để dán vào báo cáo/slide. Chưa làm file PowerPoint.

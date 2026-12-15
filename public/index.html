@@ -63,6 +63,7 @@
         <div class="owner-side" id="owner-side">Dữ liệu thuộc về Công ty TNHH Thương mại Việt Tuấn</div>
         <div class="me-row">
           <span id="me-name"></span>
+          <button class="link" id="btn-remind" hidden>⏰ Nhắc việc<span id="rm-badge" class="badge" hidden></span></button>
           <button class="link" id="btn-assets">Tài sản<span id="as-badge" class="badge" hidden></span></button>
           <button class="link" id="btn-ledger">Sổ số liệu</button>
           <button class="link" id="btn-admin" hidden>Quản trị</button>
@@ -80,6 +81,7 @@
         <h1 id="chat-title">Cuộc trò chuyện mới</h1>
       </header>
       <button type="button" id="as-pend" class="as-pend" hidden></button>
+      <div id="rm-due" class="rm-due" hidden></div>
       <div id="msgs" class="msgs">
       </div>
       <form id="f-chat" class="composer">
@@ -93,6 +95,7 @@
         <div class="opts">
           <span class="row" style="gap:14px">
             <label id="img-wrap" hidden><input type="checkbox" id="mkimg"> 🖼 Tạo ảnh <span id="img-left" class="muted"></span></label>
+            <label id="rs-wrap" hidden title="AI tự tra nhiều nguồn trên mạng rồi viết báo cáo có nguồn về công ty, đại lý, đối thủ, hãng, sản phẩm. Mất 1–3 phút, tốn lượt dùng hơn câu thường."><input type="checkbox" id="research"> 🔎 Tìm hiểu sâu <span id="rs-left" class="muted"></span></label>
             <label id="deep-wrap" hidden><input type="checkbox" id="deep"> Phân tích kỹ (chậm hơn, tốn hơn)</label>
           </span>
           <span class="hint">Enter gửi · Alt+Enter xuống dòng · AI có thể nhầm, kiểm lại số trước khi gửi sếp</span>
@@ -221,6 +224,12 @@
           <label>Số lượt tìm tối đa mỗi câu hỏi<input name="webSearchMax" type="number" min="1" max="10"></label>
           <label>AI đọc nội dung link nhân viên dán vào (trang web, Google Docs/Sheets công khai, PDF; chặn địa chỉ nội bộ; chỉ tốn tiền đọc chữ)<select name="linkRead"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
           <label>Số link đọc tối đa mỗi câu hỏi<input name="linkMax" type="number" min="1" max="10"></label>
+          <label>Nhắc việc: AI đặt nhắc theo lời nhân viên, đúng giờ báo lên điện thoại/máy tính đã bật thông báo (miễn phí)<select name="remind"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
+          <label>Tìm hiểu sâu: nút 🔎 cho AI tra nhiều nguồn rồi viết báo cáo có nguồn (công ty, đại lý, đối thủ, sản phẩm; mỗi lần khoảng 9.000đ với mô hình kỹ, 3.000đ với mô hình thường, tính vào hạn mức người hỏi)<select name="research"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
+          <label>Tìm hiểu sâu: mô hình viết báo cáo<select name="researchModel"><option value="deep">Mô hình kỹ (báo cáo tốt hơn)</option><option value="fast">Mô hình thường (rẻ hơn khoảng 3 lần)</option></select></label>
+          <label>Tìm hiểu sâu: số lượt tìm tối đa mỗi lần (3–20)<input name="researchSearches" type="number" min="3" max="20"></label>
+          <label>Tìm hiểu sâu: số trang đọc kỹ tối đa mỗi lần (1–10)<input name="researchLinks" type="number" min="1" max="10"></label>
+          <label>Tìm hiểu sâu: số lần / người / ngày (0 = tắt)<input name="researchPerDay" type="number" min="0" max="50"></label>
           <label>Bên vẽ ảnh mặc định<select name="imageProvider"><option value="gemini">Gemini (rẻ)</option><option value="openai">OpenAI / ChatGPT</option></select></label>
           <label>Số ảnh mặc định / người / ngày (0 = tắt)<input name="imagesPerDay" type="number" min="0"></label>
           <label>Mô hình ảnh Gemini<input name="geminiImageModel"></label>
@@ -434,6 +443,27 @@
     <p class="err" id="pw-err"></p>
     <div class="row"><button class="btn primary" value="ok">Lưu</button><button class="btn" value="cancel" formnovalidate>Hủy</button></div>
   </form>
+</dialog>
+<dialog id="dlg-remind" class="rm-dlg">
+  <div class="card">
+    <div class="as-dlg-head"><h2>⏰ Nhắc việc</h2><button class="icon-btn" type="button" id="rm-close" aria-label="Đóng">✕</button></div>
+    <p class="muted">Nói với AI kiểu <i>"nhắc em gọi khách Bình Minh lúc 3 giờ chiều mai"</i> là xong, hoặc thêm tay ở dưới. Đúng giờ, AIGate báo lên các máy đã bật thông báo.</p>
+    <div class="rm-push">
+      <div id="rm-push-state" class="muted"></div>
+      <div class="row"><button class="btn primary" type="button" id="rm-push-on">🔔 Bật thông báo trên máy này</button><button class="btn" type="button" id="rm-push-off" hidden>Tắt trên máy này</button><button class="btn" type="button" id="rm-push-test" hidden>Gửi thử</button></div>
+      <p id="rm-ios" class="muted" hidden>Trên iPhone/iPad: phải <b>cài AIGate lên màn hình chính</b> (nút 📲 Cài lên điện thoại), mở AIGate từ biểu tượng mới rồi bấm Bật thông báo (cần iOS 16.4 trở lên).</p>
+    </div>
+    <form id="f-remind" class="rm-add">
+      <input name="text" placeholder="Việc cần nhắc, vd: gọi khách Bình Minh chốt đơn" maxlength="300" required>
+      <input name="at" type="datetime-local" required>
+      <select name="repeat"><option value="">Một lần</option><option value="ngay">Hằng ngày</option><option value="tuan">Hằng tuần</option><option value="thang">Hằng tháng</option></select>
+      <button class="btn">Thêm</button>
+    </form>
+    <h3>Sắp nhắc</h3>
+    <ul id="rm-active" class="rm-list"></ul>
+    <h3>Đã nhắc (7 ngày)</h3>
+    <ul id="rm-fired" class="rm-list"></ul>
+  </div>
 </dialog>
 <dialog id="dlg-install">
   <form method="dialog" class="card">

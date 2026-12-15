@@ -86,7 +86,7 @@ const fake = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     const body = JSON.parse(b); bodies.push(body);
     const last = body.messages.at(-1);
-    const lastText = typeof last.content === 'string' ? last.content : last.content.map((x) => x.text || '').join(' ');
+    const lastText = typeof last.content === 'string' ? last.content : last.content.filter((x) => !/^\[Gửi lúc /.test(x.text || '')).map((x) => x.text || '').join(' '); // bỏ dòng giờ gửi (0.22.0)
     const isResult = Array.isArray(last.content) && last.content[0]?.type === 'tool_result';
     let out, usage = { input_tokens: 50, output_tokens: 10 };
     if (/^Bạn tra thông số kỹ thuật/.test(body.system)) {

@@ -12,3 +12,23 @@ self.addEventListener('fetch', (e) => {
   if (r.method !== 'GET' || r.mode !== 'navigate') return; // API, file, ảnh: để trình duyệt tự xử lý
   e.respondWith(fetch(r).catch(() => new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })));
 });
+
+// Nhắc việc (0.22.0): máy chủ gửi thông báo đã mã hóa, chỉ máy này đọc được
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || '⏰ Nhắc việc', {
+    body: d.body || 'Anh/chị có một nhắc việc.', tag: d.tag || 'nhac', renotify: true, requireInteraction: true,
+    icon: '/icon-192.png', badge: '/icon-192.png', data: { url: d.url || '/?nhac=1' },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || '/', self.location.origin);
+  if (url.origin !== self.location.origin) return;
+  e.waitUntil((async () => {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of list) { if (new URL(c.url).origin === url.origin) { c.postMessage({ type: 'nhac' }); return c.focus(); } }
+    return self.clients.openWindow(url.href);
+  })());
+});
