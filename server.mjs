@@ -13,7 +13,7 @@ import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
-import { Stock, parseStock, normCode, codesInText, isKnown, SPEC_SYSTEM, specPrompt, parseSpecReply, specText, pushScript, PRICE_RE } from './lib/stock.mjs';
+import { Stock, parseStock, parsePrices, normCode, codesInText, isKnown, SPEC_SYSTEM, specPrompt, parseSpecReply, specText, pushScript, PRICE_RE } from './lib/stock.mjs';
 import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS } from './lib/assets.mjs';
 import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
@@ -21,7 +21,7 @@ import { makeBackup, listBackups, deriveKey, NAME_RE as BACKUP_NAME } from './li
 import { laptopScript } from './lib/backup-laptop.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.19.0';
+const VERSION = '0.20.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -595,7 +595,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   return msg;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
-const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
+const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -897,6 +897,32 @@ function stockIngest(rows, meta) {
   logErr('stock', `${meta.by || meta.source}: ${r.unchanged ? 'không đổi' : `${r.count} mã, thêm ${r.added.length}`}${q.queued ? `, ${q.queued} mã chờ tìm thông số` : ''}${q.paused ? `, ${q.paused} mã mới chưa có trong danh mục (tạm dừng tìm)` : ''}`);
   return { ok: true, count: r.count, unchanged: r.unchanged, added: r.added.length, addedCodes: r.added.slice(0, 20), warnings: parsed.warnings, layout: parsed.layout, specQueued: q.queued, specPaused: q.paused };
 }
+// Bảng giá (0.20.0): tab Bảng giá gửi cùng lượt với tab Hàng tồn. Chỉ vai trò được chọn (mặc định Nhân viên bán hàng)
+// và quản trị mới có công cụ tra_gia; người khác hỏi giá thì AI nói tài khoản chưa được xem giá.
+const canSeePrice = (u) => isAdmin(u) || (stock.config().priceRoles || []).includes(u?.role);
+function priceIngest(rows, meta) {
+  const parsed = parsePrices(rows);
+  const r = stock.savePrices(parsed, meta);
+  logErr('stock', `bảng giá ${meta.by || meta.source}: ${r.unchanged ? 'không đổi' : `${r.count} mã, ${r.lines} dòng giá`}`);
+  return { ok: true, count: r.count, lines: r.lines, unchanged: r.unchanged, warnings: parsed.warnings };
+}
+function priceLookup(q) {
+  const c = stock.prices(), cfg = stock.config(), site = cfg.priceSite || 'banhang.workshub.cloud';
+  if (!c) return `Hệ thống chưa có bảng giá. Nói với người hỏi là em chưa có giá, giá chốt xem ở ${site}.`;
+  const r = stock.searchPrices(q);
+  const out = {
+    bang_gia_cap_nhat_luc: vnTime(c.checkedAt), gia_doi_lan_cuoi: vnTime(c.changedAt), nguon: c.lastSource || c.source,
+    tong_ma_khop: r.total,
+    ket_qua: r.items.map((x) => ({ ma: x.code, ten: x.name, model: x.model, cac_dong_gia: x.lines })),
+    cach_doc: 'gia = giá trên bảng; giam = phần giảm; gia_sau_giam = giá sau giảm; ap_dung_tu = ngày áp dụng (ngày/tháng/năm); chinh_sach = mã chính sách. Đọc số ĐÚNG như bảng ghi, không tự quy đổi đơn vị, không tự tính thêm chiết khấu. Có ô ghi gọn (vd "300"): nói đúng con số trên bảng và nhắc xem giá chốt. Một mã nhiều dòng = nhiều chính sách: nêu đủ từng dòng.',
+    nhac: `Giá chốt xem ở ${site}`,
+  };
+  const ageH = (Date.now() - c.checkedAt) / 3600000;
+  if (ageH > cfg.staleHours) out.canh_bao = `Bảng giá đã ${Math.round(ageH)} giờ chưa gửi lên, giá có thể đã đổi. Phải nói rõ điều này với người hỏi.`;
+  if (!r.total) out.ghi_chu = 'Không thấy mã/tên này trong bảng giá. Nói đúng như vậy, không đoán giá.';
+  else if (r.total > r.items.length) out.ghi_chu = `Chỉ hiện ${r.items.length}/${r.total} mã khớp; cần thì hỏi lại cụ thể hơn.`;
+  return out;
+}
 const specView = (x) => ({ ma: x.code, thong_so: x.text, link_nguon: (x.sources || []).map((y) => y.url), do_tin_cay: x.conf, luu_y: 'AI tự tìm trên mạng, quản trị CHƯA DUYỆT: chỉ là tham khảo, nói rõ với người hỏi là chưa xác nhận.' });
 function stockLookup(q) {
   const c = stock.current();
@@ -1072,6 +1098,8 @@ function dataTools(u) {
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã tài sản, tên máy, serial, tên người giữ, bộ phận… Để trống = máy người hỏi đang giữ' }, cua_toi: { type: 'boolean', description: 'true = chỉ máy người hỏi đang giữ' } } } },
   { name: 'tra_ton_kho', description: 'Tra HÀNG TỒN của công ty theo bảng tồn mới nhất (tự đồng bộ từ bảng tính bán hàng hoặc tệp Bravo quản trị tải lên). Dùng mỗi khi hỏi còn hàng không, tồn bao nhiêu, mã nào còn hàng. Kết quả có thời điểm cập nhật, phải nói kèm. Không có giá.',
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã hàng, model hoặc tên hàng, vd "SHAEKJ15EVSST", "RF608WI", "máy giặt Electrolux 11kg"' } }, required: ['tu_khoa'] } },
+  ...(canSeePrice(u) ? [{ name: 'tra_gia', description: 'Tra GIÁ BÁN của công ty theo bảng giá mới nhất (tab Bảng giá của bảng tính bán hàng, tự gửi 15 phút một lần). Dùng mỗi khi hỏi giá, giá sau giảm, chính sách giá của một mã. Kết quả có giờ cập nhật, phải nói kèm, và luôn nhắc nơi xem giá chốt.',
+    input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã hàng, model hoặc tên hàng, vd "EHI7252BF", "điều hòa Aufit 24000"' } }, required: ['tu_khoa'] } }] : []),
   { name: 'quen', description: 'Xóa một điều đã ghi nhớ khi người dùng bảo quên/sai.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
   ];
 }
@@ -1104,6 +1132,7 @@ function runDataTool(u, convFiles, name, input, convId) {
     case 'quen': return { con_lai: ledger.removeNote(u.u, input.noi_dung).length };
     case 'tra_tai_san': return assetSearch(u, input);
     case 'tra_ton_kho': return stockLookup(input.tu_khoa);
+    case 'tra_gia': if (!canSeePrice(u)) return 'Tài khoản này chưa được xem giá trên AIGate.'; return priceLookup(input.tu_khoa);
     case 'tra_kien_thuc': {
       const r = kb.search(input.tu_khoa, { canSee: kbSeeFor(u), n: 8 });
       // thông số mã mới AI tự tìm, chưa duyệt: chỉ đưa khi đúng mã/tên được hỏi, kèm nhãn chưa duyệt
@@ -1221,7 +1250,8 @@ async function handleChat(u, body, emit) {
 - SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
 - GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Nhóm ghi nhớ của bộ phận này (chủ động nhớ những điều thuộc các nhóm này khi người dùng nhắc tới, kể cả khi họ không bảo "nhớ giúp"): ${memGroupsOf(u.dept).map((g) => g.name + (g.hint ? ' — ' + g.hint : '')).join('; ')}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
 - TỒN KHO: hỏi còn hàng, tồn bao nhiêu, mã nào còn thì tra_ton_kho trước khi trả lời. Luôn nói số tồn kèm thời điểm cập nhật (vd "theo bảng tồn cập nhật 09:30 ngày 15/12/2026"); có canh_bao thì nói rõ số có thể đã cũ. "Có nhiều hàng" nghĩa là bảng tồn ghi còn nhiều, không có số cụ thể. Không thấy trong bảng thì nói không thấy, không đoán. Thông số có nhãn CHƯA DUYỆT chỉ là tham khảo, phải nói rõ chưa xác nhận.
-- GIÁ / CÔNG NỢ của công ty: chỉ nêu khi có trong file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.
+${canSeePrice(u) ? `- GIÁ BÁN: hỏi giá thì tra_gia trước khi trả lời. Luôn nói kèm giờ cập nhật bảng giá (vd "theo bảng giá cập nhật 09:30 ngày 15/12/2026") và ngày áp dụng, đọc số đúng như bảng, mã nhiều dòng thì nêu đủ từng chính sách, cuối câu trả lời có giá luôn thêm "Giá chốt xem ở ${stock.config().priceSite || 'banhang.workshub.cloud'}". Có canh_bao thì nói rõ giá có thể đã đổi. Không đưa giá vào ghi nhớ chung hay de_xuat_kien_thuc.` : '- GIÁ BÁN: tài khoản này chưa được xem giá trên AIGate. Ai hỏi giá bán của công ty thì nói vậy, không đoán, không tra giá trên mạng thay cho giá công ty.'}
+- GIÁ / CÔNG NỢ của công ty: chỉ nêu khi có trong bảng giá (tra_gia), file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.
 ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính sách bảo hành của hãng, giá thị trường tham khảo, quy định pháp luật, thuế, tin tức, thông tin đối thủ) thì TỰ tìm bằng web_search, KHÔNG bắt người dùng cung cấp hay tự đi tra. Ưu tiên trang chính thức của hãng / cơ quan nhà nước. Khi dùng, ghi nguồn ngắn gọn (tên trang) và lưu ý thông tin có thể đã thay đổi. Giá trên mạng chỉ là giá thị trường tham khảo, KHÔNG phải giá bán của công ty. Thông tin NỘI BỘ (giá bán, chiết khấu, tồn kho, công nợ, khách hàng của công ty) không có trên mạng: không tìm, không đoán. Thứ tự tin cậy: kiến thức công ty đã duyệt > trang chính thức > nguồn khác.
 ` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
 - TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" bên trái.` + (memo ? '\n' + memo : '') + kbCtx + (canImage
@@ -1588,8 +1618,15 @@ async function route(req, res) {
     const rows = b.rows.filter(Array.isArray).map((r) => r.slice(0, 40).map((v) => String(v ?? '').slice(0, 300)));
     try {
       const r = stockIngest(rows, { source: `Bảng tính ${String(b.file || '').slice(0, 80)}${b.sheet ? `, tab ${String(b.sheet).slice(0, 60)}` : ''} (tự gửi)`.replace(/\s+/g, ' '), by: 'tự gửi', file: String(b.file || '').slice(0, 120) });
-      const c2 = stock.config(); c2.lastPush = { at: Date.now(), ip: clientIp(req), count: r.count, unchanged: r.unchanged }; stock.saveConfig(c2);
-      return send(res, 200, { ok: true, count: r.count, unchanged: r.unchanged, added: r.added });
+      // tab Bảng giá gửi kèm (0.20.0); lỗi bảng giá không làm hỏng lượt gửi bảng tồn
+      let gia = null;
+      if (Array.isArray(b.gia?.rows) && b.gia.rows.length <= 30000) {
+        const prow = b.gia.rows.filter(Array.isArray).map((x) => x.slice(0, 40).map((v) => String(v ?? '').slice(0, 300)));
+        try { gia = priceIngest(prow, { source: `Bảng tính ${String(b.file || '').slice(0, 80)}, tab ${String(b.gia.sheet || 'Bảng giá').slice(0, 60)} (tự gửi)`.replace(/\s+/g, ' '), by: 'tự gửi' }); }
+        catch (e) { gia = { ok: false, error: e.message }; }
+      }
+      const c2 = stock.config(); c2.lastPush = { at: Date.now(), ip: clientIp(req), count: r.count, unchanged: r.unchanged, ...(gia ? { priceCount: gia.count ?? 0, priceError: gia.error } : {}) }; stock.saveConfig(c2);
+      return send(res, 200, { ok: true, count: r.count, unchanged: r.unchanged, added: r.added, ...(gia ? { gia } : {}) });
     } catch (e) { return send(res, e.code || 400, { error: e.message }); }
   }
   // Chống gửi lệnh từ trang khác
@@ -2034,12 +2071,17 @@ async function route(req, res) {
         specCounts: { cho_duyet: count('cho_duyet'), cho_tim: count('cho_tim') + count('dang_tim'), tam_dung: count('tam_dung'), khong_thay: count('khong_thay'), loi: count('loi') },
         specToday: usageLines().filter((r) => r.kind === 'spec' && r.day === today).length,
         specMonthVnd: Math.round(spentVnd((r) => r.kind === 'spec' && (r.day || '').startsWith(today.slice(0, 7)))),
-        config: { autoSpec: cfg.autoSpec, specPerDay: cfg.specPerDay, staleHours: cfg.staleHours, ...(isOwner(u) ? { hasPush: !!cfg.pushHash, pushAt: cfg.pushAt || null, lastPush: cfg.lastPush || null } : {}) },
+        prices: (() => { const pc = stock.prices(); return pc && { changedAt: pc.changedAt, checkedAt: pc.checkedAt, source: pc.lastSource || pc.source, count: pc.items.length, lines: pc.lines, warnings: pc.warnings }; })(),
+        config: { autoSpec: cfg.autoSpec, specPerDay: cfg.specPerDay, staleHours: cfg.staleHours, priceRoles: cfg.priceRoles, priceSite: cfg.priceSite, ...(isOwner(u) ? { hasPush: !!cfg.pushHash, pushAt: cfg.pushAt || null, lastPush: cfg.lastPush || null } : {}) },
         isOwner: isOwner(u), hasKey: !!s.apiKeyEnc,
       });
     }
     if (p === '/api/admin/stock/search' && m === 'GET') {
       const r = stock.search(url.searchParams.get('q') || '', 100);
+      return send(res, 200, { total: r.total, items: r.items });
+    }
+    if (p === '/api/admin/stock/prices' && m === 'GET') {
+      const r = stock.searchPrices(url.searchParams.get('q') || '', 50);
       return send(res, 200, { total: r.total, items: r.items });
     }
     if (p === '/api/admin/stock/upload' && m === 'POST') {
@@ -2092,6 +2134,8 @@ async function route(req, res) {
       if (b.autoSpec !== undefined) cfg.autoSpec = b.autoSpec === 'off' || b.autoSpec === false ? 'off' : 'on';
       if (b.specPerDay !== undefined) { const n = Math.floor(+b.specPerDay); if (!(n >= 0 && n <= 100)) return send(res, 400, { error: 'Số mã tự tìm mỗi ngày từ 0 đến 100' }); cfg.specPerDay = n; }
       if (b.staleHours !== undefined) { const n = Math.floor(+b.staleHours); if (!(n >= 1 && n <= 720)) return send(res, 400, { error: 'Số giờ báo cũ từ 1 đến 720' }); cfg.staleHours = n; }
+      if (b.priceRoles !== undefined) { const l = (Array.isArray(b.priceRoles) ? b.priceRoles : []).map(String); if (l.some((x) => !ROLES[x] || x === 'owner' || x === 'admin')) return send(res, 400, { error: 'Vai trò không đúng' }); cfg.priceRoles = [...new Set(l)]; }
+      if (b.priceSite !== undefined) { const v = String(b.priceSite).trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if (!/^[a-z0-9.-]+\.[a-z]{2,}(\/[\w./-]*)?$/i.test(v)) return send(res, 400, { error: 'Địa chỉ xem giá chốt không đúng (vd banhang.workshub.cloud)' }); cfg.priceSite = v; }
       stock.saveConfig(cfg);
       return send(res, 200, { ok: true });
     }

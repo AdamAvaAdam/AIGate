@@ -347,7 +347,7 @@
           <p class="muted" id="st-push-state"></p>
           <div class="row"><button class="btn" id="st-push">Tạo mã gửi và đoạn mã cho bảng tính</button></div>
           <div id="st-script-box" hidden>
-            <p class="muted">Mở bảng tính có tab <b>Hàng tồn</b> → <b>Tiện ích mở rộng → Apps Script</b> → xóa nội dung sẵn có, dán đoạn dưới vào, bấm <b>Lưu</b>. Chọn hàm <b>caiLich</b> rồi bấm <b>Chạy</b>, đồng ý cấp quyền khi Google hỏi. Từ đó bảng tự gửi 15 phút một lần. Đoạn mã có mã gửi riêng: đừng gửi cho ai; tạo mã mới thì mã cũ hết hiệu lực.</p>
+            <p class="muted">Mở bảng tính có tab <b>Hàng tồn</b> (và tab <b>Bảng giá</b>) → <b>Tiện ích mở rộng → Apps Script</b> → dán đoạn dưới vào một tệp riêng (vd <b>AIGate_HangTon.gs</b>; không dán đè tệp đang chạy việc khác như Code.gs), bấm <b>Lưu</b>. Chọn hàm <b>caiLich</b> rồi bấm <b>Chạy</b>, đồng ý cấp quyền khi Google hỏi. Từ đó bảng tự gửi 15 phút một lần. Đoạn mã có mã gửi riêng: đừng gửi cho ai; tạo mã mới thì mã cũ hết hiệu lực.</p>
             <textarea id="st-script" rows="8" readonly style="font-family:monospace;font-size:12px"></textarea>
             <div class="row"><button class="btn primary" id="st-copy">Chép đoạn mã</button></div>
           </div>
@@ -359,6 +359,15 @@
             <button class="btn">Lưu</button>
           </form>
         </div>
+        <h2>Bảng giá</h2>
+        <p class="muted">Tab <b>Bảng giá</b> của bảng tính bán hàng gửi lên cùng lượt với tab Hàng tồn. Chỉ các vai trò chọn dưới đây (và quản trị) hỏi giá được; câu trả lời có giá luôn kèm giờ cập nhật và nhắc nơi xem giá chốt. Người khác hỏi giá thì AI nói tài khoản chưa được xem giá.</p>
+        <div id="pr-state" class="muted"></div>
+        <form id="f-pr-cfg" class="owner-only">
+          <div class="row" id="pr-roles"></div>
+          <div class="row"><label>Xem giá chốt ở <input name="priceSite" placeholder="banhang.workshub.cloud" style="width:240px"></label><button class="btn">Lưu</button></div>
+        </form>
+        <div class="row"><input id="pr-q" placeholder="Gõ mã hoặc tên hàng để xem giá…"></div>
+        <div class="tblwrap"><table class="tbl" id="pr-items"></table></div>
         <h2>Mã mới chưa có trong danh mục</h2>
         <p class="muted" id="st-spec-state"></p>
         <div class="row" id="st-resume-row" hidden><button class="btn" id="st-resume">Tìm thông số cho các mã đang tạm dừng</button></div>

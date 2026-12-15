@@ -86,6 +86,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Bảng giá cho nhân viên bán hàng (0.20.0)
+
+- Đoạn Apps Script (Quản trị → Hàng tồn → "Tạo mã gửi…") nay gửi luôn tab `Bảng giá` của bảng tính bán hàng cùng lượt với tab `Hàng tồn`, 15 phút một lần, cùng một mã gửi. Bảng giá lỗi thì vẫn nhận bảng tồn. Đã cài đoạn mã 0.18.0 thì tạo mã gửi mới rồi dán đè vào đúng tệp đó (hàm vẫn là `dayTonKho`, `caiLich`).
+- Bố cục tab Bảng giá: dòng chỉ có tên hàng bị bỏ qua; dòng giá: A mã, B tên, C model, D giá, E giảm, F giá sau giảm, G ngày áp dụng, H chính sách. Một mã nhiều dòng = nhiều chính sách. Số giữ nguyên như bảng ghi (không tự quy đổi). Bảng có dòng tiêu đề ("Mã hàng", "Đơn giá", "Giá sau giảm"…) cũng đọc được.
+- Công cụ `tra_gia` chỉ có ở tài khoản vai trò được chọn (mặc định **Nhân viên bán hàng**) và quản trị. Người khác hỏi giá thì AI nói tài khoản chưa được xem giá. Câu trả lời có giá luôn kèm giờ cập nhật bảng giá, ngày áp dụng và câu "Giá chốt xem ở banhang.workshub.cloud". Quản trị cao nhất đổi vai trò và địa chỉ xem giá chốt ở Quản trị → Hàng tồn → Bảng giá.
+- Kiểm thử: `node test/stock.mjs`.
+
 ## Hàng tồn và thông số mã mới (0.18.0)
 
 AI trả lời "còn hàng không, tồn bao nhiêu" theo bảng tồn mới nhất (công cụ `tra_ton_kho`), luôn kèm giờ cập nhật; bảng để quá lâu (mặc định 24 giờ) thì AI nói rõ số có thể đã cũ. Bảng tồn không có giá.

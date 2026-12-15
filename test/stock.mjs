@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { parseStock, Stock, normCode, parseSpecReply, specText, isKnown, codesInText } from '../lib/stock.mjs';
+import { parseStock, parsePrices, Stock, normCode, parseSpecReply, specText, isKnown, codesInText } from '../lib/stock.mjs';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 // ---------- 1) đọc bảng tồn ----------
@@ -61,6 +61,21 @@ const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
   assert.equal(parseSpecReply('{"tim_thay": true, "thong_so": [{"ten": "A", "gia_tri": "B"}], "nguon": ["https://x.vn"], "do_tin_cay": "cao"}').conf, 'thap', 'không có nguồn kiểm chứng thì độ tin cậy thấp');
   assert.equal(normCode(' ewf-11.24 '), 'EWF1124');
   console.log('✓ đọc bảng tồn (tab Hàng tồn và báo cáo Bravo nhiều kho), tìm theo mã/model/tên, lọc giá và nguồn');
+  // bảng giá: dòng tên hàng bỏ qua, một mã nhiều chính sách, số giữ nguyên chữ
+  const pp = parsePrices([
+    ['Bàn là Electrolux EDI1004'],
+    ['ELECBLEDI1004', 'Bàn là Electrolux EDI1004', 'EDI1004', '300', '', '300', '01/12/26', 'ELEC26.12'],
+    ['Dàn lạnh Điều hòa AUFIT - AFW24FHA4DI-3VN'],
+    ['AFW24FHA4DI-3VN', 'Dàn lạnh Điều hòa AUFIT - AFW24FHA4DI-3VN', 'AFW24FHA4DI-3VN', '12,000,000', '1,080,000', '10,920,000', '01/12/26', 'AUFITT12.26'],
+    ['AFW24FHA4DI-3VN', 'Dàn lạnh Điều hòa AUFIT - AFW24FHA4DI-3VN', 'AFW24FHA4DI-3VN', '12,000,000', '730', '11,270,000', '01/12/26', 'AUFITT12.26'],
+    ['AFW24FHA4DI-3VN', 'Dàn lạnh Điều hòa AUFIT - AFW24FHA4DI-3VN', 'AFW24FHA4DI-3VN', '12,000,000', '730', '11,270,000', '01/12/26', 'AUFITT12.26'],
+  ]);
+  assert.equal(pp.items.length, 2);
+  assert.deepEqual(pp.items[0].lines, [{ gia: '300', gia_sau_giam: '300', ap_dung_tu: '01/12/26', chinh_sach: 'ELEC26.12' }]);
+  assert.equal(pp.items[1].lines.length, 2, 'dòng trùng hệt bỏ, khác giảm giữ');
+  const ph = parsePrices([['Mã hàng', 'Tên hàng', 'Đơn giá', 'Giá sau giảm'], ['X123', 'Hàng X', '1.000.000', '900.000']]);
+  assert.equal(ph.layout, 'có tên cột'); assert.equal(ph.items[0].lines[0].gia_sau_giam, '900.000');
+  console.log('✓ đọc bảng giá (tab Bảng giá: nhiều chính sách mỗi mã, số giữ nguyên như bảng)');
 }
 
 // ---------- 2) máy chủ ----------
@@ -82,6 +97,7 @@ const fake = http.createServer((req, res) => {
       else if (body.messages.length === 1) out = { content: [{ type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: code } }, { type: 'web_search_tool_result', tool_use_id: 's1', content: [{ type: 'web_search_result', url: SEEN_URL, title: 'Toshiba GR-RT400WE' }] }], stop_reason: 'pause_turn' };
       else out = { content: [{ type: 'text', text: JSON.stringify({ tim_thay: true, ten: 'Tủ lạnh Toshiba GR-RT400WE-PMV', hang: 'Toshiba', model: 'GR-RT400WE-PMV', thong_so: [{ ten: 'Dung tích', gia_tri: '311 lít' }, { ten: 'Giá', gia_tri: '8.490.000đ' }], tinh_nang: ['Origin Inverter'], nguon: [SEEN_URL, 'https://bia-dat.example/x'], do_tin_cay: 'cao' }) }], stop_reason: 'end_turn' };
     } else if (isResult) out = { content: [{ type: 'text', text: 'KQ: ' + last.content[0].content }], stop_reason: 'end_turn' };
+    else if (/^GIA /.test(lastText)) out = { content: [{ type: 'tool_use', id: 't3', name: 'tra_gia', input: { tu_khoa: lastText.split('GIA ')[1] } }], stop_reason: 'tool_use' };
     else if (/TONKHO/.test(lastText)) out = { content: [{ type: 'tool_use', id: 't1', name: 'tra_ton_kho', input: { tu_khoa: lastText.split('TONKHO ')[1] } }], stop_reason: 'tool_use' };
     else if (/KIENTHUC/.test(lastText)) out = { content: [{ type: 'tool_use', id: 't2', name: 'tra_kien_thuc', input: { tu_khoa: lastText.split('KIENTHUC ')[1] } }], stop_reason: 'tool_use' };
     else out = { content: [{ type: 'text', text: 'Dạ.' }], stop_reason: 'end_turn' };
@@ -103,8 +119,9 @@ try {
   await call('/api/setup', { code, u: 'dung', pw: 'matkhau123' });
   await call('/api/login', { u: 'dung', pw: 'matkhau123' });
   await call('/api/admin/settings', { apiKey: 'sk-ant-test-AAAAAAAAAAAAAAAAAAAAAAAAAAAA' });
-  await call('/api/admin/users/bulk', { items: [{ u: 'bh1', name: 'Trần Văn Nam', dept: 'Bán hàng', createIfMissing: true }] });
+  await call('/api/admin/users/bulk', { items: [{ u: 'bh1', name: 'Trần Văn Nam', dept: 'Bán hàng', createIfMissing: true }, { u: 'nvbh', name: 'Lê Thị Hoa', role: 'banhang', createIfMissing: true }] });
   const bh = (await call('/api/admin/as', { u: 'bh1' })).j.token;
+  const nvbh = (await call('/api/admin/as', { u: 'nvbh' })).j.token;
   // danh mục sản phẩm đã nạp: các mã này đã "có", không tìm lại
   const doc = '# Danh mục\n\n## Tủ lạnh Toshiba GR-RF608WI-PMV(50) (mã TOSTLRF608WI-PMV)\n\nTủ lạnh Toshiba, mã hàng TOSTLRF608WI-PMV; thông số: Dung tích: 474 lít\n\n## Máy giặt Electrolux (mã EWF1124D3EC.)\n\nMáy giặt, mã hàng EWF1124D3EC.; thông số: 11 kg';
   await call('/api/admin/kb/doc', Buffer.from(doc), { 'x-file-name': encodeURIComponent('Danh mục.md'), 'x-scope': encodeURIComponent('Toàn công ty'), 'content-type': 'application/octet-stream' });
@@ -197,5 +214,50 @@ try {
   assert.equal(bodies.filter((b) => /^Bạn tra thông số/.test(b.system)).length, 3, 'hạn mức 0 mã/ngày thì không tìm');
   r = await call('/api/admin/stock/config', { specPerDay: 500 }); assert.equal(r.status, 400);
   console.log('✓ quyền và hạn mức mỗi ngày');
+
+  // bảng giá gửi cùng lượt; đoạn mã mới có tab Bảng giá
+  r = await call('/api/admin/stock/push-code', {});
+  const tok2 = /const AIGATE_MA = "([^"]+)"/.exec(r.j.script)[1];
+  assert.match(r.j.script, /const TAB_GIA = "Bảng giá"/); assert.match(r.j.script, /gia: gia/);
+  assert.equal((await push(tok, rows)).status, 401, 'tạo mã mới thì mã cũ hết hiệu lực');
+  const priceRows = [
+    ['Tủ lạnh Toshiba GR-RF608WI-PMV'],
+    ['TOSTLRF608WI-PMV(50)', 'Tủ lạnh Toshiba GR-RF608WI-PMV(50)', 'GR-RF608WI-PMV', '15,000,000', '500', '14,500,000', '15/12/26', 'TOST12.26'],
+    ['TOSTLRF608WI-PMV(50)', 'Tủ lạnh Toshiba GR-RF608WI-PMV(50)', 'GR-RF608WI-PMV', '15,000,000', '1,000,000', '14,000,000', '15/12/26', 'TOSDL12.26'],
+  ];
+  const pushBoth = (t, gia) => fetch('http://127.0.0.1:5696/api/stock/push', { method: 'POST', headers: { authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: JSON.stringify({ sheet: 'Hàng tồn', file: 'BanHang', rows, gia }) }).then(async (x) => ({ status: x.status, j: await x.json() }));
+  r = await pushBoth(tok2, { sheet: 'Bảng giá', rows: priceRows });
+  assert.equal(r.status, 200, JSON.stringify(r.j)); assert.equal(r.j.gia.count, 1); assert.equal(r.j.gia.lines, 2);
+  r = await pushBoth(tok2, { sheet: 'Bảng giá', rows: [['chỉ tên hàng']] });
+  assert.equal(r.status, 200, 'bảng giá lỗi không làm hỏng bảng tồn'); assert.equal(r.j.gia.ok, false);
+  r = await call('/api/admin/stock');
+  assert.equal(r.j.prices.count, 1); assert.match(r.j.prices.source, /tab Bảng giá \(tự gửi\)/); assert.deepEqual(r.j.config.priceRoles, ['banhang']);
+  r = await call('/api/admin/stock/prices?q=RF608WI');
+  assert.equal(r.j.items[0].lines.length, 2);
+  console.log('✓ bảng tính gửi luôn tab Bảng giá (mã cũ hết hiệu lực khi tạo mã mới; bảng giá lỗi không chặn bảng tồn)');
+
+  // chỉ nhân viên bán hàng (và quản trị) có công cụ tra_gia; câu trả lời kèm giờ cập nhật và nơi xem giá chốt
+  bodies.length = 0;
+  r = await call('/api/chat', { text: 'GIA RF608WI' }, undefined, nvbh);
+  let req1 = bodies.find((b) => Array.isArray(b.tools));
+  assert.ok(req1.tools.some((t) => t.name === 'tra_gia')); assert.match(req1.system, /GIÁ BÁN: hỏi giá thì tra_gia[\s\S]*Giá chốt xem ở banhang\.workshub\.cloud/);
+  assert.match(r.j.message.text, /"bang_gia_cap_nhat_luc":"\d\d:\d\d ngày \d\d\/\d\d\/\d{4}"/);
+  assert.match(r.j.message.text, /"gia_sau_giam":"14,500,000"[\s\S]*"gia_sau_giam":"14,000,000"/);
+  assert.match(r.j.message.text, /"nhac":"Giá chốt xem ở banhang\.workshub\.cloud"/);
+  bodies.length = 0;
+  r = await call('/api/chat', { text: 'GIA RF608WI' }, undefined, bh);
+  req1 = bodies.find((b) => Array.isArray(b.tools));
+  assert.ok(!req1.tools.some((t) => t.name === 'tra_gia'), 'nhân viên thường không có công cụ giá');
+  assert.match(req1.system, /tài khoản này chưa được xem giá trên AIGate/);
+  assert.match(r.j.message.text, /chưa được xem giá/, 'gọi lén công cụ giá cũng bị chặn');
+  // quản trị cao nhất đổi vai trò được xem giá
+  assert.equal((await call('/api/admin/stock/config', { priceRoles: ['owner'] })).status, 400);
+  assert.equal((await call('/api/admin/stock/config', { priceRoles: ['banhang', 'user'], priceSite: 'https://banhang.workshub.cloud/' })).status, 200);
+  assert.equal((await call('/api/admin/stock')).j.config.priceSite, 'banhang.workshub.cloud');
+  bodies.length = 0;
+  r = await call('/api/chat', { text: 'GIA RF608WI' }, undefined, bh);
+  assert.match(r.j.message.text, /"gia_sau_giam":"14,500,000"/);
+  assert.equal((await call('/api/admin/stock/prices?q=x', undefined, undefined, bh)).status, 403);
+  console.log('✓ giá chỉ cho nhóm bán hàng (đổi được trong Quản trị), kèm giờ cập nhật và nhắc xem giá chốt');
   console.log('TẤT CẢ ĐẠT');
 } finally { srv.kill(); fake.close(); }

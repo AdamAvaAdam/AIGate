@@ -612,6 +612,16 @@ async function loadStock() {
     $('#st-push-state').textContent = cfg.hasPush ? `Mã gửi tạo lúc ${stTime(cfg.pushAt)}.${cfg.lastPush ? ` Bảng tính gửi lần cuối ${stTime(cfg.lastPush.at)} (${cfg.lastPush.count} mã${cfg.lastPush.unchanged ? ', không đổi' : ''}).` : ' Bảng tính chưa gửi lần nào.'}` : 'Chưa cài. Bấm nút dưới để lấy đoạn mã dán vào bảng tính.';
     const f = $('#f-st-cfg'); f.autoSpec.value = cfg.autoSpec; f.specPerDay.value = cfg.specPerDay; f.staleHours.value = cfg.staleHours;
   }
+  const pc = r.prices;
+  $('#pr-state').innerHTML = pc
+    ? `Đang có <b>${pc.count.toLocaleString('vi-VN')}</b> mã (${pc.lines.toLocaleString('vi-VN')} dòng giá). Giá đổi lần cuối: <b>${esc(stTime(pc.changedAt))}</b> · nhận lần cuối: ${esc(stTime(pc.checkedAt))} · nguồn: ${esc(pc.source)}${pc.warnings?.length ? `<br>⚠ ${esc(pc.warnings.join('; '))}` : ''}`
+    : 'Chưa có bảng giá. Bảng tính gửi tab Bảng giá khi dùng đoạn mã từ bản 0.20.0 trở đi (tạo mã gửi mới rồi dán lại).';
+  if (r.isOwner) {
+    const pick = new Set(cfg.priceRoles || []);
+    $('#pr-roles').innerHTML = 'Được hỏi giá: ' + ['banhang', 'user', 'ketoan', 'truongbp'].map((k) => `<label class="chk"><input type="checkbox" value="${k}"${pick.has(k) ? ' checked' : ''}> ${esc({ banhang: 'Nhân viên bán hàng', user: 'Nhân viên', ketoan: 'Kế toán', truongbp: 'Trưởng phòng' }[k])}</label>`).join('') + ' <span class="muted">(quản trị luôn xem được)</span>';
+    $('#f-pr-cfg').priceSite.value = cfg.priceSite || '';
+  }
+  prSearch();
   const n = r.specCounts;
   $('#st-badge').hidden = !n.cho_duyet; $('#st-badge').textContent = n.cho_duyet || '';
   $('#st-spec-state').textContent = `Mã có trong bảng tồn mà kho kiến thức chưa có thì AI tự tìm thông số trên trang hãng (không lấy giá), ghi nguồn, rồi chờ anh duyệt mới đưa vào kiến thức chung. Trước khi duyệt, AI vẫn nói được nhưng luôn kèm câu "chưa xác nhận". `
@@ -643,6 +653,23 @@ async function stSearch() {
     host.innerHTML = '<tr><th>Mã</th><th>Tên</th><th>ĐVT</th><th>Tồn</th><th>Nhóm</th></tr>' + (r.items.length ? r.items.map((x) => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.unit)}</td><td>${x.qty !== null && x.qty !== undefined ? x.qty.toLocaleString('vi-VN') : esc(x.note || 'chưa rõ')}${x.kho ? `<br><small class="muted">${x.kho.map((k) => esc(k.kho + ': ' + (k.ton ?? k.ghi_chu ?? '?'))).join('; ')}</small>` : ''}</td><td>${esc(x.group)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">Không thấy.</td></tr>') + (r.total > r.items.length ? `<tr><td colspan="5" class="muted">Còn ${r.total - r.items.length} dòng nữa, gõ cụ thể hơn.</td></tr>` : '');
   } catch (e) { host.innerHTML = `<tr><td>${esc(e.message)}</td></tr>`; }
 }
+async function prSearch() {
+  const q = $('#pr-q').value.trim();
+  const host = $('#pr-items');
+  if (!q) { host.innerHTML = '<tr><td class="muted">Gõ mã hoặc tên hàng để xem giá đang có trên AIGate.</td></tr>'; return; }
+  try {
+    const r = await api('/api/admin/stock/prices?q=' + encodeURIComponent(q));
+    const rows = r.items.flatMap((x) => x.lines.map((l, i) => `<tr><td>${i ? '' : esc(x.code)}</td><td>${i ? '' : esc(x.name)}</td><td>${esc(l.gia || '')}</td><td>${esc(l.giam || '')}</td><td>${esc(l.gia_sau_giam || '')}</td><td>${esc(l.ap_dung_tu || '')}</td><td>${esc(l.chinh_sach || '')}</td></tr>`));
+    host.innerHTML = '<tr><th>Mã</th><th>Tên</th><th>Giá</th><th>Giảm</th><th>Sau giảm</th><th>Áp dụng từ</th><th>Chính sách</th></tr>' + (rows.length ? rows.join('') : '<tr><td colspan="7" class="muted">Không thấy.</td></tr>') + (r.total > r.items.length ? `<tr><td colspan="7" class="muted">Còn ${r.total - r.items.length} mã nữa, gõ cụ thể hơn.</td></tr>` : '');
+  } catch (e) { host.innerHTML = `<tr><td>${esc(e.message)}</td></tr>`; }
+}
+let prTimer;
+$('#pr-q').oninput = () => { clearTimeout(prTimer); prTimer = setTimeout(prSearch, 250); };
+$('#f-pr-cfg').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const priceRoles = $$('#pr-roles input:checked').map((x) => x.value);
+  try { await api('/api/admin/stock/config', { body: { priceRoles, priceSite: e.target.priceSite.value } }); toast('Đã lưu'); loadStock(); } catch (err) { toast(err.message); }
+});
 let stTimer;
 $('#st-q').oninput = () => { clearTimeout(stTimer); stTimer = setTimeout(stSearch, 250); };
 $('#st-file').onchange = async (e) => {
