@@ -209,12 +209,18 @@ function lockedFor(key) {
   const f = fails.get(key);
   return f && f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 60000) : 0;
 }
+// Đếm lần sai trong 15 phút gần nhất (trước đây cộng dồn mãi: cả văn phòng chung một IP,
+// gõ sai đủ 30 lần trong nhiều ngày là khóa cả văn phòng 5 phút).
+const FAIL_WINDOW_MS = 15 * 60000;
 function noteFail(key, limit = 5) {
-  const f = fails.get(key) || { n: 0, until: 0 };
+  const now = Date.now();
+  const f = fails.get(key) || { n: 0, until: 0, from: now };
+  if (!f.from || now - f.from > FAIL_WINDOW_MS) { f.n = 0; f.from = now; }
   f.n += 1;
-  if (f.n >= limit) { f.until = Date.now() + 5 * 60000; f.n = 0; }
+  if (f.n >= limit) { f.until = now + 5 * 60000; f.n = 0; f.from = now; }
   fails.set(key, f);
 }
+setInterval(() => { const now = Date.now(); for (const [k, f] of fails) if (f.until <= now && now - (f.from || 0) > FAIL_WINDOW_MS) fails.delete(k); }, 10 * 60000).unref();
 
 // ---------- Tiện ích HTTP ----------
 function send(res, code, body, headers = {}) {
@@ -302,10 +308,29 @@ function costUsd(model, usage) {
   const pout = long ? p.outLong ?? p.out : p.out;
   return (inTok * pin + cw * pin * 1.25 + cr * pin * 0.1 + out * pout) / 1e6 + (usage.server_tool_use?.web_search_requests || 0) * 0.01;
 }
+// Sổ chi phí chỉ ghi thêm ở cuối, nên giữ sẵn trong bộ nhớ và mỗi lần chỉ đọc phần mới ghi thêm.
+// Trước đây mỗi câu hỏi đọc lại cả sổ (2 lần): sổ dài ra sau vài tháng thì mọi người phải chờ.
+// Tệp bị thay (khôi phục sao lưu) hoặc ngắn đi thì đọc lại từ đầu.
+const usageCache = { ino: -1, size: 0, rows: [] };
 function usageLines() {
-  try {
-    return fs.readFileSync(P('usage.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  } catch { return []; }
+  const file = P('usage.jsonl');
+  let st;
+  try { st = fs.statSync(file); } catch { usageCache.ino = -1; usageCache.size = 0; usageCache.rows = []; return usageCache.rows; }
+  if (st.ino !== usageCache.ino || st.size < usageCache.size) { usageCache.ino = st.ino; usageCache.size = 0; usageCache.rows = []; }
+  if (st.size > usageCache.size) {
+    let fd;
+    try {
+      fd = fs.openSync(file, 'r');
+      const buf = Buffer.alloc(st.size - usageCache.size);
+      const got = fs.readSync(fd, buf, 0, buf.length, usageCache.size);
+      const end = buf.lastIndexOf(10, got - 1); // chỉ lấy tới dòng trọn vẹn cuối cùng
+      if (end >= 0) {
+        for (const l of buf.subarray(0, end).toString('utf8').split('\n')) { if (!l) continue; try { usageCache.rows.push(JSON.parse(l)); } catch {} }
+        usageCache.size += end + 1;
+      }
+    } catch { /* đọc lỗi thì giữ phần đã có */ } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
+  }
+  return usageCache.rows;
 }
 function spentVnd(filter) {
   return usageLines().filter(filter).reduce((s, x) => s + (x.vnd || 0), 0);
