@@ -3,12 +3,17 @@
 # Chạy bằng root:
 #   curl -fsSL https://raw.githubusercontent.com/AdamAvaAdam/AIGate/main/install.sh | bash
 # Tên miền riêng (không bắt buộc):  ... | DOMAIN=ai.viettuan.vn bash
+# Kho riêng tư: máy chủ kéo mã bằng khóa chỉ đọc /etc/aigate/deploy_key (thêm khóa .pub vào Deploy keys của kho).
 set -euo pipefail
 
 REPO="${REPO:-https://github.com/AdamAvaAdam/AIGate.git}"
 APP=/opt/aigate
 DATA=/var/lib/aigate
 PORT=5200
+KEYDIR=/etc/aigate
+KEY=$KEYDIR/deploy_key
+SSH_URLS="git@github.com:AdamAvaAdam/AIGate.git ssh://git@ssh.github.com:443/AdamAvaAdam/AIGate.git"
+GH_HOSTKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 
 say() { echo -e "\n\033[1;32m==> $*\033[0m"; }
 trap 'echo -e "\n\033[1;31m!!! LOI o dong $LINENO: $BASH_COMMAND\033[0m\nChup man hinh nay gui Claude."' ERR
@@ -34,16 +39,16 @@ install_node_tarball() {
   hash -r
 }
 if [ "$PM" = dnf ]; then
-  dnf install -y git curl tar xz
+  dnf install -y git curl tar xz openssh-clients
   if ! node_ok; then
     dnf module reset -y nodejs >/dev/null 2>&1 || true
     dnf module install -y nodejs:22/common || dnf module install -y nodejs:20/common || true
   fi
 else
   export DEBIAN_FRONTEND=noninteractive
-  if ! command -v git >/dev/null || ! command -v xz >/dev/null; then
+  if ! command -v git >/dev/null || ! command -v xz >/dev/null || ! command -v ssh-keygen >/dev/null; then
     apt-get -o DPkg::Lock::Timeout=600 -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=20 update -y || true
-    apt-get -o DPkg::Lock::Timeout=600 install -y git curl ca-certificates xz-utils
+    apt-get -o DPkg::Lock::Timeout=600 install -y git curl ca-certificates xz-utils openssh-client
   fi
 fi
 node_ok || install_node_tarball
@@ -51,13 +56,42 @@ export PATH=/usr/local/bin:$PATH
 node -v
 [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || { echo "Cần Node.js 20 trở lên"; exit 1; }
 
+say "Khóa chỉ đọc để kéo mã từ GitHub (dùng khi kho riêng tư)"
+mkdir -p "$KEYDIR"; chmod 755 "$KEYDIR"
+printf 'github.com %s\n[ssh.github.com]:443 %s\n' "$GH_HOSTKEY" "$GH_HOSTKEY" > "$KEYDIR/github_known_hosts"; chmod 644 "$KEYDIR/github_known_hosts"
+[ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C "aigate-chi-doc@$(hostname)" -f "$KEY"
+chmod 600 "$KEY"; chmod 644 "$KEY.pub"
+SSHCMD="ssh -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KEYDIR/github_known_hosts -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=15"
+
 say "Tải mã AIGate"
 git config --system --get-all safe.directory 2>/dev/null | grep -qx "$APP" || git config --system --add safe.directory "$APP"
-if [ -d "$APP/.git" ]; then git -C "$APP" fetch -q origin && git -C "$APP" reset -q --hard origin/HEAD; else rm -rf "$APP"; git clone -q "$REPO" "$APP"; fi
+fetch_code() {
+  local u
+  for u in $SSH_URLS; do git -C "$APP" -c core.sshCommand="$SSHCMD" fetch -q --prune "$u" '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/*:refs/tags/*' 2>/dev/null && return 0; done
+  GIT_TERMINAL_PROMPT=0 git -C "$APP" -c credential.helper= fetch -q --prune "$REPO" '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/*:refs/tags/*'
+}
+no_access() {
+  echo; echo "Không kéo được mã từ GitHub. Nếu kho đã riêng tư: thêm khóa dưới đây vào kho AIGate → Settings → Deploy keys (KHÔNG tick quyền ghi), rồi chạy lại."
+  cat "$KEY.pub"; exit 1
+}
+if [ "${AIGATE_SKIP_FETCH:-}" = 1 ] && [ -d "$APP/.git" ]; then
+  echo "Mã đã được bộ chạy lệnh kéo về, bỏ qua bước tải."
+elif [ -d "$APP/.git" ]; then
+  fetch_code || no_access
+  git -C "$APP" reset -q --hard origin/main
+else
+  rm -rf "$APP"
+  ok=0
+  for u in $SSH_URLS; do GIT_SSH_COMMAND="$SSHCMD" git clone -q "$u" "$APP" 2>/dev/null && { ok=1; break; }; rm -rf "$APP"; done
+  [ $ok = 1 ] || GIT_TERMINAL_PROMPT=0 git clone -q "$REPO" "$APP" || no_access
+  git -C "$APP" remote set-url origin "$REPO"
+fi
 
 say "Tạo người dùng hệ thống và thư mục dữ liệu"
 id aigate >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /sbin/nologin aigate
-mkdir -p "$DATA"; chown -R aigate:aigate "$DATA" "$APP"; chmod 700 "$DATA"
+mkdir -p "$DATA"; chown -R aigate:aigate "$DATA"; chmod 700 "$DATA"
+# Thư mục mã thuộc root, cổng AI chỉ đọc được: lỗi trong app không sửa được mã của chính nó.
+chown -R root:root "$APP"; chmod -R u+rwX,go+rX,go-w "$APP"
 
 say "Tạo dịch vụ chạy nền"
 cat >/etc/systemd/system/aigate.service <<EOF
@@ -81,7 +115,7 @@ RestartSec=3
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=$DATA $APP
+ReadWritePaths=$DATA
 PrivateTmp=true
 
 [Install]
@@ -209,5 +243,7 @@ echo " Địa chỉ cổng:  https://$MAIN"
 if [ -f "$DATA/setup-code.txt" ]; then
 echo " MÃ THIẾT LẬP:  $(cat "$DATA/setup-code.txt")   (dùng 1 lần khi tạo tài khoản quản trị)"
 fi
-echo " Lần sau cập nhật: chạy lại đúng lệnh cài này."
+echo " Lần sau cập nhật: Quản trị → Hệ thống → Cập nhật bản mới từ GitHub."
+echo " Khóa chỉ đọc của máy chủ (thêm vào Deploy keys của kho nếu kho riêng tư):"
+echo " $(cat "$KEY.pub")"
 echo "============================================================"

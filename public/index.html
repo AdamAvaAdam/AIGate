@@ -282,6 +282,20 @@
         <p id="sys-state" class="muted"></p>
         <div class="row"><button class="btn" id="btn-diag">Làm mới</button><button class="btn primary" id="btn-update">Cập nhật bản mới từ GitHub</button></div>
         <p class="muted" id="update-out"></p>
+        <h2>Cập nhật an toàn</h2>
+        <p id="upd-state" class="muted"></p>
+        <div class="row">
+          <label class="muted">Cập nhật theo
+            <select id="upd-mode">
+              <option value="main">Bản mới nhất trên GitHub (như trước)</option>
+              <option value="tag">Chỉ bản đã đánh số (v0.19.0…)</option>
+            </select>
+          </label>
+          <button class="btn" id="btn-upd-secure" hidden>Bật khóa an toàn (cài lại hạ tầng)</button>
+          <button class="btn" id="btn-upd-key">Kiểm tra khóa với GitHub</button>
+        </div>
+        <pre id="upd-key" class="log" hidden></pre>
+        <p class="muted" id="upd-out"></p>
         <h2>Tên miền riêng</h2>
         <p class="muted" id="dom-state"></p>
         <form id="f-dom" class="row">

@@ -21,13 +21,19 @@ import { makeBackup, listBackups, deriveKey, NAME_RE as BACKUP_NAME } from './li
 import { laptopScript } from './lib/backup-laptop.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.18.0';
+const VERSION = '0.19.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const MAX_UPLOAD = 15 * 1024 * 1024;
-const OPS_ACTIONS = ['status', 'logs-aigate', 'start', 'stop', 'restart', 'setup', 'deploy', 'rollback', 'reinstall-aigate', 'pair-code'];
+const OPS_ACTIONS = ['status', 'logs-aigate', 'start', 'stop', 'restart', 'setup', 'deploy', 'rollback', 'reinstall-aigate', 'pair-code', 'deploy-key', 'update-aigate'];
+// Cập nhật an toàn: bộ chạy lệnh root (đã cài bằng bộ cài mới) kéo mã bằng khóa chỉ đọc; cổng AI không tự ghi vào thư mục mã.
+const OPS_RUNNER = process.env.OPS_RUNNER || '/usr/local/lib/aigate-ops/ops.mjs';
+const KEYDIR = process.env.AIGATE_KEYDIR || '/etc/aigate';
+const UPDATE_MODES = ['main', 'tag'];
+const runnerHas = (action) => { try { return fs.readFileSync(OPS_RUNNER, 'utf8').includes(`'${action}'(`); } catch { return false; } };
+const codeWritable = () => { try { fs.accessSync(ROOT, fs.constants.W_OK); fs.accessSync(path.join(ROOT, 'server.mjs'), fs.constants.W_OK); return true; } catch { return false; } };
 const MAX_TEXT_CHARS = 180000; // giới hạn chữ trích từ 1 file gửi cho AI
 const HISTORY_MSGS = 24;
 
@@ -2136,12 +2142,42 @@ async function route(req, res) {
       try { free = fs.readFileSync('/proc/meminfo', 'utf8').split('\n').filter((l) => /^(MemTotal|MemAvailable|SwapTotal|SwapFree)/.test(l)).join(' | '); } catch {}
       return send(res, 200, { version: VERSION, node: process.version, uptimeSec: Math.round((Date.now() - STARTED) / 1000), rssMB: Math.round(process.memoryUsage().rss / 1048576), mem: free, log });
     }
+    if (p === '/api/admin/update-info' && m === 'GET') {
+      const rd = (f) => { try { return fs.readFileSync(path.join(KEYDIR, f), 'utf8').trim(); } catch { return ''; } };
+      let keyState = null; try { keyState = JSON.parse(rd('key-state.json') || 'null'); } catch {}
+      const pub = rd('deploy_key.pub');
+      return send(res, 200, { version: VERSION, mode: UPDATE_MODES.includes(s.updateMode) ? s.updateMode : 'main', secure: runnerHas('update-aigate'), codeLocked: !codeWritable(), pubKey: /^ssh-ed25519 [A-Za-z0-9+/=]+( [\w.@-]+)?$/.test(pub) ? pub : '', keyState });
+    }
+    if (p === '/api/admin/update-mode' && m === 'POST') {
+      const b = await readJsonBody(req);
+      if (!UPDATE_MODES.includes(b.mode)) return send(res, 400, { error: 'Cách cập nhật không hợp lệ' });
+      s.updateMode = b.mode; saveSettings(s);
+      logErr('update', `${u.u} đổi cách cập nhật sang ${b.mode === 'tag' ? 'chỉ bản đánh số' : 'bản mới nhất trên main'}`);
+      return send(res, 200, { ok: true, mode: b.mode });
+    }
     if (p === '/api/admin/update' && m === 'POST') {
+      const mode = UPDATE_MODES.includes(s.updateMode) ? s.updateMode : 'main';
+      // Bộ chạy lệnh mới: root kéo mã, khóa thư mục mã, khởi động lại. Cổng chỉ xếp lệnh vào hàng đợi.
+      if (runnerHas('update-aigate')) {
+        const id = newId();
+        fs.mkdirSync(P('ops', 'queue'), { recursive: true });
+        fs.writeFileSync(P('ops', 'queue', id + '.json'), JSON.stringify({ id, action: 'update-aigate', mode, by: u.u, at: Date.now() }));
+        logErr('update', `${u.u} xếp lệnh cập nhật (${mode}) ${id}`);
+        return send(res, 200, { ok: true, queued: true, id });
+      }
+      // Máy chủ chưa chạy lại bộ cài mới: cập nhật kiểu cũ (cổng tự kéo mã, cần thư mục mã ghi được).
+      if (!codeWritable()) return send(res, 500, { error: 'Thư mục mã đang chỉ đọc nhưng bộ chạy lệnh chưa có lệnh cập nhật. Bấm "Bật khóa an toàn" để cài lại hạ tầng.' });
       const { execFile } = await import('node:child_process');
       const run = (args) => new Promise((resolve) => execFile('git', ['-C', ROOT, ...args], { timeout: 60000 }, (err, out, errOut) => resolve({ ok: !err, out: (out || '') + (errOut || '') })));
-      const f = await run(['fetch', '-q', 'origin']);
+      const f = await run(['fetch', '-q', '--tags', 'origin']);
       if (!f.ok) return send(res, 500, { error: 'Không tải được bản mới: ' + f.out.slice(0, 500) });
-      const r = await run(['reset', '-q', '--hard', 'origin/HEAD']);
+      let target = 'origin/HEAD';
+      if (mode === 'tag') {
+        const t = (await run(['tag', '-l', 'v*', '--sort=-v:refname'])).out.split('\n').map((x) => x.trim()).find((x) => /^v\d+(\.\d+)*$/.test(x));
+        if (!t) return send(res, 400, { error: 'Kho chưa có bản đánh số (thẻ v…) nào' });
+        target = 'refs/tags/' + t + '^{commit}';
+      }
+      const r = await run(['reset', '-q', '--hard', target]);
       if (!r.ok) return send(res, 500, { error: 'Không cập nhật được: ' + r.out.slice(0, 500) });
       const v = await run(['log', '-1', '--format=%h %s']);
       send(res, 200, { ok: true, head: v.out.trim() });
@@ -2204,7 +2240,7 @@ async function route(req, res) {
       const s = settings(); s.publicUrl = 'https://' + d; saveSettings(s);
       const id = newId();
       fs.mkdirSync(P('ops', 'queue'), { recursive: true });
-      fs.writeFileSync(P('ops', 'queue', id + '.json'), JSON.stringify({ id, action: 'reinstall-aigate', by: u.u, at: Date.now() }));
+      fs.writeFileSync(P('ops', 'queue', id + '.json'), JSON.stringify({ id, action: 'reinstall-aigate', mode: UPDATE_MODES.includes(s.updateMode) ? s.updateMode : 'main', by: u.u, at: Date.now() }));
       logErr('ops', `${u.u} đổi tên miền sang ${d}, chạy lại bộ cài (${id})`);
       return send(res, 200, { ok: true, id, domain: d });
     }
@@ -2212,10 +2248,10 @@ async function route(req, res) {
     if (p === '/api/admin/ops' && m === 'POST') {
       const b = await readJsonBody(req);
       if (!OPS_ACTIONS.includes(b.action)) return send(res, 400, { error: 'Lệnh không hợp lệ' });
-      if (['stop', 'reinstall-aigate', 'rollback'].includes(b.action) && b.confirm !== true) return send(res, 400, { error: 'Cần xác nhận' });
+      if (['stop', 'reinstall-aigate', 'rollback', 'update-aigate'].includes(b.action) && b.confirm !== true) return send(res, 400, { error: 'Cần xác nhận' });
       const id = newId();
       fs.mkdirSync(P('ops', 'queue'), { recursive: true });
-      fs.writeFileSync(P('ops', 'queue', id + '.json'), JSON.stringify({ id, action: b.action, by: u.u, at: Date.now() }));
+      fs.writeFileSync(P('ops', 'queue', id + '.json'), JSON.stringify({ id, action: b.action, mode: UPDATE_MODES.includes(s.updateMode) ? s.updateMode : 'main', by: u.u, at: Date.now() }));
       logErr('ops', `${u.u} xếp lệnh ${b.action} (${id})`);
       return send(res, 200, { id });
     }

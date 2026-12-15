@@ -10,7 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/AdamAvaAdam/AIGate/main/install.sh 
 
 Cuối lệnh in ra **địa chỉ cổng** (dạng `https://<ip>.sslip.io`) và **mã thiết lập**. Mở địa chỉ → nhập mã thiết lập → tạo tài khoản quản trị → Quản trị → dán khóa API → Thử khóa → thêm tài khoản nhân viên.
 
-- Cập nhật bản mới: chạy lại đúng lệnh trên (dữ liệu giữ nguyên ở `/var/lib/aigate`).
+- Cập nhật bản mới: Quản trị → Hệ thống → **Cập nhật bản mới từ GitHub** (dữ liệu giữ nguyên ở `/var/lib/aigate`). Xem mục **Cập nhật an toàn (0.19.0)**.
 - Dùng tên miền riêng: trỏ tên miền về IP máy chủ rồi chạy `curl ... | DOMAIN=ai.tencongty.vn bash`.
 - Xem nhật ký: `journalctl -u aigate -f`.
 
@@ -99,3 +99,14 @@ Mã có trong bảng tồn mà kho kiến thức (tài liệu gốc như danh m�
 
 Dữ liệu ở `DATA_DIR/stock/` (`current.json`, `history.jsonl`, `specs.json`, `config.json`).
 Kiểm thử: `node test/stock.mjs`.
+
+## Cập nhật an toàn, kho riêng tư (0.19.0)
+- **Khóa chỉ đọc (deploy key):** bộ cài tạo `/etc/aigate/deploy_key` (chỉ root đọc được) và `/etc/aigate/deploy_key.pub`. Máy chủ kéo mã bằng khóa này qua SSH (cổng 22, không được thì 443 `ssh.github.com`, khóa máy chủ GitHub ghim cứng); khóa chưa được GitHub nhận thì kéo HTTPS không cần đăng nhập (chỉ chạy khi kho còn công khai).
+- **Thư mục mã chỉ đọc:** `/opt/aigate` thuộc root; dịch vụ `aigate` chỉ ghi được `/var/lib/aigate` (`ReadWritePaths=/var/lib/aigate`). Lỗi trong cổng không sửa được mã của chính nó.
+- **Nút Cập nhật:** cổng chỉ xếp lệnh `update-aigate` vào hàng đợi; bộ chạy lệnh root kéo mã, khóa lại thư mục mã, chép `ops.mjs` mới, khởi động lại. Máy chủ chưa chạy bộ cài 0.19.0 thì nút vẫn cập nhật kiểu cũ.
+- **Bật lần đầu:** Cập nhật lên 0.19.0 → Hệ thống → mục *Cập nhật an toàn* → **Bật khóa an toàn** (cài lại hạ tầng, ngừng ~1 phút). Sau đó mục này hiện khóa công khai.
+- **Chuyển kho sang riêng tư:** GitHub → kho → Settings → Deploy keys → Add deploy key, dán khóa công khai, **không** tick *Allow write access* → bấm **Kiểm tra khóa với GitHub** (phải ra "GitHub đã nhận khóa") → Settings → General → Danger Zone → Change visibility → Private → bấm Cập nhật thử.
+- **Cập nhật theo:** "Bản mới nhất trên GitHub" (nhánh main, như trước) hoặc "Chỉ bản đã đánh số" (thẻ `v…` số lớn nhất). Đánh số một bản: `git tag v0.19.1 && git push origin v0.19.1`.
+- **Cài lại hạ tầng** (nút ở tab Zalo trực, đổi tên miền) dùng mã đã kéo về máy chủ, không tải `install.sh` qua mạng, nên kho riêng tư vẫn chạy.
+- Máy chủ **mới tinh** khi kho đã riêng tư: lệnh `curl …install.sh` không tải được; chép `install.sh` lên máy chủ, chạy `bash install.sh` một lần (sẽ dừng và in khóa), thêm khóa vào Deploy keys, chạy lại.
+- Kiểm thử: `node test/update.mjs`.

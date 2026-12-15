@@ -591,7 +591,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
   if (b.dataset.tab === 't-users') loadUsers();
   if (b.dataset.tab === 't-usage') loadUsageAdmin();
-  if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); loadBackup(); }
+  if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); loadBackup(); loadUpd(); }
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
 }));
@@ -1144,14 +1144,69 @@ $('#btn-bk-laptop').onclick = async () => {
   } catch (err) { out.textContent = '✗ ' + err.message; }
   loadBackup();
 };
+// Chờ kết quả một lệnh máy chủ; cổng có thể khởi động lại giữa chừng nên lỗi mạng tạm thời thì chờ tiếp.
+async function waitOp(id, out, label, maxSec = 1800) {
+  const t0 = Date.now();
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const sec = Math.round((Date.now() - t0) / 1000);
+    let r = null; try { r = await api('/api/admin/ops/' + id); } catch {}
+    if (r?.state === 'done') return r;
+    out.textContent = !r ? `${label}… ${sec} giây (cổng đang khởi động lại)` : r.state === 'queued' ? `Đang chờ máy chủ nhận lệnh… ${sec} giây` : `${label}… ${sec} giây`;
+    if (r?.state === 'queued' && sec > 60) { out.textContent = 'Máy chủ chưa nhận lệnh sau 60 giây.'; return null; }
+    if (sec > maxSec) { out.textContent = 'Quá lâu chưa xong, tải lại trang để xem.'; return null; }
+  }
+}
 $('#btn-update').onclick = async () => {
   if (!confirm('Tải bản mới và khởi động lại cổng? Người đang hỏi dở có thể bị gián đoạn vài giây.')) return;
-  $('#update-out').textContent = 'Đang cập nhật…';
+  const out = $('#update-out');
+  out.textContent = 'Đang cập nhật…';
   try {
     const r = await api('/api/admin/update', { body: {} });
-    $('#update-out').textContent = 'Đã cập nhật: ' + r.head + '. Đang khởi động lại…';
-    setTimeout(() => location.reload(), 4000);
-  } catch (err) { $('#update-out').textContent = '✗ ' + err.message; }
+    if (!r.queued) { out.textContent = 'Đã cập nhật: ' + r.head + '. Đang khởi động lại…'; setTimeout(() => location.reload(), 4000); return; }
+    const st = await waitOp(r.id, out, 'Đang cập nhật', 600);
+    if (!st) return;
+    if (!st.ok) { out.textContent = '✗ ' + (st.error || 'Lỗi') ; return; }
+    out.textContent = '✓ ' + ((st.out || '').match(/Đã lên bản: (.*)/)?.[1] || 'Đã cập nhật') + '. Đang tải lại trang…';
+    setTimeout(() => location.reload(), 3000);
+  } catch (err) { out.textContent = '✗ ' + err.message; }
+};
+async function loadUpd() {
+  let d; try { d = await api('/api/admin/update-info'); } catch (err) { $('#upd-state').textContent = err.message; return; }
+  $('#upd-mode').value = d.mode;
+  $('#btn-upd-secure').hidden = d.secure && d.codeLocked;
+  const key = d.keyState ? (d.keyState.ok ? `<b>GitHub đã nhận khóa</b> (kiểm tra ${vnTime(d.keyState.at)}), chuyển kho sang riêng tư được` : `GitHub <b>chưa nhận khóa</b> (kiểm tra ${vnTime(d.keyState.at)}): kho còn công khai thì vẫn cập nhật bình thường`) : (d.pubKey ? 'chưa kiểm tra khóa với GitHub' : 'chưa có khóa');
+  $('#upd-state').innerHTML = d.secure && d.codeLocked
+    ? `✓ Đã bật khóa an toàn: máy chủ tự kéo mã bằng khóa chỉ đọc, cổng AI không sửa được mã của chính nó. Khóa: ${key}.`
+    : `<b>Chưa bật khóa an toàn</b>${d.codeLocked ? '' : ' (thư mục mã còn ghi được)'}. Bấm "Bật khóa an toàn" một lần lúc ít người dùng: cổng ngừng khoảng 1 phút.`;
+  $('#upd-key').hidden = !d.pubKey;
+  $('#upd-key').textContent = d.pubKey ? 'Khóa công khai của máy chủ (dán vào GitHub → kho AIGate → Settings → Deploy keys → Add deploy key, KHÔNG tick "Allow write access"):\n\n' + d.pubKey : '';
+}
+$('#upd-mode').onchange = async (e) => {
+  const mode = e.target.value;
+  if (mode === 'tag' && !confirm('Chỉ cập nhật lên bản đã đánh số (thẻ v…) trên GitHub? Bản mới chưa đánh số sẽ không được lấy về.')) { e.target.value = 'main'; return; }
+  try { await api('/api/admin/update-mode', { body: { mode } }); $('#upd-out').textContent = '✓ Đã lưu cách cập nhật'; } catch (err) { $('#upd-out').textContent = '✗ ' + err.message; }
+  loadUpd();
+};
+$('#btn-upd-key').onclick = async () => {
+  const out = $('#upd-out');
+  try {
+    const { id } = await api('/api/admin/ops', { body: { action: 'deploy-key' } });
+    const st = await waitOp(id, out, 'Đang kiểm tra khóa', 120);
+    if (st) out.textContent = st.ok ? ((st.out || '').match(/[✓✗][^\n]*$/)?.[0] || '✓ Xong') : '✗ ' + (st.error || 'Lỗi') + ' (cần bấm "Bật khóa an toàn" trước)';
+  } catch (err) { out.textContent = '✗ ' + err.message; }
+  loadUpd();
+};
+$('#btn-upd-secure').onclick = async () => {
+  if (!confirm('Cài lại hạ tầng cổng AI để bật khóa an toàn? Cổng tạm ngừng khoảng 1 phút.')) return;
+  const out = $('#upd-out');
+  try {
+    const { id } = await api('/api/admin/ops', { body: { action: 'reinstall-aigate', confirm: true } });
+    const st = await waitOp(id, out, 'Đang cài lại hạ tầng');
+    if (st) out.textContent = st.ok ? '✓ Đã cài lại. Đang tải lại trang…' : '✗ ' + (st.error || 'Lỗi') + ' (xem Nhật ký cổng AI ở tab Zalo trực)';
+    if (st?.ok) setTimeout(() => location.reload(), 3000);
+  } catch (err) { out.textContent = '✗ ' + err.message; }
+  loadUpd();
 };
 
 // ---------- Tài sản công ty ----------
