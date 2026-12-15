@@ -101,7 +101,7 @@ function md(src) {
 
 // ---------- Màn hình ----------
 function show(id) {
-  for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger', '#v-assets']) $(v).classList.toggle('hidden', v !== id);
+  for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger', '#v-assets', '#v-cust']) $(v).classList.toggle('hidden', v !== id);
 }
 let setupMode = false;
 function authView(which) { for (const id of ['#f-auth', '#f-forgot', '#f-reset']) $(id).classList.toggle('hidden', id !== which); }
@@ -1679,6 +1679,143 @@ $('#im-go').onclick = async () => {
   try { const r = await runImport(false); $('#dlg-import').close(); toast(`Đã nhập ${r.added} máy. Chọn các máy rồi bấm "In tem" để in mã QR.`); loadAssets(); }
   catch (err) { $('#im-out').textContent = err.message; }
 };
+
+// ---------- Nói thay gõ (Web Speech API của trình duyệt, không tốn phí) ----------
+// Chạy trên Chrome/Edge (Android, Windows, Mac) và Safari (iPhone/iPad iOS 14.5+). Firefox không có nên nút tự ẩn.
+const Mic = (() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = $('#btn-mic');
+  if (!SR || !btn) return { stop() {}, abort() {} };
+  btn.hidden = false;
+  const ANDROID = /Android/i.test(navigator.userAgent);
+  let rec = null, on = false, hold = false, base = '', done = '', live = '', downAt = 0, ignore = false, restarts = 0;
+  const join = (...a) => a.map((x) => x.trim()).filter(Boolean).join(' ');
+  const paint = () => { if (ignore) return; q.value = join(base, done, live); autoSize(); q.dispatchEvent(new Event('input')); };
+  const ui = () => { btn.classList.toggle('on', on); q.placeholder = on ? (hold ? 'Đang nghe… thả tay để dừng' : 'Đang nghe… bấm micro lần nữa để dừng') : 'Hỏi gì cũng được…'; };
+  function session() {
+    rec = new SR();
+    rec.lang = 'vi-VN'; rec.interimResults = true; rec.continuous = !ANDROID; rec.maxAlternatives = 1;
+    rec.onresult = (e) => {
+      const parts = [];
+      for (let i = 0; i < e.results.length; i++) parts.push(e.results[i][0].transcript);
+      live = join(...parts); paint(); // cả phiên nghe (đã chốt + đang nghe); khi phiên kết thúc mới chốt vào phần đã nói
+    };
+    rec.onerror = (e) => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      on = false; ui();
+      toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Trình duyệt chưa cho dùng micro. Bấm biểu tượng ổ khóa cạnh địa chỉ trang → Micro → Cho phép, rồi thử lại.'
+        : e.error === 'network' ? 'Nói thay gõ cần có mạng. Kiểm tra mạng rồi thử lại.'
+        : e.error === 'language-not-supported' ? 'Trình duyệt này chưa nhận tiếng Việt. Dùng nút micro trên bàn phím điện thoại.'
+        : e.error === 'audio-capture' ? 'Không thấy micro trên máy này.' : 'Không nghe được (' + e.error + '). Thử lại.');
+    };
+    rec.onend = () => {
+      done = join(done, live); live = ''; paint();
+      // Nghe từng đoạn ngắn rồi mở lại khi còn đang giữ nút (tránh lỗi lặp chữ của chế độ nghe liên tục trên Android)
+      if (on && restarts++ < 60) { try { session(); return; } catch {} }
+      on = false; rec = null; ui();
+    };
+    rec.start();
+  }
+  function start(h) {
+    if (on) return;
+    ignore = false; hold = h; on = true; restarts = 0;
+    base = q.value; done = ''; live = '';
+    try { session(); } catch (e) { on = false; toast('Không mở được micro: ' + e.message); }
+    ui(); try { navigator.vibrate?.(20); } catch {}
+  }
+  function stop() { if (!on) return; on = false; ui(); try { rec?.stop(); } catch {} }
+  function abort() { ignore = true; on = false; ui(); try { rec?.abort(); } catch {} rec = null; }
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (on && !hold) { stop(); return; } // đang nghe kiểu bấm nhanh → bấm lần nữa để dừng
+    downAt = Date.now(); start(true);
+    try { btn.setPointerCapture(e.pointerId); } catch {}
+  });
+  const up = () => {
+    if (!on || !hold) return;
+    if (Date.now() - downAt < 350) { hold = false; ui(); return; } // bấm nhanh: nghe tiếp đến khi bấm lại
+    stop();
+  };
+  btn.addEventListener('pointerup', up);
+  btn.addEventListener('pointercancel', up);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  btn.addEventListener('click', (e) => e.preventDefault());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+  return { stop, abort };
+})();
+$('#f-chat').addEventListener('submit', () => Mic.abort(), true);
+
+// ---------- Sổ tay khách hàng ----------
+let CU = { u: '', list: [], fields: [], readOnly: false };
+const cuDay = (ms) => new Date(ms).toLocaleDateString('vi-VN');
+function renderCust() {
+  const qv = looseJs($('#cu-q').value.trim());
+  const all = CU.list;
+  const list = qv ? all.filter((c) => looseJs([c.name, ...CU.fields.map(([k]) => c[k] || ''), ...(c.log || []).map((l) => l.text)].join(' ')).includes(qv)) : all;
+  $('#cu-count').textContent = all.length ? (qv ? `${list.length}/${all.length} khách` : `${all.length} khách`) : '';
+  const host = $('#cu-list');
+  if (!all.length) { host.innerHTML = `<div class="tab card"><p class="muted">${CU.readOnly ? 'Sổ này chưa có khách nào.' : 'Chưa có khách nào. Bấm "＋ Thêm khách", hoặc kể với AI, vd "Khách Điện máy Bình Minh ở Diễn Châu hay lấy tủ đông 2 cánh, trả tiền cuối tháng", AI tự ghi vào đây.'}</p></div>`; return; }
+  host.innerHTML = list.slice(0, 300).map((c) => `<div class="tab card cu-card" data-id="${esc(c.id)}">
+    <div class="cu-top"><b>${esc(c.name)}</b>${c.from ? `<span class="tag">từ sổ ${esc(c.from)}</span>` : ''}<span class="muted">cập nhật ${cuDay(c.upd || c.at)}${c.by === 'ai' ? ' · AI ghi' : ''}</span></div>
+    <dl class="cu-dl">${CU.fields.filter(([k]) => c[k]).map(([k, lab]) => `<dt>${esc(lab)}</dt><dd>${esc(c[k])}</dd>`).join('')}</dl>
+    ${(c.log || []).length ? `<ul class="notes cu-log">${[...c.log].reverse().slice(0, 6).map((l) => `<li><span><span class="muted">${cuDay(l.at)}</span> ${esc(l.text)}</span>${CU.readOnly ? '' : `<button class="link" data-dellog="${l.at}" title="Xóa dòng này">✕</button>`}</li>`).join('')}</ul>${c.log.length > 6 ? `<p class="muted">Còn ${c.log.length - 6} dòng cũ hơn.</p>` : ''}` : ''}
+    ${CU.readOnly ? '' : `<div class="row"><button class="btn" data-ask>Hỏi AI về khách này</button><button class="btn" data-edit>Sửa</button><button class="link" data-del>Xóa khách</button></div>`}
+  </div>`).join('') + (list.length > 300 ? `<p class="muted">Còn ${list.length - 300} khách nữa, gõ tên để tìm.</p>` : '') + (qv && !list.length ? '<div class="tab card"><p class="muted">Không thấy khách nào khớp.</p></div>' : '');
+  const byId = (el) => CU.list.find((c) => c.id === el.closest('[data-id]').dataset.id);
+  $$('#cu-list [data-edit]').forEach((b) => (b.onclick = () => openCustForm(byId(b))));
+  $$('#cu-list [data-ask]').forEach((b) => (b.onclick = () => { const c = byId(b); show('#v-main'); newChat(); q.value = `Khách ${c.name}: `; autoSize(); q.focus(); }));
+  $$('#cu-list [data-del]').forEach((b) => (b.onclick = async () => { const c = byId(b); if (!confirm(`Xóa khách "${c.name}" khỏi sổ? Mọi ghi chú về khách này sẽ mất.`)) return; try { await api('/api/customers', { body: { del: c.id } }); loadCust(); } catch (e) { toast(e.message); } }));
+  $$('#cu-list [data-dellog]').forEach((b) => (b.onclick = async () => { const c = byId(b); try { await api('/api/customers', { body: { id: c.id, delLog: +b.dataset.dellog } }); loadCust(); } catch (e) { toast(e.message); } }));
+}
+function openCustForm(c) {
+  const f = $('#f-cust');
+  $('#cu-fields').innerHTML = CU.fields.map(([k, lab]) => `<label>${esc(lab)}<textarea name="${k}" rows="2" maxlength="600"></textarea></label>`).join('');
+  const E = (n) => f.elements.namedItem(n);
+  E('cid').value = c?.id || ''; E('cname').value = c?.name || ''; E('log').value = '';
+  for (const [k] of CU.fields) E(k).value = c?.[k] || '';
+  $('#cu-form-h').textContent = c ? 'Sửa khách' : 'Thêm khách';
+  f.hidden = false; f.scrollIntoView({ block: 'start', behavior: 'smooth' }); E('cname').focus();
+}
+$('#f-cust').addEventListener('submit', async (e) => {
+  e.preventDefault(); const E = (n) => e.target.elements.namedItem(n);
+  const body = { name: E('cname').value, log: E('log').value };
+  if (E('cid').value) body.id = E('cid').value;
+  for (const [k] of CU.fields) body[k] = E(k).value;
+  try { const r = await api('/api/customers', { body }); e.target.hidden = true; toast(r.created ? 'Đã thêm khách vào sổ.' : 'Đã lưu.'); loadCust(); } catch (err) { toast(err.message); }
+});
+$('#cu-cancel').onclick = () => { $('#f-cust').hidden = true; };
+$('#cu-new').onclick = () => openCustForm(null);
+$('#cu-q').oninput = renderCust;
+async function loadCust() {
+  let r;
+  try { r = await api('/api/customers' + (CU.u && CU.u !== me?.u ? '?u=' + encodeURIComponent(CU.u) : '')); } catch (e) { return toast(e.message); }
+  CU = { ...r, u: r.u };
+  $('#cu-title').textContent = r.readOnly ? `Sổ tay khách hàng · ${r.name}` : 'Sổ tay khách hàng';
+  $('#cu-new').hidden = r.readOnly;
+  if (r.readOnly) $('#f-cust').hidden = true;
+  $('#cu-help').hidden = r.readOnly;
+  const sel = $('#cu-user');
+  sel.hidden = !r.people;
+  if (r.people) sel.innerHTML = r.people.map((x) => `<option value="${esc(x.u)}"${x.u === r.u ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : '') + ` (${x.count} khách)` + (x.active ? '' : ' · đã khóa'))}</option>`).join('');
+  $('#cu-transfer').hidden = !r.people;
+  if (r.people) {
+    const from = r.people.filter((x) => x.count).map((x) => `<option value="${esc(x.u)}">${esc((x.name || x.u) + ` (${x.count} khách)` + (x.active ? '' : ' · đã khóa'))}</option>`).join('')
+      + (r.archived?.length ? `<optgroup label="Tài khoản đã xóa">${r.archived.map((a) => `<option value="archive:${esc(a.key)}">${esc((a.name || a.u) + ` (${a.count} khách)`)}</option>`).join('')}</optgroup>` : '');
+    $('#cu-from').innerHTML = from || '<option value="">Chưa sổ nào có khách</option>';
+    $('#cu-to').innerHTML = r.people.filter((x) => x.active).map((x) => `<option value="${esc(x.u)}">${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))}</option>`).join('');
+  }
+  renderCust();
+}
+$('#cu-user').onchange = (e) => { CU.u = e.target.value; $('#cu-q').value = ''; loadCust(); };
+$('#cu-move').onclick = async () => {
+  const from = $('#cu-from').value, to = $('#cu-to').value;
+  if (!from || !to) return toast('Chọn sổ cần chuyển và người nhận');
+  const fl = $('#cu-from').selectedOptions[0]?.textContent, tl = $('#cu-to').selectedOptions[0]?.textContent;
+  if (!confirm(`Chuyển toàn bộ sổ tay khách hàng của ${fl} sang ${tl}?`)) return;
+  try { const r = await api('/api/customers/transfer', { body: { from, to } }); toast(`Đã chuyển sang ${r.to}: ${r.moved} khách mới, ${r.merged} khách trùng tên đã gộp.`); CU.u = to; loadCust(); } catch (e) { toast(e.message); }
+};
+$('#btn-cust').onclick = () => { CU.u = ''; $('#cu-q').value = ''; $('#f-cust').hidden = true; show('#v-cust'); $('#v-main').classList.remove('open'); loadCust(); };
+$('#btn-cust-back').onclick = () => show('#v-main');
 
 $$('[data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()));
 

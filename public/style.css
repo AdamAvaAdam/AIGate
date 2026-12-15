@@ -356,3 +356,19 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 .rm-list li .t{flex:1;min-width:0;overflow-wrap:anywhere}
 .rm-list li .w{font-size:12px;color:var(--muted);white-space:nowrap}
 .rm-list li.empty{color:var(--muted);border:0}
+/* Nói thay gõ (0.23) */
+.mic-btn{flex-shrink:0;width:38px;height:38px;border-radius:13px;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:grid;place-items:center;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.mic-btn:hover{border-color:var(--accent)}
+.mic-btn.on{background:#d93a3a;border-color:#d93a3a;color:#fff;animation:micpulse 1.2s ease-in-out infinite}
+@keyframes micpulse{0%,100%{box-shadow:0 0 0 0 rgba(217,58,58,.45)}50%{box-shadow:0 0 0 8px rgba(217,58,58,0)}}
+/* Sổ tay khách hàng */
+.cu-list{display:flex;flex-direction:column;gap:12px}
+.cu-top{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px}
+.cu-top b{font-size:15.5px}
+.cu-dl{display:grid;grid-template-columns:minmax(120px,170px) 1fr;gap:4px 12px;margin:6px 0}
+.cu-dl dt{color:var(--muted);font-size:13px}
+.cu-dl dd{margin:0;white-space:pre-wrap}
+.cu-log li{font-size:13.5px}
+.cu-form label{display:flex;flex-direction:column;gap:4px}
+.cu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:10px 0}
+@media (max-width:600px){.cu-dl{grid-template-columns:1fr}.cu-dl dt{margin-top:4px}}

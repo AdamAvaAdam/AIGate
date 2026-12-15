@@ -66,6 +66,7 @@
           <button class="link" id="btn-remind" hidden>⏰ Nhắc việc<span id="rm-badge" class="badge" hidden></span></button>
           <button class="link" id="btn-assets">Tài sản<span id="as-badge" class="badge" hidden></span></button>
           <button class="link" id="btn-ledger">Sổ số liệu</button>
+          <button class="link" id="btn-cust">Sổ tay khách</button>
           <button class="link" id="btn-admin" hidden>Quản trị</button>
           <button class="link" id="btn-install" hidden>📲 Cài lên điện thoại</button>
           <button class="link" id="btn-pw">Đổi mật khẩu</button>
@@ -89,6 +90,7 @@
         <div class="box" id="drop">
           <label class="icon-btn attach" title="Gửi file (Excel, Word, PDF, ảnh)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20.5 11.5 12.6 19.4a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><input type="file" id="file" multiple hidden accept=".xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp,.gif"></label>
           <textarea id="q" rows="1" placeholder="Hỏi gì cũng được…"></textarea>
+          <button class="mic-btn" id="btn-mic" type="button" title="Bấm giữ để nói (bấm nhanh một lần: nói đến khi bấm lại)" aria-label="Nói thay gõ" hidden><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>
           <button class="stop-btn" id="btn-stop" type="button" title="Dừng câu trả lời" hidden><i></i></button>
           <button class="send-btn" id="btn-send" type="submit" title="Gửi (Enter)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="send-label"></span></button>
         </div>
@@ -121,6 +123,36 @@
         <form id="f-note" class="row"><input name="t" placeholder="Thêm điều cần nhớ, vd: phụ trách Nghệ An – Hà Tĩnh" maxlength="300"><select name="tag" style="width:auto"></select><button class="btn">Thêm</button></form>
       </div>
       <div id="lg-books"></div>
+    </div>
+  </section>
+
+  <!-- Sổ tay khách hàng -->
+  <section id="v-cust" class="admin hidden">
+    <div class="admin-head">
+      <button class="btn" id="btn-cust-back">← Về trò chuyện</button>
+      <h1 id="cu-title">Sổ tay khách hàng</h1>
+      <select id="cu-user" hidden style="width:auto"></select>
+      <button class="btn primary" type="button" id="cu-new">＋ Thêm khách</button>
+    </div>
+    <div class="admin-body">
+      <div class="tab card">
+        <p class="muted" id="cu-help">Ghi những điều về khách quen: hay lấy hàng gì, giá đã báo, cách thanh toán, người liên hệ, lưu ý. Khi anh/chị hỏi AI về khách, AI đọc sổ này. Kể với AI về khách thì AI cũng tự ghi vào đây. Sổ chỉ mình anh/chị và quản trị xem được.</p>
+        <div class="row"><input id="cu-q" placeholder="Tìm khách theo tên, khu vực, mặt hàng…"><span class="muted" id="cu-count"></span></div>
+      </div>
+      <form id="f-cust" class="tab card cu-form" hidden>
+        <h2 id="cu-form-h">Thêm khách</h2>
+        <input type="hidden" name="cid">
+        <label>Tên khách (cửa hàng, đại lý)<input name="cname" maxlength="120" required placeholder="vd Điện máy Bình Minh"></label>
+        <div id="cu-fields" class="cu-grid"></div>
+        <label>Ghi chú hôm nay (tự ghi ngày, vào nhật ký)<input name="log" maxlength="400" placeholder="vd Báo giá tủ đông 2 cánh, khách hẹn thứ Sáu chốt"></label>
+        <div class="row"><button class="btn primary" type="submit">Lưu</button><button class="btn" type="button" id="cu-cancel">Hủy</button></div>
+      </form>
+      <div id="cu-transfer" class="tab card" hidden>
+        <h2>Chuyển sổ của người nghỉ sang người thay</h2>
+        <p class="muted">Toàn bộ khách trong sổ người cũ sang sổ người nhận. Khách trùng tên thì gộp, không mất dòng nào. Sổ người cũ trống sau khi chuyển.</p>
+        <div class="row"><select id="cu-from" style="width:auto"></select><span>→</span><select id="cu-to" style="width:auto"></select><button class="btn" type="button" id="cu-move">Chuyển sổ</button></div>
+      </div>
+      <div id="cu-list" class="cu-list"></div>
     </div>
   </section>
 

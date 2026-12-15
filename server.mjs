@@ -23,9 +23,10 @@ import { readLink } from './lib/link.mjs';
 import { appIcon } from './lib/icon.mjs';
 import { genVapid, sendPush, allowedEndpoint } from './lib/push.mjs';
 import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mjs';
+import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.22.0';
+const VERSION = '0.23.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -607,7 +608,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   return msg;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
-const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
+const TOOL_STATUS = { tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_khach: 'Đang xem sổ tay khách hàng…', ghi_khach: 'Đang ghi vào sổ tay khách hàng…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -852,7 +853,7 @@ function deleteAccount(uname, me) {
   const dir = P('archive', key);
   fs.mkdirSync(dir, { recursive: true });
   const moved = [];
-  for (const [src, dst] of [[P('convs', x.u), 'convs'], [P('files', x.u), 'files'], [P('out', x.u), 'out'], [P('ledger', x.u + '.json'), 'ledger.json']]) {
+  for (const [src, dst] of [[P('convs', x.u), 'convs'], [P('files', x.u), 'files'], [P('out', x.u), 'out'], [P('ledger', x.u + '.json'), 'ledger.json'], [P('customers', x.u + '.json'), 'customers.json']]) {
     if (fs.existsSync(src)) { fs.renameSync(src, path.join(dir, dst)); moved.push(dst); }
   }
   const { salt, hash, ...keep } = x;
@@ -889,6 +890,7 @@ const ledgerPeople = (u) => users().filter((x) => x.u === u.u || isOwner(u) || (
 
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
+const customers = new Customers(P('customers'));
 const kb = new Knowledge(P('kb'));
 
 // ---------- Hàng tồn (0.18.0) ----------
@@ -1179,7 +1181,7 @@ function dataTools(u) {
       loai: { type: 'object', description: 'tùy chọn {tên chỉ tiêu: trong_ngay|thoi_diem|co_dinh|chu}: trong_ngay = phát sinh trong ngày (cộng dồn); thoi_diem = số dư tại thời điểm (không cộng); co_dinh = khoán/hạn mức/họ tên' } }, required: ['mau', 'ngay', 'so_lieu'] } },
   { name: 'xem_so_lieu', description: 'Xem sổ số liệu của người đang hỏi: lũy kế từ đầu tháng (hoặc khoảng ngày), so với ngày trước, số mới nhất của từng chỉ tiêu; kèm gợi ý điền sẵn (khoán, hạn mức, họ tên, nợ đầu ngày = nợ cuối hôm trước) cho một ngày. Dùng mỗi khi cần lũy kế, so sánh, hoặc trước khi điền báo cáo ngày.',
     input_schema: { type: 'object', properties: { mau: { type: 'string' }, tu_ngay: { type: 'string' }, den_ngay: { type: 'string' }, chi_tieu: { type: 'array', items: { type: 'string' } }, goi_y_cho_ngay: { type: 'string', description: 'dd/mm/yyyy cần điền sẵn' } } } },
-  { name: 'ghi_nho', description: 'Ghi nhớ lâu dài một điều ÍT THAY ĐỔI về công việc của người đang hỏi để lần sau không phải hỏi lại (vd "phụ trách Nghệ An, Hà Tĩnh", "khách Bình Minh hay lấy tủ đông 2 cánh, thanh toán cuối tháng", "mã TL-215 hay nhầm với TL-251"). Mỗi điều một câu ngắn, rõ chủ thể. KHÔNG ghi số thay đổi hằng ngày (tồn kho, công nợ, doanh số — những số đó ghi vào sổ bằng ghi_so_lieu). Không ghi mật khẩu, số tài khoản, CCCD.',
+  { name: 'ghi_nho', description: 'Ghi nhớ lâu dài một điều ÍT THAY ĐỔI về công việc của người đang hỏi để lần sau không phải hỏi lại (vd "phụ trách Nghệ An, Hà Tĩnh", "mã TL-215 hay nhầm với TL-251"). Điều về MỘT KHÁCH cụ thể (hay lấy gì, giá đã báo, thanh toán, người liên hệ) thì ghi_khach vào sổ tay khách hàng, không ghi ở đây. Mỗi điều một câu ngắn, rõ chủ thể. KHÔNG ghi số thay đổi hằng ngày (tồn kho, công nợ, doanh số — những số đó ghi vào sổ bằng ghi_so_lieu). Không ghi mật khẩu, số tài khoản, CCCD.',
     input_schema: { type: 'object', properties: { noi_dung: { type: 'string' }, nhan: { type: 'string', enum: groups, description: 'nhóm phù hợp nhất; không nhóm nào hợp thì "Khác" và điền de_xuat_nhom' }, de_xuat_nhom: { type: 'string', description: 'chỉ khi nhan = "Khác": tên nhóm mới nên có (ngắn, vd "Lịch họp")' } }, required: ['noi_dung', 'nhan'] } },
   { name: 'tim_ghi_nho', description: 'Tìm trong toàn bộ ghi nhớ của người đang hỏi và ghi nhớ chung của bộ phận (lời dặn chỉ hiện các điều dùng gần nhất). Dùng khi câu hỏi nhắc tới khách, mã hàng, xe, quy trình… mà phần ghi nhớ đang hiện không có.',
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'vd "Bình Minh", "TL-215", "xe Diễn Châu"' }, nhan: { type: 'string', enum: groups } }, required: ['tu_khoa'] } },
@@ -1193,6 +1195,18 @@ function dataTools(u) {
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã hàng, model hoặc tên hàng, vd "SHAEKJ15EVSST", "RF608WI", "máy giặt Electrolux 11kg"' } }, required: ['tu_khoa'] } },
   ...(canSeePrice(u) ? [{ name: 'tra_gia', description: 'Tra GIÁ BÁN của công ty theo bảng giá mới nhất (tab Bảng giá của bảng tính bán hàng, tự gửi 15 phút một lần). Dùng mỗi khi hỏi giá, giá sau giảm, chính sách giá của một mã. Kết quả có giờ cập nhật, phải nói kèm, và luôn nhắc nơi xem giá chốt.',
     input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'mã hàng, model hoặc tên hàng, vd "EHI7252BF", "điều hòa Aufit 24000"' } }, required: ['tu_khoa'] } }] : []),
+  { name: 'tra_khach', description: 'Tra SỔ TAY KHÁCH HÀNG của người đang hỏi (khách quen: hay lấy hàng gì, giá đã báo, thanh toán/công nợ quen, người liên hệ, lưu ý, nhật ký lần trước). Dùng mỗi khi câu hỏi nhắc tới một khách/cửa hàng/đại lý mà thẻ khách chưa có sẵn trong lời dặn, trước khi soạn tin cho khách, báo giá lại, hay hỏi "khách X lần trước lấy gì". Để trống tu_khoa = danh sách khách.',
+    input_schema: { type: 'object', properties: { tu_khoa: { type: 'string', description: 'tên khách (vd "Bình Minh", "Điện máy Hòa Phát"), khu vực, hoặc mặt hàng' } } } },
+  { name: 'ghi_khach', description: 'Ghi vào SỔ TAY KHÁCH HÀNG của người đang hỏi (thêm khách mới hoặc sửa khách cũ, khớp theo tên). Dùng khi người dùng kể điều đáng nhớ về một khách: hay lấy hàng gì, giá vừa báo/giá cũ, cách thanh toán, người liên hệ, lưu ý (khó tính, hay đổi trả, giờ nhận hàng…), hoặc vừa chốt/báo giá/hẹn gì với khách. Mục nào điền vào sẽ THAY nội dung cũ của mục đó, nên gộp với nội dung cũ (chưa thấy thẻ khách thì tra_khach trước). Việc vừa xảy ra (báo giá, chốt đơn, hẹn) thì ghi vào ghi_chu_moi, hệ thống tự ghi ngày. Không ghi CCCD, số tài khoản ngân hàng, mật khẩu, chuyện đời tư.',
+    input_schema: { type: 'object', properties: {
+      ten_khach: { type: 'string', description: 'tên cửa hàng/đại lý như người dùng gọi, vd "Điện máy Bình Minh"' },
+      khu_vuc: { type: 'string', description: 'khu vực / địa chỉ, vd "Diễn Châu, Nghệ An"' },
+      lien_he: { type: 'string', description: 'người liên hệ, số điện thoại cửa hàng, giờ nên gọi' },
+      hay_lay: { type: 'string', description: 'mặt hàng/mã hay lấy, số lượng thường đặt' },
+      gia_cu: { type: 'string', description: 'giá đã báo khách, kèm mã và ngày nếu có, vd "RF608WI 7.950.000 (báo 12/12)"' },
+      thanh_toan: { type: 'string', description: 'cách thanh toán, hạn nợ quen' },
+      luu_y: { type: 'string', description: 'lưu ý khác khi làm việc với khách' },
+      ghi_chu_moi: { type: 'string', description: 'một dòng nhật ký việc vừa xảy ra với khách (không cần ghi ngày)' } }, required: ['ten_khach'] } },
   { name: 'quen', description: 'Xóa một điều đã ghi nhớ khi người dùng bảo quên/sai.', input_schema: { type: 'object', properties: { noi_dung: { type: 'string' } }, required: ['noi_dung'] } },
   ];
 }
@@ -1241,6 +1255,17 @@ function runDataTool(u, convFiles, name, input, convId) {
       return { cua_nguoi_nay: own.map(lab), chung_bo_phan: chung.map(lab) };
     }
     case 'quen': return { con_lai: ledger.removeNote(u.u, input.noi_dung).length };
+    case 'tra_khach': {
+      const q = String(input.tu_khoa || '').trim();
+      if (!q) { const list = customers.load(u.u).list; return list.length ? { so_khach: list.length, khach: [...list].sort((a, b) => (b.used || 0) - (a.used || 0)).slice(0, 80).map((c) => c.name + (c.khu_vuc ? ` (${c.khu_vuc})` : '')) } : 'Sổ tay khách hàng của người này chưa có khách nào.'; }
+      const hits = customers.search(u.u, q);
+      return hits.length ? hits.map((c) => Customers.card(c)) : `Sổ tay khách hàng chưa có khách nào khớp "${q}".`;
+    }
+    case 'ghi_khach': {
+      const fields = {}; for (const [k] of CUST_FIELDS) if (typeof input[k] === 'string') fields[k] = input[k];
+      const r = customers.upsert(u.u, { name: input.ten_khach, fields, log: input.ghi_chu_moi, by: 'ai' });
+      return { da_ghi: true, khach_moi: r.created, the_khach: Customers.card(r.customer, 3) };
+    }
     case 'tra_tai_san': return assetSearch(u, input);
     case 'tra_ton_kho': return stockLookup(input.tu_khoa);
     case 'tra_gia': if (!canSeePrice(u)) return 'Tài khoản này chưa được xem giá trên AIGate.'; return priceLookup(input.tu_khoa);
@@ -1393,6 +1418,7 @@ async function handleChat(u, body, emit) {
   const tools = [...dataTools(u), ...remindTools, ...(linkOn ? [LINK_TOOL] : []), ...(canImage ? [imageTool(providers)] : []), ...(web ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: searchMax }] : [])];
   let linksRead = 0;
   const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
+  const custCtx = customers.context(u.u, text);
   // Kiến thức công ty liên quan tới câu hỏi (đã duyệt / tài liệu gốc) — đưa sẵn cho AI, không cần gọi công cụ
   let kbCtx = '';
   { let len = 0; const hits = kb.search(text, { canSee: kbSeeFor(u), n: 6, minScore: 1.2 }).filter((h) => (len += h.text.length) < 4500);
@@ -1402,6 +1428,7 @@ async function handleChat(u, body, emit) {
 - TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan hoặc tinh_bang; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
 - SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
 - GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Nhóm ghi nhớ của bộ phận này (chủ động nhớ những điều thuộc các nhóm này khi người dùng nhắc tới, kể cả khi họ không bảo "nhớ giúp"): ${memGroupsOf(u.dept).map((g) => g.name + (g.hint ? ' — ' + g.hint : '')).join('; ')}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
+- SỔ TAY KHÁCH HÀNG: điều về một khách cụ thể (hay lấy gì, giá đã báo, thanh toán, người liên hệ, lưu ý, vừa báo giá/chốt/hẹn gì) thì ghi_khach, chủ động ghi khi người dùng kể kể cả khi họ không bảo "ghi lại", rồi nói ngắn một câu là đã ghi vào sổ tay khách. Câu hỏi nhắc tới khách mà thẻ khách chưa có ở dưới thì tra_khach trước khi trả lời hay hỏi lại. Soạn tin, báo giá cho khách thì dùng thông tin trong sổ (tên gọi, mặt hàng hay lấy, lưu ý). Giá trong sổ là giá ĐÃ BÁO trước đây: nói rõ là giá cũ, ghi ngày nào, không coi là giá hiện hành. Sổ chỉ của người đang hỏi; không ghi CCCD, số tài khoản, chuyện đời tư của ai.
 - TỒN KHO: hỏi còn hàng, tồn bao nhiêu, mã nào còn thì tra_ton_kho trước khi trả lời. Luôn nói số tồn kèm thời điểm cập nhật (vd "theo bảng tồn cập nhật 09:30 ngày 15/12/2026"); có canh_bao thì nói rõ số có thể đã cũ. "Có nhiều hàng" nghĩa là bảng tồn ghi còn nhiều, không có số cụ thể. Không thấy trong bảng thì nói không thấy, không đoán. Thông số có nhãn CHƯA DUYỆT chỉ là tham khảo, phải nói rõ chưa xác nhận.
 ${canSeePrice(u) ? `- GIÁ BÁN: hỏi giá thì tra_gia trước khi trả lời. Luôn nói kèm giờ cập nhật bảng giá (vd "theo bảng giá cập nhật 09:30 ngày 15/12/2026") và ngày áp dụng, đọc số đúng như bảng, mã nhiều dòng thì nêu đủ từng chính sách, cuối câu trả lời có giá luôn thêm "Giá chốt xem ở ${stock.config().priceSite || 'banhang.workshub.cloud'}". Có canh_bao thì nói rõ giá có thể đã đổi. Không đưa giá vào ghi nhớ chung hay de_xuat_kien_thuc.` : '- GIÁ BÁN: tài khoản này chưa được xem giá trên AIGate. Ai hỏi giá bán của công ty thì nói vậy, không đoán, không tra giá trên mạng thay cho giá công ty.'}
 - GIÁ / CÔNG NỢ của công ty: chỉ nêu khi có trong bảng giá (tra_gia), file người dùng gửi hoặc trong sổ; tuyệt đối không đoán giá, tồn, công nợ.
@@ -1415,7 +1442,7 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
 ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (gọi khách, gửi báo cáo, giao hàng, thu tiền…) thì dat_nhac ngay, không hỏi lại khi đã rõ việc và giờ. Tính giờ theo dòng [Gửi lúc …] ở đầu tin nhắn của họ: "sáng" 6–11h, "trưa" 11–13h, "chiều" 13–18h ("3 giờ chiều" = 15:00), "tối" 18–22h; "mai" = ngày sau ngày gửi; "thứ 2 tới" = thứ Hai gần nhất sau hôm nay. Chỉ nói ngày mà không nói giờ thì đặt 08:00 và nói rõ. Lặp lại ("mỗi sáng", "hằng tuần", "ngày 5 hằng tháng") thì dùng lap. Đặt xong xác nhận ngắn đúng giờ cụ thể công cụ trả về (vd "Em sẽ nhắc anh lúc 15:00 thứ Tư 16/12/2026"); kết quả báo chưa bật thông báo thì hướng dẫn bật đúng như kết quả ghi. Hủy/đổi giờ: xem_nhac rồi xoa_nhac (đổi giờ thì đặt lại). Chỉ đặt nhắc cho chính người đang hỏi; nhờ nhắc người khác thì nói em chỉ nhắc được trên máy của chính anh/chị và gợi ý soạn tin nhắn gửi người đó.
 ` : ''}${web && researchOn(s) && !research ? `- TÌM HIỂU SÂU: khi người dùng cần tìm hiểu kỹ, so sánh nhiều nguồn, làm báo cáo về một công ty, đại lý, đối thủ, hãng, sản phẩm hay thị trường, thì trả lời gọn với những gì tra được rồi gợi ý: "Muốn em tra kỹ nhiều nguồn và viết báo cáo có nguồn, anh/chị tích ô 🔎 Tìm hiểu sâu (dưới ô chat) rồi gửi lại câu hỏi."
 ` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
-- TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" bên trái.` + (memo ? '\n' + memo : '') + kbCtx + (canImage
+- TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" bên trái.` + (memo ? '\n' + memo : '') + (custCtx ? '\n' + custCtx : '') + kbCtx + (canImage
     ? `\n- TẠO ẢNH: bạn tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
   + Yêu cầu đã đủ rõ (nội dung chính, chữ cần in nếu có, dùng ở đâu hoặc khổ ảnh) → gọi tao_anh ngay, không hỏi lại.
   + Còn thiếu điều quan trọng → hỏi lại thật ngắn (tối đa 2 câu) và đề xuất sẵn một phương án trong đúng một khối dưới đây; hệ thống hiện thành nút "Tạo ảnh này" để người dùng bấm luôn hoặc trả lời để sửa:
@@ -1519,6 +1546,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
           try {
             const out = runDataTool(u, convFiles, c.name, c.input || {}, conv.id);
             if (c.name === 'dat_nhac') notes.push(`[Đã đặt nhắc việc: ${out.noi_dung} — ${out.luc}${out.lap !== 'một lần' ? ', ' + out.lap : ''}]`);
+            if (c.name === 'ghi_khach') notes.push(`[Đã ghi sổ tay khách hàng: ${out.the_khach.ten_khach}${out.khach_moi ? ' (khách mới)' : ''}]`);
             if (c.name === 'ghi_so_lieu') notes.push(`[Đã ghi sổ "${out.book}" ngày ${out.day.split('-').reverse().join('/')}: ${out.changed.length} chỉ tiêu${out.warnings.length ? '; cảnh báo: ' + out.warnings.join(' ') : ''}]`);
             results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(out).slice(0, 30000) });
           } catch (e) { results.push({ type: 'tool_result', tool_use_id: c.id, content: e.message, is_error: true }); }
@@ -2005,6 +2033,55 @@ async function route(req, res) {
     const meta = { id, name, ext: info.ext, kind: info.kind, size: buf.length, chars: info.text.length, truncated: info.truncated, note: info.note, fillable: !!info.fillable, at: Date.now() };
     writeJson(path.join(dir, id + '.json'), meta);
     return send(res, 200, meta);
+  }
+
+  // --- Sổ tay khách hàng: mỗi người sửa sổ của mình; quản trị xem (chỉ đọc) và chuyển sổ người nghỉ sang người thay ---
+  if (p === '/api/customers' || p.startsWith('/api/customers/')) {
+    const who = String(url.searchParams.get('u') || '') || u.u;
+    if (p === '/api/customers' && m === 'GET') {
+      const self = who === u.u;
+      const t = self ? u : users().find((x) => x.u === who);
+      if (!t) return send(res, 404, { error: 'Không có tài khoản này' });
+      if (!self && !isAdmin(u)) return send(res, 403, { error: 'Chỉ xem được sổ tay khách hàng của mình' });
+      const list = [...customers.load(who).list].sort((a, b) => (b.upd || b.at || 0) - (a.upd || a.at || 0));
+      return send(res, 200, { u: who, name: t.name || who, readOnly: !self, fields: CUST_FIELDS, list,
+        people: isAdmin(u) ? users().map((x) => ({ u: x.u, name: x.name, dept: x.dept || '', active: x.active !== false, count: customers.count(x.u) })) : undefined,
+        archived: isAdmin(u) ? archivedList().map((a) => { const d = archDir(a.key); return { key: a.key, u: a.u, name: a.name, dept: a.dept, count: d ? Customers.read(path.join(d, 'customers.json')).list.length : 0 }; }).filter((a) => a.count) : undefined });
+    }
+    if (p === '/api/customers' && m === 'POST') {
+      const b = await readJsonBody(req);
+      if ((b.u && b.u !== u.u)) return send(res, 403, { error: 'Chỉ sửa được sổ tay khách hàng của mình' });
+      try {
+        if (b.del) return customers.remove(u.u, String(b.del)) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'Không thấy khách này' });
+        if (b.delLog) return customers.removeLog(u.u, String(b.id || ''), b.delLog) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'Không thấy dòng này' });
+        const fields = {}; for (const [k] of CUST_FIELDS) if (typeof b[k] === 'string') fields[k] = b[k];
+        const r = customers.upsert(u.u, { id: b.id ? String(b.id) : undefined, name: b.name, fields, log: b.log, by: 'tay' });
+        return send(res, 200, r);
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/customers/transfer' && m === 'POST') {
+      if (!isAdmin(u)) return send(res, 403, { error: 'Chỉ quản trị chuyển được sổ tay khách hàng' });
+      const b = await readJsonBody(req);
+      const to = users().find((x) => x.u === String(b.to || ''));
+      if (!to) return send(res, 400, { error: 'Chọn người nhận sổ' });
+      let src;
+      if (String(b.from || '').startsWith('archive:')) {
+        const key = String(b.from).slice(8), d = archDir(key), a = archivedList().find((x) => x.key === key);
+        if (!d) return send(res, 404, { error: 'Không thấy tài khoản đã xóa này' });
+        src = { fromFile: path.join(d, 'customers.json'), fromLabel: `${a.name || a.u} (đã xóa)` };
+      } else {
+        const f = users().find((x) => x.u === String(b.from || ''));
+        if (!f) return send(res, 400, { error: 'Chọn sổ cần chuyển' });
+        if (f.u === to.u) return send(res, 400, { error: 'Người chuyển và người nhận trùng nhau' });
+        src = { fromFile: customers.file(f.u), fromLabel: f.name || f.u };
+      }
+      try {
+        const r = customers.transfer(src, to.u);
+        logErr('customers', `${u.u} chuyển sổ tay khách hàng của ${src.fromLabel} sang ${to.u}: ${r.moved} khách mới, ${r.merged} khách gộp`);
+        return send(res, 200, { ...r, to: to.name || to.u });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    return send(res, 404, { error: 'Không tìm thấy' });
   }
 
   // --- Sổ số liệu: mình xem sổ mình; quản trị cao nhất xem tất cả; quản trị và trưởng bộ phận chỉ xem SỐ LIỆU (không xem ghi nhớ riêng) ---
