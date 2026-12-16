@@ -27,7 +27,7 @@ import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.25.1';
+const VERSION = '0.26.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1282,14 +1282,15 @@ function assetView(x, caps, um, full = false) {
   return v;
 }
 const hoState = (h) => h.state || 'da_xac_nhan';
-const hoSummary = (h) => ({ id: h.id, kind: h.kind, day: h.day, at: h.at, state: hoState(h), user: h.user, by: h.by, n: h.items.length, ids: h.items.map((x) => x.id), confirmAt: h.confirm?.at || null, reject: h.reject ? { at: h.reject.at, reason: h.reject.reason } : null, seen: !!h.seen });
+const hoSummary = (h) => ({ id: h.id, kind: h.kind, day: h.day, at: h.at, state: hoState(h), user: h.user, by: h.by, n: h.items.length, ids: h.items.map((x) => x.id), confirmAt: h.confirm?.at || null, reject: h.reject ? { at: h.reject.at, reason: h.reject.reason } : null, seen: !!h.seen,
+  link: h.link || null, transfer: h.transfer || null, pledge: h.pledge ? { v: h.pledge.v, at: h.pledge.at } : null, cancelReason: h.cancel?.reason || null });
 const hoFull = (h) => ({ ...hoSummary(h), condition: h.condition, note: h.note, after: h.after, items: h.items.map(({ prev, ...x }) => x) });
 // Việc tài sản đang chờ người này: biên bản chờ họ xác nhận; quản trị thêm biên bản bị báo sai chưa xem + máy ở chỗ TK đã khóa
 function assetTodo(u) {
   const hos = assets.handovers();
   const mine = hos.filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).length;
   if (!isAdmin(u)) return { mine, admin: 0 };
-  return { mine, admin: hos.filter((h) => hoState(h) === 'tu_choi' && !h.seen).length + assetOrphans(userMapOf()).length };
+  return { mine, admin: hos.filter((h) => hoState(h) === 'tu_choi' && !h.seen).length + assetOrphans(userMapOf()).length + assets.requests().filter((r) => r.state === 'cho_duyet').length };
 }
 // Máy còn nằm ở chỗ người đã khóa tài khoản (nghỉ việc) → cần thu hồi
 const assetOrphans = (um) => assets.all().filter((x) => x.holder && x.status !== 'thanh_ly' && !um[x.holder]?.active);
@@ -1862,6 +1863,11 @@ async function assetRoutes(req, res, u, url) {
       alerts: caps.edit ? all.filter((h) => hoState(h) === 'tu_choi' && !h.seen).map(hoSummary) : [], types: ASSET_TYPES, statuses: ASSET_STATUS, fields: ASSET_FIELDS, today: vnDate(),
       orphans: caps.all ? assetOrphans(um).map((x) => ({ id: x.id, name: x.name, holder: x.holder, holderName: um[x.holder]?.name || x.holder })) : [],
       users: caps.edit ? users().filter((x) => x.active !== false).map((x) => ({ u: x.u, name: x.name, dept: x.dept || '' })) : undefined,
+      // Người nhận có thể chọn khi nhân viên đề nghị chuyển máy (chỉ tên, bộ phận)
+      people: caps.edit ? undefined : users().filter((x) => x.active !== false && x.u !== u.u).map((x) => ({ u: x.u, name: x.name, dept: x.dept || '' })),
+      pledge: (({ v, text, at }) => ({ v, text, at }))(assets.pledge()),
+      requests: assets.requests().filter((r) => caps.edit || r.from.u === u.u).slice(-100).reverse(),
+      me: u.u,
     });
   }
   if (p === '/api/assets/item' && m === 'GET') {
@@ -1912,10 +1918,59 @@ async function assetRoutes(req, res, u, url) {
   if (p === '/api/assets/answer' && m === 'POST') {
     const b = await readJsonBody(req);
     try {
-      const rec = assets.handoverAnswer(String(b.id || ''), u.u, { ok: b.ok === true, reason: b.reason, ip: clientIp(req), ua: req.headers['user-agent'] || '' });
+      const rec = assets.handoverAnswer(String(b.id || ''), u.u, { ok: b.ok === true, reason: b.reason, pledge: b.pledge, ip: clientIp(req), ua: req.headers['user-agent'] || '' });
       logErr('assets', `${u.u} ${rec.state === 'da_xac_nhan' ? 'xác nhận' : 'báo không đúng'} biên bản ${rec.id}`);
       return send(res, 200, { record: hoSummary(rec) });
     } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  // Chuyển máy A → B một lần bấm (thu hồi từ A + giao B, hai bên xác nhận)
+  if (p === '/api/assets/transfer' && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+    const holders = [...new Set(ids.map((id) => assets.get(id)?.holder).filter(Boolean))];
+    if (holders.length !== 1 || holders.length !== new Set(ids.map((id) => assets.get(id)?.holder || '')).size) return send(res, 400, { error: holders.length > 1 ? 'Các máy đã chọn đang ở chỗ nhiều người — chuyển từng người một' : 'Máy chưa giao cho ai thì dùng Cấp phát' });
+    const from = holders[0], to = String(b.user || '').toLowerCase();
+    if (!um[to]?.active) return send(res, 400, { error: 'Chọn người nhận (tài khoản đang dùng)' });
+    try {
+      const { th, bg } = assets.transferDo({ ids, from: { u: from, name: um[from]?.name || from, dept: um[from]?.dept || '' }, to: { u: to, name: um[to].name, dept: um[to].dept }, by: { u: u.u, name: u.name, dept: u.dept || '' }, day: b.day, condition: b.condition, note: b.note });
+      // Người đang giữ đã nghỉ (TK khóa) thì không xác nhận được → phần trả máy có hiệu lực ngay, chỉ còn chờ người nhận
+      if (!um[from]?.active) assets.handoverForce(th.id, u.u, 'người trả đã nghỉ việc (tài khoản đã khóa), quản trị nhận lại một mình');
+      logErr('assets', `${u.u} chuyển ${ids.length} máy ${from} → ${to} (${th.id} + ${bg.id})`);
+      return send(res, 200, { th: hoSummary(assets.handover(th.id)), bg: hoSummary(assets.handover(bg.id)) });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  // Nhân viên đề nghị chuyển máy mình giữ → chờ quản trị duyệt
+  if (p === '/api/assets/request' && m === 'POST') {
+    const b = await readJsonBody(req);
+    const to = String(b.user || '').toLowerCase();
+    if (!um[to]?.active) return send(res, 400, { error: 'Chọn người nhận trong danh sách' });
+    try {
+      const rq = assets.requestCreate({ ids: Array.isArray(b.ids) ? b.ids.map(String) : [], from: { u: u.u, name: u.name, dept: u.dept || '' }, to: { u: to, name: um[to].name, dept: um[to].dept }, note: b.note });
+      logErr('assets', `${u.u} đề nghị chuyển ${rq.ids.length} máy sang ${to} (${rq.id})`);
+      return send(res, 200, { request: rq });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/request/cancel' && m === 'POST') {
+    const b = await readJsonBody(req);
+    try { return send(res, 200, { request: assets.requestCancel(String(b.id || ''), u.u) }); } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/request/decide' && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    try {
+      const rq0 = assets.requests().find((r) => r.id === String(b.id || ''));
+      if (b.ok === true && rq0 && !um[rq0.to.u]?.active) return send(res, 400, { error: `${rq0.to.name} không còn dùng tài khoản — không duyệt được, hãy từ chối` });
+      const rq = assets.requestDecide(String(b.id || ''), { u: u.u, name: u.name, dept: u.dept || '' }, { ok: b.ok === true, reason: b.reason, day: b.day, condition: b.condition, note: b.note });
+      if (rq.state === 'da_duyet' && !um[rq.from.u]?.active) assets.handoverForce(rq.decided.th, u.u, 'người trả đã nghỉ việc (tài khoản đã khóa), quản trị nhận lại một mình');
+      return send(res, 200, { request: rq });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  // Quản trị sửa lời cam kết trách nhiệm (biên bản đã ký giữ nguyên bản cũ)
+  if (p === '/api/assets/pledge' && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    try { const pl = assets.setPledge(b.text, u.u); return send(res, 200, { pledge: { v: pl.v, text: pl.text, at: pl.at } }); } catch (e) { return send(res, 400, { error: e.message }); }
   }
   if ((p === '/api/assets/cancel' || p === '/api/assets/seen') && m === 'POST') {
     admin();
@@ -1926,7 +1981,7 @@ async function assetRoutes(req, res, u, url) {
   if (p === '/api/assets/bb' && m === 'GET') {
     const rec = assets.handover(String(url.searchParams.get('id') || ''));
     if (!rec || !(caps.all || rec.user.u === u.u)) return send(res, 404, { error: 'Không thấy biên bản' });
-    return send(res, 200, handoverHtml(rec, { legalName: settings().legalName }), { 'Content-Security-Policy': PRINT_CSP, 'Cache-Control': 'no-store' });
+    return send(res, 200, handoverHtml(rec, { legalName: settings().legalName, pledge: assets.pledge() }), { 'Content-Security-Policy': PRINT_CSP, 'Cache-Control': 'no-store' });
   }
   if (p === '/api/assets/labels' && m === 'GET') {
     admin();

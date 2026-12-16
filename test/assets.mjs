@@ -109,9 +109,10 @@ try {
   assert.deepEqual((await call('/api/me/usage')).j.assetTodo, { mine: 1, admin: 0 });
   r = await call('/api/assets'); assert.equal(r.j.mine.length, 1); assert.equal(r.j.mine[0].items.length, 2); assert.equal(r.j.mine[0].items[0].prev, undefined);
   assert.equal((await call('/api/assets/answer', { id: 'BG-2026-0001', ok: false, reason: '' })).status, 400, 'báo sai phải ghi lý do');
-  r = await call('/api/assets/answer', { id: 'BG-2026-0001', ok: true });
+  assert.equal((await call('/api/assets/answer', { id: 'BG-2026-0001', ok: true })).status, 400, 'nhận máy phải đồng ý cam kết');
+  r = await call('/api/assets/answer', { id: 'BG-2026-0001', ok: true, pledge: r.j.pledge.v });
   assert.equal(r.status, 200, JSON.stringify(r.j)); assert.equal(r.j.record.state, 'da_xac_nhan');
-  assert.equal((await call('/api/assets/answer', { id: 'BG-2026-0001', ok: true })).status, 400, 'không xác nhận 2 lần');
+  assert.equal((await call('/api/assets/answer', { id: 'BG-2026-0001', ok: true, pledge: 1 })).status, 400, 'không xác nhận 2 lần');
   x = (await call('/api/assets/item?id=VT-LT-0002')).j.item;
   assert.equal(x.status, 'dang_dung'); assert.ok(x.holderSince > 0); assert.equal(x.pending, null); assert.match(x.history.at(-1).text, /xác nhận đã nhận .* chịu trách nhiệm/);
   assert.match((await call('/api/assets/bb?id=BG-2026-0001')).text, /✓ Đã xác nhận trên AI nội bộ lúc[\s\S]*kho\.nv/);

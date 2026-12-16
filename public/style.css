@@ -382,6 +382,15 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 .as-mine .code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;white-space:nowrap}
 .as-promise{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:13.5px}
 .as-no{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.as-pledge{background:var(--bg);border-radius:10px;padding:12px 14px;font-size:13.5px;line-height:1.55}
+.as-pledge-text{max-height:240px;overflow:auto}
+.as-agree{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:600;margin-top:10px;cursor:pointer}
+.as-agree input{width:18px;height:18px;flex-shrink:0}
+#rq-items .as-agree{font-weight:400;margin:4px 0}
+#as-myreqs{padding:14px 18px;margin-bottom:14px}
+#as-myreqs h2{font-size:15px;margin:0 0 6px}
+#as-reqs .as-al .row{gap:8px}
+#f-pledge textarea{width:100%;font:inherit;font-size:14px;line-height:1.5}
 .as-al{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .as-al+.as-al{margin-top:8px;padding-top:8px;border-top:1px solid color-mix(in srgb,var(--warn) 25%,transparent)}
 .as-wait{background:color-mix(in srgb,#d9a400 14%,var(--panel));border-radius:9px;padding:8px 12px;font-size:14px}

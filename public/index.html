@@ -219,11 +219,17 @@
         <button class="btn" type="button" id="as-import">Nhập từ Excel</button>
         <button class="btn" type="button" id="as-labels">In tem QR</button>
         <a class="btn" id="as-export" href="/api/assets/export" download hidden>Xuất Excel</a>
+        <button class="btn" type="button" id="as-pledge">Lời cam kết</button>
+      </div>
+      <div class="row as-acts" id="as-acts-user" hidden>
+        <button class="btn" type="button" id="as-req-new">Đề nghị chuyển máy…</button>
       </div>
     </div>
     <div class="admin-body">
       <div id="as-mine"></div>
       <div id="as-alerts" class="as-alert" hidden></div>
+      <div id="as-reqs" class="as-alert" hidden></div>
+      <div id="as-myreqs" class="tab card" hidden></div>
       <div id="as-orphans" class="as-alert" hidden></div>
       <div id="as-stats" class="as-stats"></div>
       <div class="tab card" id="as-list-card">
@@ -237,6 +243,7 @@
           <b id="as-selcount"></b>
           <button class="btn primary" type="button" data-bulk="giao">Cấp phát…</button>
           <button class="btn" type="button" data-bulk="thu">Thu hồi…</button>
+          <button class="btn" type="button" data-bulk="chuyen">Chuyển máy…</button>
           <button class="btn" type="button" data-bulk="tem">In tem</button>
           <button class="link" type="button" data-bulk="bo">Bỏ chọn</button>
         </div>
@@ -596,8 +603,10 @@
       <button class="btn primary" type="submit" value="save" id="fa-save">Lưu</button>
       <button class="btn" type="button" id="fa-give">Cấp phát…</button>
       <button class="btn" type="button" id="fa-take">Thu hồi…</button>
+      <button class="btn" type="button" id="fa-move">Chuyển máy…</button>
       <button class="btn" type="button" id="fa-label">In tem</button>
     </div>
+    <div class="row as-dlg-acts" id="fa-req-row" hidden><button class="btn" type="button" id="fa-req">Đề nghị chuyển máy…</button><span class="muted">Gửi quản trị duyệt, duyệt xong anh/chị và người nhận cùng bấm xác nhận.</span></div>
     <div id="fa-more"></div>
   </form>
 </dialog>
@@ -614,7 +623,29 @@
       <label class="full">Ghi chú trên biên bản<input name="note" maxlength="500"></label>
     </div>
     <p class="err" id="ho-err"></p>
-    <div class="row"><button class="btn primary" value="ok" id="ho-ok">Lập biên bản</button><span class="muted">Lập xong, nhân viên bấm xác nhận trên tài khoản của họ thì mới có hiệu lực.</span></div>
+    <div class="row"><button class="btn primary" value="ok" id="ho-ok">Lập biên bản</button><span class="muted" id="ho-hint">Lập xong, nhân viên bấm xác nhận trên tài khoản của họ thì mới có hiệu lực.</span></div>
+  </form>
+</dialog>
+<dialog id="dlg-req" class="as-dlg">
+  <form id="f-req" method="dialog" class="card">
+    <div class="as-dlg-head"><h2>Đề nghị chuyển máy</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
+    <p class="muted">Chọn máy anh/chị đang giữ và người nhận. Đề nghị gửi quản trị duyệt; duyệt xong, anh/chị xác nhận đã trả và người nhận xác nhận đã nhận thì máy mới chuyển.</p>
+    <div id="rq-items" class="as-holist"></div>
+    <div class="grid">
+      <label class="full">Chuyển cho<input name="userq" list="rq-users" placeholder="Gõ tên người nhận…" autocomplete="off" required><datalist id="rq-users"></datalist></label>
+      <label class="full">Lý do<input name="note" maxlength="300" required placeholder="vd: chuyển bộ phận, để máy lại cho người thay"></label>
+    </div>
+    <p class="err" id="rq-err"></p>
+    <div class="row"><button class="btn primary" value="ok" id="rq-ok">Gửi đề nghị</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-pledge" class="as-dlg">
+  <form id="f-pledge" method="dialog" class="card">
+    <div class="as-dlg-head"><h2>Lời cam kết khi nhận máy</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
+    <p class="muted" id="pl-info"></p>
+    <textarea name="text" rows="12" maxlength="4000"></textarea>
+    <p class="err" id="pl-err"></p>
+    <div class="row"><button class="btn primary" value="ok" id="pl-ok">Lưu bản mới</button><span class="muted">Biên bản đã xác nhận giữ nguyên lời cam kết người nhận đã đồng ý lúc đó.</span></div>
   </form>
 </dialog>
 <dialog id="dlg-import" class="as-dlg">

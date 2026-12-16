@@ -86,6 +86,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Chuyển máy, đề nghị chuyển, cam kết trách nhiệm (0.26.0)
+- Quản trị bấm "Chuyển máy" ở máy đang có người giữ (hoặc chọn nhiều máy cùng một người): một lần bấm tạo biên bản thu hồi từ người cũ (TH) và biên bản giao cho người mới (BG), hai biên bản nối với nhau.
+- Cả hai người đều xác nhận, ai trước cũng được. Máy chỉ đổi người giữ khi cả hai đã xác nhận; trong lúc chờ, máy vẫn tính cho người cũ. Một bên báo "không đúng" hoặc quản trị hủy thì cả cặp hủy, máy ở lại người cũ. Người cũ đã bị khóa tài khoản thì phía thu hồi được xác nhận thay, chỉ người mới xác nhận.
+- Nhân viên không tự chuyển được: ở máy mình đang giữ có nút "Đề nghị chuyển máy", chọn người nhận và ghi lý do. Quản trị duyệt (thành cặp biên bản như trên) hoặc không duyệt (phải ghi lý do). Nhân viên rút được đề nghị khi chưa duyệt.
+- Lời cam kết: người nhận phải tích "đã đọc và đồng ý" trước khi xác nhận nhận máy. Biên bản lưu bản số và giờ đồng ý, và in lời cam kết ngay trên biên bản. Quản trị sửa ở nút "Lời cam kết"; sửa xong thành bản mới, biên bản cũ giữ bản đã đồng ý. Biên bản giao đang chờ xác nhận từ trước cũng cần tích cam kết.
+- Kiểm thử: `node test/transfer.mjs`.
+
 ## Sửa nhỏ sau khi soát trải nghiệm (0.25.1)
 - Ô Nhắc việc rộng ra (trước bị ép 360px nên ô gõ việc cần nhắc gần như mất).
 - Ô tích (Được hỏi giá, Bật sao lưu…) hiện đúng dạng ô vuông, không còn thành thanh xám dài.
