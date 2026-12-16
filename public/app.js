@@ -173,8 +173,11 @@ $('#f-auth').addEventListener('submit', async (e) => {
 function enterMain() {
   show('#v-main');
   $('#me-name').textContent = me.name;
-  $('#btn-admin').hidden = !TABS_FOR[me.role];
-  $('#btn-admin').textContent = me.role === 'truongbp' ? 'Duyệt kiến thức' : 'Quản trị';
+  $('#me-avatar').textContent = initials(me.name);
+  $('#me-role').textContent = me.role === 'truongbp' ? `Trưởng phòng ${me.dept || ''}`.trim() : ROLE_VI[me.role] || '';
+  $('#btn-admin').hidden = $('#rp-admin').hidden = !TABS_FOR[me.role];
+  $('#btn-admin-t').textContent = me.role === 'truongbp' ? 'Duyệt kiến thức' : 'Quản trị';
+  panelInit();
   newChat();
   loadConvs();
   loadUsage();
@@ -212,7 +215,7 @@ async function loadUsage() {
 function renderAssetTodo(t) {
   if (!t) return;
   const n = (t.mine || 0) + (t.admin || 0);
-  $('#as-badge').hidden = !n; $('#as-badge').textContent = n;
+  $('#as-badge').hidden = !n; $('#as-badge').textContent = n; updateDot();
   $('#as-pend').hidden = !t.mine;
   $('#as-pend').innerHTML = t.mine ? `📋 Anh/chị có <b>${t.mine} biên bản tài sản</b> chờ xác nhận — <u>bấm để xem và xác nhận</u>` : '';
 }
@@ -220,9 +223,41 @@ function renderAssetTodo(t) {
 async function loadConvs() {
   const list = await api('/api/convs').catch(() => []);
   $('#conv-list').innerHTML = list.length ? list.map((c) =>
-    `<div class="conv${c.id === convId ? ' on' : ''}" data-id="${c.id}"><a href="#" title="${esc(c.title)}">${esc(c.title)}</a><button class="del" title="Xóa">✕</button></div>`).join('')
+    `<div class="conv${c.id === convId ? ' on' : ''}" data-id="${c.id}"><a href="#" title="${esc(c.title)}">${esc(c.title)}</a><button class="del" title="Xóa" aria-label="Xóa">✕</button></div>`).join('') +
+    '<p class="muted conv-none" hidden>Không thấy cuộc trò chuyện nào khớp.</p>'
     : '<p class="muted" style="padding:8px 10px">Chưa có cuộc trò chuyện nào.</p>';
+  filterConvs();
 }
+// Tìm cuộc trò chuyện theo tên (lọc ngay trên danh sách đã tải, không gọi máy chủ)
+const fold = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+function filterConvs() {
+  const k = fold($('#conv-q').value.trim());
+  let n = 0;
+  $$('#conv-list .conv').forEach((r) => { const ok = !k || fold(r.textContent).includes(k); r.hidden = !ok; if (ok) n++; });
+  const none = $('#conv-list .conv-none'); if (none) none.hidden = !k || n > 0;
+}
+$('#conv-q').addEventListener('input', filterConvs);
+// ---------- Thanh phải: công cụ, quản trị, tài khoản ----------
+const initials = (n) => String(n || '').trim().split(/\s+/).slice(-2).map((w) => w[0] || '').join('').toUpperCase() || '?';
+const floatPanel = () => matchMedia('(max-width:1180px)').matches; // màn nhỏ: thanh phải nổi lên, mặc định đóng
+function panelOpen() { return floatPanel() ? $('#v-main').classList.contains('open-r') : !$('#v-main').classList.contains('r-closed'); }
+function panelSync() { $('#btn-panel').setAttribute('aria-expanded', String(panelOpen())); updateDot(); }
+function panelInit() { $('#v-main').classList.toggle('r-closed', localStorage.getItem('aig-rp') === '0'); $('#v-main').classList.remove('open-r'); panelSync(); }
+function panelToggle(open) {
+  const m = $('#v-main');
+  if (open === undefined) open = !panelOpen();
+  if (floatPanel()) { m.classList.toggle('open-r', open); if (open) m.classList.remove('open'); }
+  else { m.classList.toggle('r-closed', !open); localStorage.setItem('aig-rp', open ? '1' : '0'); }
+  panelSync();
+}
+function updateDot() { const n = !$('#rm-badge').hidden || !$('#as-badge').hidden; $('#panel-dot').hidden = !n || panelOpen(); }
+$('#btn-panel').onclick = () => panelToggle();
+$('#btn-panel-close').onclick = () => panelToggle(false);
+$('#rp-shade').onclick = () => panelToggle(false);
+// bấm một mục ở thanh phải trên màn nhỏ thì đóng thanh lại
+$('#rpanel').addEventListener('click', (e) => { if (e.target.closest('.rp-item') && floatPanel()) { $('#v-main').classList.remove('open-r'); panelSync(); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#v-main').classList.contains('open-r')) panelToggle(false); });
+matchMedia('(max-width:1180px)').addEventListener?.('change', () => { $('#v-main').classList.remove('open-r'); panelSync(); });
 $('#conv-list').addEventListener('click', async (e) => {
   const row = e.target.closest('.conv');
   if (!row) return;
@@ -515,7 +550,7 @@ $('#f-chat').addEventListener('submit', async (e) => {
 });
 
 $('#btn-new').onclick = () => { newChat(); $('#v-main').classList.remove('open'); };
-$('#btn-menu').onclick = () => $('#v-main').classList.toggle('open');
+$('#btn-menu').onclick = () => { $('#v-main').classList.toggle('open'); $('#v-main').classList.remove('open-r'); panelSync(); };
 $('#side-shade').onclick = () => $('#v-main').classList.remove('open');
 $('#btn-logout').onclick = async () => { await pushOff(true).catch(() => {}); await api('/api/logout', { body: {} }).catch(() => {}); me = null; showAuth(false); };
 // Tải biểu đồ thành ảnh PNG (dán vào báo cáo, slide, Zalo)
@@ -543,7 +578,7 @@ let remindOnSrv = false;
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && location.protocol === 'https:';
 const b64uToBytes = (s) => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
 async function mySub() { if (!pushSupported()) return null; const reg = await navigator.serviceWorker.getRegistration('/'); return reg ? reg.pushManager.getSubscription() : null; }
-function renderRemindBadge(n) { $('#rm-badge').hidden = !n; $('#rm-badge').textContent = n; }
+function renderRemindBadge(n) { $('#rm-badge').hidden = !n; $('#rm-badge').textContent = n; updateDot(); }
 const fmtWhen = (ms) => { const d = new Date(ms); const p = (x) => String(x).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())} ${p(d.getDate())}/${p(d.getMonth() + 1)}`; };
 async function checkDue() {
   if (!me || !remindOnSrv || document.hidden) return;

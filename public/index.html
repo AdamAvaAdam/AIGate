@@ -55,32 +55,19 @@
     <aside id="side" class="side">
       <div class="side-top">
         <div class="brand small"><span class="logo">VT</span><div><b>AI nội bộ</b><small>Việt Tuấn</small></div></div>
-        <button class="new-btn" id="btn-new"><span aria-hidden="true">＋</span> Cuộc trò chuyện mới</button>
+        <button class="new-btn" id="btn-new"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Cuộc trò chuyện mới</span></button>
+        <label class="conv-search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="conv-q" type="search" placeholder="Tìm cuộc trò chuyện…" autocomplete="off" aria-label="Tìm cuộc trò chuyện"></label>
       </div>
+      <div class="side-label">Gần đây</div>
       <nav id="conv-list" class="conv-list"></nav>
-      <div class="side-bottom">
-        <div id="me-usage" class="usage"></div>
-        <div class="owner-side" id="owner-side">Dữ liệu thuộc về Công ty TNHH Thương mại Việt Tuấn</div>
-        <div class="me-row">
-          <span id="me-name"></span>
-          <button class="link" id="btn-remind" hidden>⏰ Nhắc việc<span id="rm-badge" class="badge" hidden></span></button>
-          <button class="link" id="btn-assets">Tài sản<span id="as-badge" class="badge" hidden></span></button>
-          <button class="link" id="btn-ledger">Sổ số liệu</button>
-          <button class="link" id="btn-cust">Sổ tay khách</button>
-          <button class="link" id="btn-coach">Luyện tập</button>
-          <button class="link" id="btn-admin" hidden>Quản trị</button>
-          <button class="link" id="btn-install" hidden>📲 Cài lên điện thoại</button>
-          <button class="link" id="btn-pw">Đổi mật khẩu</button>
-          <button class="link" id="btn-logout">Thoát</button>
-        </div>
-      </div>
     </aside>
     <div class="side-shade" id="side-shade"></div>
 
     <main class="chat">
       <header class="chat-head">
-        <button class="icon-btn" id="btn-menu" aria-label="Danh sách">☰</button>
+        <button class="icon-btn" id="btn-menu" aria-label="Danh sách trò chuyện"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
         <h1 id="chat-title">Cuộc trò chuyện mới</h1>
+        <button class="icon-btn head-btn" id="btn-panel" aria-label="Công cụ và tài khoản" title="Công cụ và tài khoản" aria-expanded="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg><span id="panel-dot" class="dot" hidden></span></button>
       </header>
       <button type="button" id="as-pend" class="as-pend" hidden></button>
       <div id="rm-due" class="rm-due" hidden></div>
@@ -105,6 +92,36 @@
         </div>
       </form>
     </main>
+
+    <aside id="rpanel" class="rpanel" aria-label="Công cụ và tài khoản">
+      <div class="rp-head">
+        <div class="me-card"><span class="avatar" id="me-avatar"></span><div><b id="me-name"></b><small id="me-role"></small></div></div>
+        <button class="icon-btn rp-close" id="btn-panel-close" aria-label="Đóng"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="rp-body">
+        <div id="me-usage" class="usage rp-card"></div>
+        <div class="rp-sec">
+          <div class="rp-label">Công cụ</div>
+          <button class="rp-item" id="btn-remind" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg><span>Nhắc việc</span><span id="rm-badge" class="badge" hidden></span></button>
+          <button class="rp-item" id="btn-cust"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><circle cx="12" cy="8.5" r="2"/></svg><span>Sổ tay khách</span></button>
+          <button class="rp-item" id="btn-ledger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg><span>Sổ số liệu</span></button>
+          <button class="rp-item" id="btn-assets"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Tài sản</span><span id="as-badge" class="badge" hidden></span></button>
+          <button class="rp-item" id="btn-coach"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-5 9 5-9 5z"/><path d="M7 11.5V16c0 1.5 2.2 3 5 3s5-1.5 5-3v-4.5"/></svg><span>Luyện tập</span></button>
+        </div>
+        <div class="rp-sec" id="rp-admin" hidden>
+          <div class="rp-label">Quản lý</div>
+          <button class="rp-item" id="btn-admin" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span id="btn-admin-t">Quản trị</span></button>
+        </div>
+        <div class="rp-sec">
+          <div class="rp-label">Tài khoản</div>
+          <button class="rp-item" id="btn-install" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span>Cài lên điện thoại</span></button>
+          <button class="rp-item" id="btn-pw"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg><span>Đổi mật khẩu</span></button>
+          <button class="rp-item quiet" id="btn-logout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4"/></svg><span>Thoát</span></button>
+        </div>
+      </div>
+      <div class="owner-side" id="owner-side">Dữ liệu thuộc về Công ty TNHH Thương mại Việt Tuấn</div>
+    </aside>
+    <div class="rp-shade" id="rp-shade"></div>
   </section>
 
   <!-- Quản trị -->
