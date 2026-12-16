@@ -39,6 +39,9 @@ label.check input{width:auto}
 .err{color:var(--warn);font-size:13px;min-height:1em;margin:0}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .row input{flex:1;min-width:200px}
+input[type=checkbox],input[type=radio]{width:auto;padding:0;flex:0 0 auto;min-width:0;accent-color:var(--accent)}
+.row input[type=checkbox],.row input[type=radio]{flex:0 0 auto;min-width:0}
+label.chk{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .grid .full{grid-column:1/-1}
 @media (max-width:640px){.grid{grid-template-columns:1fr}}
@@ -246,7 +249,8 @@ label.check input{width:auto}
 .admin{min-height:100vh}
 .admin-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
 .admin-head h1{font-size:17px;margin:0;flex:1}
-.tabs{display:flex;gap:4px;width:100%}
+.tabs{display:flex;gap:4px;width:100%;overflow-x:auto;scrollbar-width:thin}
+.tabs button{white-space:nowrap;flex:0 0 auto}
 .tabs button{border:none;background:none;padding:8px 14px;border-radius:8px;color:var(--muted);font-weight:500}
 .tabs button.on{background:var(--accent-soft);color:var(--accent)}
 .admin-body{max-width:1200px;margin:20px auto;padding:0 16px}
@@ -397,7 +401,8 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 /* Nhắc việc (0.22.0) */
 .rm-due{margin:12px 20px 0;border:1px solid color-mix(in srgb,var(--accent,#0a6aa8) 55%,var(--line));background:color-mix(in srgb,var(--accent,#0a6aa8) 12%,var(--panel));border-radius:12px;padding:10px 14px;font-size:14px}
 .rm-due ul{margin:4px 0 8px;padding-left:18px}
-.rm-dlg{width:min(640px,96vw)}
+.rm-dlg{max-width:calc(100vw - 16px)}
+dialog.rm-dlg .card{width:min(640px,calc(100vw - 16px));max-height:90vh;overflow:auto}
 .rm-dlg h3{margin:14px 0 6px;font-size:14px}
 .rm-push{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
 .rm-push .row{flex-wrap:wrap;gap:8px;margin-top:6px}

@@ -462,7 +462,7 @@ async function chatStream(body, ui) {
       else if (ev === 'error') throw new Error(d.error);
     }
   }
-  if (!result) throw new Error('Mất kết nối giữa chừng. Câu trả lời vẫn được lưu — mở lại cuộc trò chuyện ở danh sách bên trái để xem.');
+  if (!result) throw new Error('Mất kết nối giữa chừng. Câu trả lời vẫn được lưu — mở lại cuộc trò chuyện trong danh sách Gần đây để xem.');
   return result;
 }
 

@@ -86,6 +86,14 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Sửa nhỏ sau khi soát trải nghiệm (0.25.1)
+- Ô Nhắc việc rộng ra (trước bị ép 360px nên ô gõ việc cần nhắc gần như mất).
+- Ô tích (Được hỏi giá, Bật sao lưu…) hiện đúng dạng ô vuông, không còn thành thanh xám dài.
+- Biểu đồ: dòng "Đơn vị" không còn đè lên số trên cùng của trục.
+- Lời AI và thông báo chỉ đúng chỗ mới: Nhắc việc, Tài sản ở thanh công cụ bên phải; danh sách "Gần đây".
+- Luyện tập: không hiện tên tệp kiểu "upload-8a70….md" trong nguồn câu hỏi, chỉ hiện tên mục.
+- Quản trị trên điện thoại: các thẻ (Khóa & cài đặt, Tài khoản…) giữ một dòng và vuốt ngang được.
+
 ## Giao diện mới, logo Hương Anh, một ô Phân tích kỹ (0.25.0)
 - **Bố cục**: thanh trái sáng, chỉ có nút Cuộc trò chuyện mới, ô tìm cuộc trò chuyện (gõ không dấu cũng được) và danh sách. Thanh phải (nút ở góc trên phải, nhớ trạng thái đóng/mở) gồm thẻ người dùng, mức dùng AI, Công cụ (Nhắc việc, Sổ tay khách, Sổ số liệu, Tài sản, Luyện tập), Quản lý (chỉ quản trị/duyệt), Tài khoản. Màn hình dưới 1180px thì thanh phải trượt ra đè lên; dưới 820px thì cả hai thanh thành ngăn kéo. Có chấm báo trên nút thanh phải khi có nhắc việc hoặc tài sản cần xử lý. Esc đóng thanh phải.
 - **Logo**: ảnh trong `public/brand/` (cắt tròn, nền trong suốt): `/logo.png` (128), `/logo-256.png`, favicon, biểu tượng 192/512, maskable 512 và apple-touch 180 (nền trắng). Thiếu tệp thì máy chủ vẽ biểu tượng chữ như cũ (`lib/icon.mjs`). Tông màu chính đổi sang xanh dương của logo (`--accent:#0a6aa8`, tối `#4db5e6`), vàng (`--gold`) đánh dấu cuộc trò chuyện đang mở.

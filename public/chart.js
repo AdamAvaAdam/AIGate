@@ -48,7 +48,7 @@
 
   function axesChart(s) {
     const horiz = s.loai === 'cot_ngang', stacked = s.loai === 'cot_chong', line = s.loai === 'duong';
-    const top = s.tieu_de ? 44 : 18, bottomLegend = s.chuoi.length > 1 ? 26 : 0;
+    const top = (s.tieu_de ? 44 : 18) + (s.don_vi ? 14 : 0), bottomLegend = s.chuoi.length > 1 ? 26 : 0;
     const n = s.nhan.length;
     const longest = Math.max(...s.nhan.map((x) => x.length));
     const rot = !horiz && n > 6 && longest > 4;

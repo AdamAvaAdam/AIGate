@@ -27,7 +27,7 @@ import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.25.0';
+const VERSION = '0.25.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -965,7 +965,7 @@ function runRemindTool(u, name, input) {
     const it = reminders.add(u.u, { text: input.noi_dung, at, repeat: input.lap || '', src: 'ai' });
     const n = devicesOf(u.u);
     return { da_dat: true, ma: it.id, noi_dung: it.text, luc: fmtVn(it.at), con_bao_lau: fromNow(it.at), lap: REPEATS[it.repeat],
-      thong_bao: n ? `Đến giờ sẽ báo lên ${n} máy người này đã bật thông báo.` : 'Người này CHƯA BẬT THÔNG BÁO trên máy nào: nhắc họ bấm "⏰ Nhắc việc" ở thanh bên trái → "Bật thông báo trên máy này" (iPhone phải cài AIGate lên màn hình chính rồi mở từ biểu tượng mới bật được). Chưa bật thì chỉ thấy nhắc khi đang mở AIGate.' };
+      thong_bao: n ? `Đến giờ sẽ báo lên ${n} máy người này đã bật thông báo.` : 'Người này CHƯA BẬT THÔNG BÁO trên máy nào: nhắc họ bấm "Nhắc việc" ở thanh công cụ bên phải (trên điện thoại: bấm nút ở góc trên bên phải để mở) → "Bật thông báo trên máy này" (iPhone phải cài AIGate lên màn hình chính rồi mở từ biểu tượng mới bật được). Chưa bật thì chỉ thấy nhắc khi đang mở AIGate.' };
   }
   if (name === 'xem_nhac') {
     const { active, fired } = reminders.list(u.u);
@@ -1119,7 +1119,9 @@ async function coachOnce(u, fn) {
   coachBusy.add(u.u);
   try { return await fn(); } finally { coachBusy.delete(u.u); }
 }
-const srcName = (it) => (it.section && it.section !== it.doc ? `${it.doc} · ${it.section}` : it.doc || '');
+// Tên tệp kiểu "upload-8a70dff24c5c9a6e.md" (trình duyệt đặt khi tải lên) không nói gì với nhân viên: chỉ hiện tên mục.
+const docLabel = (d) => (/^upload-[0-9a-f]{8,}\.\w+$/i.test(d || '') ? '' : d || '');
+const srcName = (it) => { const d = docLabel(it.doc); return it.section && it.section !== it.doc ? (d ? `${d} · ${it.section}` : it.section) : d || 'Kho kiến thức'; };
 const priceKey = (code) => 'gia:' + looseCoach(code).replace(/ /g, '');
 async function coachQuiz(u, topic) {
   if (!TOPIC_NAME[topic]) topic = 'mix';
@@ -1635,7 +1637,7 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
 ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (gọi khách, gửi báo cáo, giao hàng, thu tiền…) thì dat_nhac ngay, không hỏi lại khi đã rõ việc và giờ. Tính giờ theo dòng [Gửi lúc …] ở đầu tin nhắn của họ: "sáng" 6–11h, "trưa" 11–13h, "chiều" 13–18h ("3 giờ chiều" = 15:00), "tối" 18–22h; "mai" = ngày sau ngày gửi; "thứ 2 tới" = thứ Hai gần nhất sau hôm nay. Chỉ nói ngày mà không nói giờ thì đặt 08:00 và nói rõ. Lặp lại ("mỗi sáng", "hằng tuần", "ngày 5 hằng tháng") thì dùng lap. Đặt xong xác nhận ngắn đúng giờ cụ thể công cụ trả về (vd "Em sẽ nhắc anh lúc 15:00 thứ Tư 16/12/2026"); kết quả báo chưa bật thông báo thì hướng dẫn bật đúng như kết quả ghi. Hủy/đổi giờ: xem_nhac rồi xoa_nhac (đổi giờ thì đặt lại). Chỉ đặt nhắc cho chính người đang hỏi; nhờ nhắc người khác thì nói em chỉ nhắc được trên máy của chính anh/chị và gợi ý soạn tin nhắn gửi người đó.
 ` : ''}${web && researchOn(s) && !research ? `- TÌM HIỂU SÂU: khi người dùng cần tìm hiểu kỹ, so sánh nhiều nguồn, làm báo cáo về một công ty, đại lý, đối thủ, hãng, sản phẩm hay thị trường, thì trả lời gọn với những gì tra được rồi gợi ý: "Muốn em tra kỹ nhiều nguồn và viết báo cáo có nguồn, anh/chị tích ô 🔎 Phân tích kỹ (dưới ô chat) rồi gửi lại câu hỏi."
 ` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
-- TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" bên trái.` + (memo ? '\n' + memo : '') + (custCtx ? '\n' + custCtx : '') + kbCtx + (canImage
+- TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" trong thanh công cụ bên phải.` + (memo ? '\n' + memo : '') + (custCtx ? '\n' + custCtx : '') + kbCtx + (canImage
     ? `\n- TẠO ẢNH: bạn tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
   + Yêu cầu đã đủ rõ (nội dung chính, chữ cần in nếu có, dùng ở đâu hoặc khổ ảnh) → gọi tao_anh ngay, không hỏi lại.
   + Còn thiếu điều quan trọng → hỏi lại thật ngắn (tối đa 2 câu) và đề xuất sẵn một phương án trong đúng một khối dưới đây; hệ thống hiện thành nút "Tạo ảnh này" để người dùng bấm luôn hoặc trả lời để sửa:
