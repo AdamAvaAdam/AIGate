@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI nội bộ Việt Tuấn</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0d6b53">
+<meta name="theme-color" content="#0a6aa8">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -21,7 +21,7 @@
   <!-- Thiết lập lần đầu / Đăng nhập -->
   <section id="v-auth" class="auth hidden">
     <form id="f-auth" class="card auth-card" autocomplete="on">
-      <div class="brand"><span class="logo">VT</span><div><b>AI nội bộ Việt Tuấn</b><small id="auth-sub">Đăng nhập để dùng</small></div></div>
+      <div class="brand"><img class="logo" src="/logo.png" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>AI nội bộ Việt Tuấn</b><small id="auth-sub">Đăng nhập để dùng</small></div></div>
       <div id="setup-fields" class="hidden">
         <label>Mã thiết lập (hiện khi cài máy chủ)<input name="code" autocomplete="off"></label>
         <label>Họ tên quản trị<input name="name" value="Nguyễn Tiến Dũng"></label>
@@ -34,14 +34,14 @@
       <p class="muted owner-note" id="owner-note">Dữ liệu trên hệ thống thuộc về Công ty TNHH Thương mại Việt Tuấn.</p>
     </form>
     <form id="f-forgot" class="card auth-card hidden" autocomplete="on">
-      <div class="brand"><span class="logo">VT</span><div><b>Quên mật khẩu</b><small>Quản trị cao nhất: link đặt lại gửi về email. Nhân viên: quản trị được báo và gọi hỗ trợ.</small></div></div>
+      <div class="brand"><img class="logo" src="/logo.png" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>Quên mật khẩu</b><small>Quản trị cao nhất: link đặt lại gửi về email. Nhân viên: quản trị được báo và gọi hỗ trợ.</small></div></div>
       <label>Tên đăng nhập hoặc email<input name="u" autocomplete="username" required autocapitalize="none"></label>
       <button class="btn primary" type="submit" id="forgot-btn">Gửi yêu cầu</button>
       <p class="muted" id="forgot-out"></p>
       <button class="link" type="button" data-back>← Về đăng nhập</button>
     </form>
     <form id="f-reset" class="card auth-card hidden" autocomplete="on">
-      <div class="brand"><span class="logo">VT</span><div><b>Đặt mật khẩu mới</b><small>Link dùng được một lần</small></div></div>
+      <div class="brand"><img class="logo" src="/logo.png" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>Đặt mật khẩu mới</b><small>Link dùng được một lần</small></div></div>
       <label>Mật khẩu mới (ít nhất 8 ký tự)<input name="pw" type="password" autocomplete="new-password" required minlength="8"></label>
       <label>Gõ lại mật khẩu mới<input name="pw2" type="password" autocomplete="new-password" required minlength="8"></label>
       <button class="btn primary" type="submit" id="reset-btn">Đặt mật khẩu</button>
@@ -54,7 +54,7 @@
   <section id="v-main" class="main hidden">
     <aside id="side" class="side">
       <div class="side-top">
-        <div class="brand small"><span class="logo">VT</span><div><b>AI nội bộ</b><small>Việt Tuấn</small></div></div>
+        <div class="brand small"><img class="logo" src="/logo.png" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>AI nội bộ</b><small>Việt Tuấn</small></div></div>
         <button class="new-btn" id="btn-new"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Cuộc trò chuyện mới</span></button>
         <label class="conv-search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="conv-q" type="search" placeholder="Tìm cuộc trò chuyện…" autocomplete="off" aria-label="Tìm cuộc trò chuyện"></label>
       </div>
@@ -85,8 +85,7 @@
         <div class="opts">
           <span class="row" style="gap:14px">
             <label id="img-wrap" hidden><input type="checkbox" id="mkimg"> 🖼 Tạo ảnh <span id="img-left" class="muted"></span></label>
-            <label id="rs-wrap" hidden title="AI tự tra nhiều nguồn trên mạng rồi viết báo cáo có nguồn về công ty, đại lý, đối thủ, hãng, sản phẩm. Mất 1–3 phút, tốn lượt dùng hơn câu thường."><input type="checkbox" id="research"> 🔎 Tìm hiểu sâu <span id="rs-left" class="muted"></span></label>
-            <label id="deep-wrap" hidden><input type="checkbox" id="deep"> Phân tích kỹ (chậm hơn, tốn hơn)</label>
+            <label id="ky-wrap" hidden title="AI dùng mô hình mạnh, suy nghĩ kỹ và kiểm lại số. Câu cần thông tin bên ngoài (công ty, đại lý, đối thủ, hãng, sản phẩm, thị trường) thì tự tra nhiều nguồn rồi viết báo cáo có nguồn. Chậm hơn, tốn lượt dùng hơn câu thường."><input type="checkbox" id="ky"> 🔎 Phân tích kỹ <span id="ky-left" class="muted"></span></label>
           </span>
           <span class="hint">Enter gửi · Alt+Enter xuống dòng · AI có thể nhầm, kiểm lại số trước khi gửi sếp</span>
         </div>
@@ -311,11 +310,11 @@
           <label>AI đọc nội dung link nhân viên dán vào (trang web, Google Docs/Sheets công khai, PDF; chặn địa chỉ nội bộ; chỉ tốn tiền đọc chữ)<select name="linkRead"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
           <label>Số link đọc tối đa mỗi câu hỏi<input name="linkMax" type="number" min="1" max="10"></label>
           <label>Nhắc việc: AI đặt nhắc theo lời nhân viên, đúng giờ báo lên điện thoại/máy tính đã bật thông báo (miễn phí)<select name="remind"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
-          <label>Tìm hiểu sâu: nút 🔎 cho AI tra nhiều nguồn rồi viết báo cáo có nguồn (công ty, đại lý, đối thủ, sản phẩm; mỗi lần khoảng 9.000đ với mô hình kỹ, 3.000đ với mô hình thường, tính vào hạn mức người hỏi)<select name="research"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
-          <label>Tìm hiểu sâu: mô hình viết báo cáo<select name="researchModel"><option value="deep">Mô hình kỹ (báo cáo tốt hơn)</option><option value="fast">Mô hình thường (rẻ hơn khoảng 3 lần)</option></select></label>
-          <label>Tìm hiểu sâu: số lượt tìm tối đa mỗi lần (3–20)<input name="researchSearches" type="number" min="3" max="20"></label>
-          <label>Tìm hiểu sâu: số trang đọc kỹ tối đa mỗi lần (1–10)<input name="researchLinks" type="number" min="1" max="10"></label>
-          <label>Tìm hiểu sâu: số lần / người / ngày (0 = tắt)<input name="researchPerDay" type="number" min="0" max="50"></label>
+          <label>Phân tích kỹ (tra nhiều nguồn): nút 🔎 cho AI tra nhiều nguồn rồi viết báo cáo có nguồn (công ty, đại lý, đối thủ, sản phẩm; mỗi lần khoảng 9.000đ với mô hình kỹ, 3.000đ với mô hình thường, tính vào hạn mức người hỏi)<select name="research"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
+          <label>Phân tích kỹ (tra nhiều nguồn): mô hình viết báo cáo<select name="researchModel"><option value="deep">Mô hình kỹ (báo cáo tốt hơn)</option><option value="fast">Mô hình thường (rẻ hơn khoảng 3 lần)</option></select></label>
+          <label>Phân tích kỹ (tra nhiều nguồn): số lượt tìm tối đa mỗi lần (3–20)<input name="researchSearches" type="number" min="3" max="20"></label>
+          <label>Phân tích kỹ (tra nhiều nguồn): số trang đọc kỹ tối đa mỗi lần (1–10)<input name="researchLinks" type="number" min="1" max="10"></label>
+          <label>Phân tích kỹ (tra nhiều nguồn): số lần / người / ngày (0 = tắt)<input name="researchPerDay" type="number" min="0" max="50"></label>
           <label>Bên vẽ ảnh mặc định<select name="imageProvider"><option value="gemini">Gemini (rẻ)</option><option value="openai">OpenAI / ChatGPT</option></select></label>
           <label>Số ảnh mặc định / người / ngày (0 = tắt)<input name="imagesPerDay" type="number" min="0"></label>
           <label>Mô hình ảnh Gemini<input name="geminiImageModel"></label>
@@ -379,7 +378,7 @@
           <label>Chu kỳ (giờ, trống = mặc định)<input name="limitHours" type="number" min="1" max="168"></label>
           <label>Ảnh/ngày (trống = mặc định, 0 = không cho tạo ảnh)<input name="imagesPerDay" type="number" min="0"></label>
           <label>Vai trò<select name="role"></select></label>
-          <label class="check"><input type="checkbox" name="allowDeep"> Được dùng "Phân tích kỹ"</label>
+          <label class="check"><input type="checkbox" name="allowDeep"> Mô hình mạnh khi "Phân tích kỹ" (câu không cần tra mạng thì không tính lượt)</label>
           <div class="full"><button class="btn primary">Lưu tài khoản</button> <span class="muted" id="user-out"></span></div>
         </form>
       </div>

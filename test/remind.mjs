@@ -242,7 +242,7 @@ try {
 
   // trang và service worker có phần nhắc việc
   const html = await (await fetch(`http://127.0.0.1:${SRV_PORT}/`)).text();
-  assert.match(html, /id="btn-remind"/); assert.match(html, /id="dlg-remind"/); assert.match(html, /id="research"/);
+  assert.match(html, /id="btn-remind"/); assert.match(html, /id="dlg-remind"/); assert.match(html, /id="ky"/);
   const sw = await (await fetch(`http://127.0.0.1:${SRV_PORT}/sw.js`)).text();
   assert.match(sw, /addEventListener\('push'/); assert.match(sw, /notificationclick/);
   console.log('✓ giao diện có mục Nhắc việc, service worker nhận thông báo');

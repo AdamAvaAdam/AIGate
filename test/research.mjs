@@ -16,7 +16,9 @@ const REPORT = '**Tóm tắt**\n- Điện máy Bình Minh có 3 cửa hàng ở 
 const fake = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     const body = JSON.parse(b); bodies.push(body);
-    const research = /CHẾ ĐỘ TÌM HIỂU SÂU/.test(typeof body.system === 'string' ? body.system : JSON.stringify(body.system || ''));
+    const sysTxt = typeof body.system === 'string' ? body.system : JSON.stringify(body.system || '');
+    // Phân tích kỹ: AI chỉ tra mạng khi câu cần thông tin bên ngoài (ở đây: câu nhắc tới Bình Minh)
+    const research = /CHẾ ĐỘ TÌM HIỂU SÂU/.test(sysTxt) || (/CHẾ ĐỘ PHÂN TÍCH KỸ/.test(sysTxt) && /Bình Minh/.test(JSON.stringify(body.messages || [])));
     const out = !body.tools ? { content: [{ type: 'text', text: '1' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 1 } }
       : research ? {
         content: [
@@ -63,7 +65,7 @@ try {
   let q = lastAiReq();
   assert.equal(q.model, 'claude-haiku-5-5');
   assert.equal(q.tools.find((t) => t.name === 'web_search').max_uses, 3);
-  assert.doesNotMatch(sysOf(q), /CHẾ ĐỘ TÌM HIỂU SÂU/); assert.match(sysOf(q), /tích ô 🔎 Tìm hiểu sâu/);
+  assert.doesNotMatch(sysOf(q), /CHẾ ĐỘ TÌM HIỂU SÂU/); assert.match(sysOf(q), /tích ô 🔎 Phân tích kỹ/);
   assert.equal(usage().filter((x) => x.research).length, 0);
   console.log('✓ câu hỏi thường không đổi: mô hình thường, tối đa 3 lượt tìm, chỉ gợi ý tích ô');
 
@@ -76,7 +78,7 @@ try {
   const sys = sysOf(q);
   assert.match(sys, /CHẾ ĐỘ TÌM HIỂU SÂU/); assert.match(sys, /tối đa 8 lượt/); assert.match(sys, /tối đa 6 trang/); assert.match(sys, /Mỗi câu hỏi đọc tối đa 6 link/);
   assert.match(sys, /KHÔNG dò đời tư của một người cụ thể/); assert.match(sys, /## Nguồn/);
-  assert.doesNotMatch(sys, /tích ô 🔎 Tìm hiểu sâu \(dưới ô chat\)/);
+  assert.doesNotMatch(sys, /tích ô 🔎 Phân tích kỹ \(dưới ô chat\)/);
   const cc = JSON.stringify(q.messages).split('"cache_control"').length - 1;
   assert.ok(cc >= 1 && cc <= 2, 'tối đa 2 điểm nhớ đệm trong tin nhắn: ' + cc);
   assert.match(r.j.message.text, /\*\*Tóm tắt\*\*/); assert.match(r.j.message.text, /## Nguồn/);
@@ -108,10 +110,38 @@ try {
   assert.equal(r.status, 429); assert.match(r.j.error, /không đủ cho một lần Tìm hiểu sâu/);
   console.log('✓ mỗi người có lượt riêng; hạn mức còn ít thì chặn Tìm hiểu sâu');
 
+  // 0.25.0: một ô "🔎 Phân tích kỹ" gộp Phân tích kỹ + Tìm hiểu sâu
+  r = await call('/api/me/usage'); assert.equal(r.j.canKy, true, 'nhân viên thường thấy ô khi Tìm hiểu sâu đang bật');
+  await as('dung', 'matkhau123');
+  const resRows = (u) => usage().filter((x) => x.research && x.u === u).length;
+  r = await call('/api/chat', { text: 'Phân tích doanh thu 3 tháng qua theo bảng đã gửi', ky: true });
+  assert.equal(r.status, 200, JSON.stringify(r.j)); q = lastAiReq();
+  assert.equal(q.model, 'claude-sonnet-5-5', 'người được dùng mô hình mạnh: luôn mô hình kỹ');
+  assert.match(sysOf(q), /CHẾ ĐỘ PHÂN TÍCH KỸ/); assert.match(sysOf(q), /KHÔNG tra mạng/); assert.doesNotMatch(sysOf(q), /CHẾ ĐỘ TÌM HIỂU SÂU/);
+  assert.equal(q.tools.find((t) => t.name === 'web_search').max_uses, 8);
+  assert.equal(resRows('dung'), 0, 'không tra mạng thì không tính lượt');
+  r = await call('/api/me/usage'); assert.equal(r.j.researchLeft, 2);
+  r = await call('/api/chat', { text: 'Điện máy Bình Minh có mấy cửa hàng', ky: true });
+  assert.equal(r.status, 200); assert.match(r.j.message.text, /## Nguồn/);
+  row = usage().filter((x) => x.research && x.u === 'dung').at(-1);
+  assert.ok(row && row.why === 'phân tích kỹ' && row.web === 3, JSON.stringify(row));
+  r = await call('/api/me/usage'); assert.equal(r.j.researchLeft, 1);
+  await call('/api/chat', { text: 'Điện máy Bình Minh bán tủ gì', ky: true });
+  r = await call('/api/me/usage'); assert.equal(r.j.researchLeft, 0);
+  r = await call('/api/chat', { text: 'Phân tích tiếp giúp anh', ky: true });
+  assert.equal(r.status, 200, 'hết lượt tra mạng vẫn phân tích kỹ được'); q = lastAiReq();
+  assert.equal(q.model, 'claude-sonnet-5-5'); assert.doesNotMatch(sysOf(q), /CHẾ ĐỘ PHÂN TÍCH KỸ|CHẾ ĐỘ TÌM HIỂU SÂU/);
+  await as('nv1', 'banhang111');
+  const n1 = bodies.length;
+  r = await call('/api/chat', { text: 'phân tích đối thủ', ky: true });
+  assert.equal(r.status, 429); assert.match(r.j.error, /Phân tích kỹ/); assert.equal(bodies.length, n1, 'nhân viên thường hết lượt thì chặn trước khi tốn tiền');
+  console.log('✓ một ô Phân tích kỹ: không tra mạng thì không tính lượt (người được mô hình mạnh), có tra thì tính; hết lượt vẫn phân tích bằng mô hình mạnh; nhân viên thường hết lượt thì chặn');
+
   // quản trị chọn mô hình thường, đổi số lượt; tắt hẳn
   await as('dung', 'matkhau123');
   r = await call('/api/admin/settings', { researchModel: 'fast', researchSearches: 5, researchLinks: 3, researchPerDay: 99 }); assert.equal(r.status, 200);
   r = await call('/api/admin/settings'); assert.equal(r.j.researchModel, 'fast'); assert.equal(r.j.researchSearches, 5); assert.equal(r.j.researchPerDay, 2, 'số lần/ngày ngoài 0–50 bị bỏ qua');
+  await call('/api/admin/settings', { researchPerDay: 5 }); // dung đã dùng 2 lượt ở phần Phân tích kỹ
   r = await call('/api/chat', { text: 'tìm hiểu sâu thị trường tủ mát', research: true });
   assert.equal(r.status, 200); q = lastAiReq();
   assert.equal(q.model, 'claude-haiku-5-5'); assert.equal(q.tools.find((t) => t.name === 'web_search').max_uses, 5); assert.match(sysOf(q), /tối đa 3 trang/);

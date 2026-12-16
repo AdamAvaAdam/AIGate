@@ -27,7 +27,7 @@ import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.24.1';
+const VERSION = '0.25.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1493,10 +1493,14 @@ function researchEstVnd(s = settings()) {
   const tokensUsd = s.researchModel === 'fast' ? 0.02 : 0.25;
   return Math.round((searches * 0.01 + tokensUsd) * (s.usdVnd || 26500));
 }
-function researchPrompt(searchMax, linkMax) {
-  return `
+function researchPrompt(searchMax, linkMax, smart) {
+  return (smart ? `
 
-CHẾ ĐỘ TÌM HIỂU SÂU (người dùng bật cho câu này): tự tra nhiều nguồn rồi viết một báo cáo có nguồn.
+CHẾ ĐỘ PHÂN TÍCH KỸ (người dùng bật cho câu này): suy nghĩ kỹ, kiểm tra lại từng con số trước khi trả lời.
+- Câu chỉ cần phân tích file, số liệu, sổ, kiến thức công ty hoặc nội dung trong cuộc trò chuyện thì KHÔNG tra mạng: trả lời đầy đủ, chặt chẽ như thường, không cần mục Nguồn.
+- Câu cần thông tin bên ngoài (doanh nghiệp, đại lý, đối thủ, hãng, sản phẩm, thị trường, chính sách, quy định) thì tự tra nhiều nguồn rồi viết báo cáo có nguồn theo cách dưới đây.` : `
+
+CHẾ ĐỘ TÌM HIỂU SÂU (người dùng bật cho câu này): tự tra nhiều nguồn rồi viết một báo cáo có nguồn.`) + `
 - Phạm vi: chỉ tìm hiểu DOANH NGHIỆP, ĐẠI LÝ, CỬA HÀNG, ĐỐI THỦ, HÃNG, SẢN PHẨM, THỊ TRƯỜNG, CHÍNH SÁCH, QUY ĐỊNH — thông tin công khai phục vụ công việc. Thông tin công khai của doanh nghiệp (tên công ty, mã số thuế, người đại diện theo đăng ký kinh doanh, địa chỉ trụ sở/cửa hàng, ngành nghề, sản phẩm, quy mô, đánh giá của khách) thì được. KHÔNG dò đời tư của một người cụ thể (kể cả chủ cửa hàng, khách, nhân viên, đối tác): không tìm địa chỉ nhà, số điện thoại hay email riêng, gia đình, tài sản riêng, quan hệ, mạng xã hội cá nhân, quá khứ, nơi ở. Được nhờ việc đó thì từ chối ngắn gọn và đề nghị tìm hiểu về doanh nghiệp/cửa hàng thay vào.
 - Cách làm: (1) tự chia câu hỏi thành 3–5 ý cần làm rõ; (2) web_search nhiều lần với từ khóa khác nhau (tiếng Việt, thêm tiếng Anh khi hợp), tối đa ${searchMax} lượt; (3) doc_link đọc kỹ những trang quan trọng nhất (trang chính thức của hãng/doanh nghiệp, cổng đăng ký doanh nghiệp, báo uy tín), tối đa ${linkMax} trang; (4) đối chiếu: điều chỉ một nguồn nói thì ghi "chỉ một nguồn"; các nguồn mâu thuẫn thì nêu cả hai. Không cần hỏi lại người dùng trừ khi câu hỏi quá mơ hồ (vd không rõ công ty nào) — khi đó hỏi 1 câu ngắn.
 - Báo cáo: mở đầu "**Tóm tắt**" 3–5 gạch đầu dòng trả lời thẳng câu hỏi; tiếp theo các mục ## theo từng ý; có bảng khi so sánh nhiều bên; mục "## Chưa rõ / cần kiểm tra thêm"; cuối cùng mục "## Nguồn" đánh số [1], [2]… kèm link, và trong bài ghi [1], [2] sau điều lấy từ nguồn đó. Ghi thời điểm của thông tin (tháng/năm của bài) khi có. Không bịa số, không bịa nguồn; tìm không ra thì nói không tìm thấy.
@@ -1509,7 +1513,7 @@ async function handleChat(u, body, emit) {
   const text = String(body.text || '').trim().slice(0, 20000);
   const fileIds = Array.isArray(body.fileIds) ? body.fileIds.filter(safeId).slice(0, 10) : [];
   if (!text && !fileIds.length) throw Object.assign(new Error('Chưa có câu hỏi'), { code: 400 });
-  const manualDeep = !!body.deep && (u.allowDeep || isAdmin(u));
+  const strongU = !!u.allowDeep || isAdmin(u);
 
   // Hạn mức
   const today = vnDate();
@@ -1520,16 +1524,28 @@ async function handleChat(u, body, emit) {
   if (s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd) {
     throw Object.assign(new Error('Cổng đã dùng hết ngân sách tháng này. Báo quản trị.'), { code: 429 });
   }
-  // Tìm hiểu sâu: tích ô 🔎 hoặc câu bắt đầu bằng "Tìm hiểu sâu…"
-  const research = researchOn(s) && (!!body.research || RESEARCH_RE.test(text));
-  if (research) {
-    const cap = researchCap(s), usedN = researchUsedToday(u.u);
-    if (cap <= 0) throw Object.assign(new Error('Quản trị chưa bật Tìm hiểu sâu.'), { code: 403 });
-    if (usedN >= cap) throw Object.assign(new Error(`Hôm nay anh/chị đã dùng hết ${cap} lần Tìm hiểu sâu. Mai dùng tiếp được; cần ngay thì bỏ tích ô và hỏi thường (AI vẫn tra mạng được vài lượt).`), { code: 429 });
-    if (s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd * 0.9) throw Object.assign(new Error('Ngân sách tháng của cổng đã dùng trên 90% nên tạm dừng Tìm hiểu sâu. Hỏi thường vẫn được; báo quản trị nếu cần.'), { code: 429 });
+  // Tìm hiểu sâu: câu bắt đầu bằng "Tìm hiểu sâu…" (hoặc máy cũ gửi research)
+  let research = researchOn(s) && (!!body.research || RESEARCH_RE.test(text));
+  // Phân tích kỹ (0.25): một ô gộp "Phân tích kỹ" + "Tìm hiểu sâu". Còn lượt thì AI được tra nhiều nguồn khi câu cần;
+  // người có quyền Phân tích kỹ (hoặc quản trị) hết lượt tra sâu vẫn dùng mô hình kỹ như trước.
+  let smart = false, smartDeep = false;
+  if (body.ky && !research) {
     const est = researchEstVnd(s);
-    if (win.cap > 0 && win.cap - win.used < est) throw Object.assign(new Error(`Lượt dùng AI còn lại trong chu kỳ ${win.hours} giờ không đủ cho một lần Tìm hiểu sâu (cần khoảng ${Math.min(100, Math.ceil((est / win.cap) * 100))}% hạn mức).${win.resetAt ? ` Thử lại sau ${hhmm(win.resetAt)}.` : ''} Hỏi thường vẫn được.`), { code: 429 });
+    const rOk = researchOn(s) && researchCap(s) > 0 && researchUsedToday(u.u) < researchCap(s)
+      && !(s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd * 0.9) && !(win.cap > 0 && win.cap - win.used < est);
+    if (rOk || !strongU) { research = researchOn(s) || !strongU; smart = true; } // không đủ điều kiện và không có quyền: báo lý do bên dưới
+    else smartDeep = true;
   }
+  const RL = smart ? 'Phân tích kỹ' : 'Tìm hiểu sâu';
+  if (research) {
+    const cap = researchOn(s) ? researchCap(s) : 0, usedN = researchUsedToday(u.u);
+    if (cap <= 0) throw Object.assign(new Error(`Quản trị chưa bật ${RL}.`), { code: 403 });
+    if (usedN >= cap) throw Object.assign(new Error(`Hôm nay anh/chị đã dùng hết ${cap} lần ${RL}. Mai dùng tiếp được; cần ngay thì bỏ tích ô và hỏi thường (AI vẫn tra mạng được vài lượt).`), { code: 429 });
+    if (s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd * 0.9) throw Object.assign(new Error(`Ngân sách tháng của cổng đã dùng trên 90% nên tạm dừng ${RL}. Hỏi thường vẫn được; báo quản trị nếu cần.`), { code: 429 });
+    const est = researchEstVnd(s);
+    if (win.cap > 0 && win.cap - win.used < est) throw Object.assign(new Error(`Lượt dùng AI còn lại trong chu kỳ ${win.hours} giờ không đủ cho một lần ${RL} (cần khoảng ${Math.min(100, Math.ceil((est / win.cap) * 100))}% hạn mức).${win.resetAt ? ` Thử lại sau ${hhmm(win.resetAt)}.` : ''} Hỏi thường vẫn được.`), { code: 429 });
+  }
+  const manualDeep = (!!body.deep || smartDeep) && strongU;
 
   // Tự nhận cách xưng hô người hỏi dùng ("anh cần…", "soạn giúp chị…") để lần sau gọi đúng
   const pr = detectPronoun(text);
@@ -1545,7 +1561,7 @@ async function handleChat(u, body, emit) {
   const prevUser = [...conv.msgs].reverse().find((x) => x.role === 'user');
   const guard = s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd * 0.9 ? 'ngân sách tháng đã dùng trên 90%'
     : win.cap > 0 && win.used >= win.cap * 0.8 ? 'người này đã dùng trên 80% hạn mức chu kỳ' : '';
-  let route = research ? { tier: s.researchModel === 'fast' ? 1 : 2, why: 'tìm hiểu sâu' } : quickRoute(text, {
+  let route = research ? { tier: smart && strongU ? 2 : s.researchModel === 'fast' ? 1 : 2, why: smart ? 'phân tích kỹ' : 'tìm hiểu sâu' } : quickRoute(text, {
     manualDeep, auto: s.autoRoute !== 'off', guard, wantImage: !!body.image,
     files: fileRaw.map((m) => ({ name: m.name, size: m.size })),
     prevTier: prevAi?.route?.auto ? prevAi.route.tier : 1, maxOn: !!s.modelMax,
@@ -1565,8 +1581,9 @@ async function handleChat(u, body, emit) {
   const model = modelForTier(route.tier, s);
   const deep = tierOfModel(model, s) >= 2;
   if (deep && route.auto) emit?.('status', { text: 'Câu này cần suy nghĩ kỹ, em dùng mô hình mạnh hơn…' });
-  if (research) emit?.('status', { text: 'Tìm hiểu sâu: em đang lên kế hoạch tra cứu… (thường mất 1–3 phút)' });
-  conv.msgs.push({ role: 'user', text, files: fileMetas, at: Date.now(), wantImage: !!body.image, ...(research ? { research: true } : {}) });
+  if (research) emit?.('status', { text: smart ? 'Phân tích kỹ: em đang suy nghĩ, cần thì tra thêm nhiều nguồn…' : 'Tìm hiểu sâu: em đang lên kế hoạch tra cứu… (thường mất 1–3 phút)' });
+  else if (smartDeep) emit?.('status', { text: 'Hôm nay đã hết lượt tra nhiều nguồn, em vẫn phân tích kỹ bằng mô hình mạnh…' });
+  conv.msgs.push({ role: 'user', text, files: fileMetas, at: Date.now(), wantImage: !!body.image, ...(research ? { research: true } : {}), ...(smart || smartDeep ? { ky: true } : {}) });
 
   // Dựng lịch sử gửi AI
   const recent = conv.msgs.slice(-HISTORY_MSGS);
@@ -1616,7 +1633,7 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
 \`\`\`
   "loai": "cot" (cột, so sánh nhóm), "cot_ngang" (nhiều nhãn dài), "cot_chong" (cột chồng, cơ cấu theo nhóm), "duong" (xu hướng theo thời gian), "tron" (tỉ trọng, chỉ 1 chuỗi, tối đa 8 phần). Mỗi chuỗi có đủ số cho từng nhãn (thiếu thì null). Hệ thống tự vẽ biểu đồ và cho tải ảnh PNG để dán vào báo cáo/slide; ngoài khối chỉ nói 1–2 câu nhận xét chính. Không giải thích về khối này.
 ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (gọi khách, gửi báo cáo, giao hàng, thu tiền…) thì dat_nhac ngay, không hỏi lại khi đã rõ việc và giờ. Tính giờ theo dòng [Gửi lúc …] ở đầu tin nhắn của họ: "sáng" 6–11h, "trưa" 11–13h, "chiều" 13–18h ("3 giờ chiều" = 15:00), "tối" 18–22h; "mai" = ngày sau ngày gửi; "thứ 2 tới" = thứ Hai gần nhất sau hôm nay. Chỉ nói ngày mà không nói giờ thì đặt 08:00 và nói rõ. Lặp lại ("mỗi sáng", "hằng tuần", "ngày 5 hằng tháng") thì dùng lap. Đặt xong xác nhận ngắn đúng giờ cụ thể công cụ trả về (vd "Em sẽ nhắc anh lúc 15:00 thứ Tư 16/12/2026"); kết quả báo chưa bật thông báo thì hướng dẫn bật đúng như kết quả ghi. Hủy/đổi giờ: xem_nhac rồi xoa_nhac (đổi giờ thì đặt lại). Chỉ đặt nhắc cho chính người đang hỏi; nhờ nhắc người khác thì nói em chỉ nhắc được trên máy của chính anh/chị và gợi ý soạn tin nhắn gửi người đó.
-` : ''}${web && researchOn(s) && !research ? `- TÌM HIỂU SÂU: khi người dùng cần tìm hiểu kỹ, so sánh nhiều nguồn, làm báo cáo về một công ty, đại lý, đối thủ, hãng, sản phẩm hay thị trường, thì trả lời gọn với những gì tra được rồi gợi ý: "Muốn em tra kỹ nhiều nguồn và viết báo cáo có nguồn, anh/chị tích ô 🔎 Tìm hiểu sâu (dưới ô chat) rồi gửi lại câu hỏi."
+` : ''}${web && researchOn(s) && !research ? `- TÌM HIỂU SÂU: khi người dùng cần tìm hiểu kỹ, so sánh nhiều nguồn, làm báo cáo về một công ty, đại lý, đối thủ, hãng, sản phẩm hay thị trường, thì trả lời gọn với những gì tra được rồi gợi ý: "Muốn em tra kỹ nhiều nguồn và viết báo cáo có nguồn, anh/chị tích ô 🔎 Phân tích kỹ (dưới ô chat) rồi gửi lại câu hỏi."
 ` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
 - TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" bên trái.` + (memo ? '\n' + memo : '') + (custCtx ? '\n' + custCtx : '') + kbCtx + (canImage
     ? `\n- TẠO ẢNH: bạn tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
@@ -1628,7 +1645,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   + Không tự bịa số liệu đưa lên ảnh (mức giảm %, giá, ngày, quà tặng): người dùng chưa nói thì phương án đề xuất dùng chữ không có số (vd "ƯU ĐÃI LỚN THÁNG 12") và hỏi họ con số.
   + Không chắc họ muốn ẢNH hay chỉ cần NỘI DUNG CHỮ (vd "làm bài đăng khuyến mãi") → làm phần chữ trước, rồi hỏi có muốn em vẽ ảnh kèm không, kèm khối taoanh như trên.
   + Sau khi tạo, chỉ nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
-    : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.') + (research ? researchPrompt(searchMax, linkMax) : '');
+    : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.') + (research ? researchPrompt(searchMax, linkMax, smart) : '');
 
   emit?.('status', { text: fileIds.length ? 'Đang đọc file…' : 'Đang suy nghĩ…' });
   const onText = emit ? (t) => emit('delta', { text: t }) : undefined;
@@ -1770,7 +1787,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(research ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
@@ -1976,13 +1993,18 @@ async function route(req, res) {
     const org = String(settings().orgName || 'Việt Tuấn').slice(0, 40);
     return send(res, 200, JSON.stringify({
       name: `AI nội bộ ${org}`, short_name: `AI ${org}`.slice(0, 24), id: '/', start_url: '/', scope: '/', display: 'standalone',
-      background_color: '#0f2a22', theme_color: '#0d6b53', lang: 'vi', description: 'Trợ lý AI nội bộ của công ty',
+      background_color: '#ffffff', theme_color: '#0a6aa8', lang: 'vi', description: 'Trợ lý AI nội bộ của công ty',
       icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' }, { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
     }), { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
   }
   if (m === 'GET' && p === '/sw.js') return send(res, 200, page('sw.js'), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
-  const ICONS = { '/icon-192.png': [192, 'any'], '/icon-512.png': [512, 'any'], '/icon-maskable-512.png': [512, 'maskable'], '/apple-touch-icon.png': [180, 'maskable'], '/favicon.png': [64, 'any'] };
-  if (m === 'GET' && ICONS[p]) return send(res, 200, appIcon(...ICONS[p]), { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+  // Logo công ty (0.25.0): ảnh trong public/brand; thiếu tệp thì vẽ biểu tượng chữ như cũ
+  const ICONS = { '/icon-192.png': [192, 'any', 'icon-192.png'], '/icon-512.png': [512, 'any', 'icon-512.png'], '/icon-maskable-512.png': [512, 'maskable', 'icon-maskable-512.png'], '/apple-touch-icon.png': [180, 'maskable', 'apple-touch-icon.png'], '/favicon.png': [64, 'any', 'favicon.png'], '/logo.png': [128, 'any', 'logo-128.png'], '/logo-256.png': [256, 'any', 'logo-256.png'] };
+  if (m === 'GET' && ICONS[p]) {
+    const [size, kind, file] = ICONS[p];
+    let png; try { png = fs.readFileSync(path.join(PUB, 'brand', file)); } catch { png = appIcon(size, kind); }
+    return send(res, 200, png, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+  }
   if (m === 'GET' && p === '/style.css') return send(res, 200, page('style.css'), { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
   if (m === 'GET' && p === '/healthz') return send(res, 200, { ok: true, version: VERSION, uptimeSec: Math.round((Date.now() - STARTED) / 1000), rssMB: Math.round(process.memoryUsage().rss / 1048576) });
 
@@ -2133,7 +2155,7 @@ async function route(req, res) {
     const cap = imageCap(u);
     const canImage = cap > 0 && Object.keys(imageKeys()).length > 0;
     const rOn = researchOn(s) && researchCap(s) > 0;
-    return send(res, 200, { ...usageView(u), assetTodo: assetTodo(u), allowDeep: !!u.allowDeep || isAdmin(u), canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap,
+    return send(res, 200, { ...usageView(u), assetTodo: assetTodo(u), allowDeep: !!u.allowDeep || isAdmin(u), canKy: rOn || !!u.allowDeep || isAdmin(u), canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap,
       canResearch: rOn, researchCap: rOn ? researchCap(s) : 0, researchLeft: rOn ? Math.max(0, researchCap(s) - researchUsedToday(u.u)) : 0,
       remind: remindOn(), remindUnseen: remindOn() ? reminders.unseen(u.u).length : 0 });
   }

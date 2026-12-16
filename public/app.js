@@ -198,12 +198,12 @@ function renderUsage(u) {
 async function loadUsage() {
   try {
     const u = await api('/api/me/usage');
-    $('#deep-wrap').hidden = !u.allowDeep;
     $('#img-wrap').hidden = true; // tạo ảnh bằng lời, không cần tích ô
     $('#img-left').textContent = u.canImage ? `(còn ${u.imagesLeft}/${u.imageCap} ảnh hôm nay)` : '';
-    $('#rs-wrap').hidden = !u.canResearch;
-    $('#rs-left').textContent = u.canResearch ? `(còn ${u.researchLeft}/${u.researchCap} lần hôm nay)` : '';
-    if (!u.canResearch) $('#research').checked = false;
+    // Một ô "Phân tích kỹ" gộp cả Tìm hiểu sâu (0.25)
+    $('#ky-wrap').hidden = !u.canKy;
+    $('#ky-left').textContent = u.canResearch ? (u.allowDeep ? `(tra nhiều nguồn còn ${u.researchLeft}/${u.researchCap} lần hôm nay)` : `(còn ${u.researchLeft}/${u.researchCap} lần hôm nay)`) : '';
+    if (!u.canKy) $('#ky').checked = false;
     $('#btn-remind').hidden = !u.remind;
     remindOnSrv = !!u.remind;
     renderRemindBadge(u.remindUnseen || 0);
@@ -323,7 +323,7 @@ function renderMsg(m, idx) {
     const q = viewOwner ? '?u=' + encodeURIComponent(viewOwner) : '';
     const imgs = (m.images || []).map((im) => `<img class="gen-img" src="/api/img/${im.id}${q}" alt="Ảnh AI tạo" loading="lazy" onclick="window.open(this.src)">` +
       `<div class="img-actions"><a href="/api/img/${im.id}${q ? q + '&' : '?'}dl=1">⬇ Tải ảnh</a><a href="/api/img/${im.id}${q}" target="_blank">Mở cỡ lớn</a></div>`).join('');
-    el.innerHTML = `<div class="ai-mark" aria-hidden="true">VT</div>` + imgs + `<div class="bubble">${md(m.text || '')}</div>` + `<div class="msg-tools"><button class="link copy-btn" title="Sao chép câu trả lời">⧉ Sao chép</button>${!viewOwner && typeof idx === 'number' ? `<button class="fb-btn${m.fb?.vote === 1 ? ' on' : ''}" data-v="1" title="Trả lời tốt">👍</button><button class="fb-btn${m.fb?.vote === -1 ? ' on' : ''}" data-v="-1" title="Chưa đúng — chỉ cho AI chỗ sai">👎</button>` : ''}${m.fb?.vote === -1 && m.fb.note ? '<span class="fb-done">Đã ghi nhận đính chính</span>' : ''}</div>` +
+    el.innerHTML = `<div class="ai-mark" aria-hidden="true"></div>` + imgs + `<div class="bubble">${md(m.text || '')}</div>` + `<div class="msg-tools"><button class="link copy-btn" title="Sao chép câu trả lời">⧉ Sao chép</button>${!viewOwner && typeof idx === 'number' ? `<button class="fb-btn${m.fb?.vote === 1 ? ' on' : ''}" data-v="1" title="Trả lời tốt">👍</button><button class="fb-btn${m.fb?.vote === -1 ? ' on' : ''}" data-v="-1" title="Chưa đúng — chỉ cho AI chỗ sai">👎</button>` : ''}${m.fb?.vote === -1 && m.fb.note ? '<span class="fb-done">Đã ghi nhận đính chính</span>' : ''}</div>` +
       `<div class="meta">${m.cut ? '⚠ Câu trả lời vẫn quá dài nên bị cắt — bảo AI "viết tiếp". · ' : ''}${m.route?.tier >= 2 ? (m.route.auto ? 'Câu khó: đã dùng mô hình kỹ' : 'Phân tích kỹ') : ''}</div>`;
   }
   el.querySelectorAll('.fb-btn').forEach((fbBtn) => (fbBtn.onclick = () => giveFeedback(el, m, idx, +fbBtn.dataset.v)));
@@ -517,7 +517,7 @@ $('#f-chat').addEventListener('submit', async (e) => {
   renderMsg({ role: 'user', text, files });
   const wait = document.createElement('div');
   wait.className = 'msg ai';
-  wait.innerHTML = '<div class="ai-mark" aria-hidden="true">VT</div><div class="bubble streaming" hidden></div><div class="live"><div class="typing"><i></i><i></i><i></i></div><span class="live-status">Đang suy nghĩ…</span><span class="live-time muted"></span></div>';
+  wait.innerHTML = '<div class="ai-mark" aria-hidden="true"></div><div class="bubble streaming" hidden></div><div class="live"><div class="typing"><i></i><i></i><i></i></div><span class="live-status">Đang suy nghĩ…</span><span class="live-time muted"></span></div>';
   $('#msgs').append(wait); scrollEnd();
   currentWait = wait;
   const ui = streamUi(wait);
@@ -526,10 +526,10 @@ $('#f-chat').addEventListener('submit', async (e) => {
   try {
     const wantImg = forceImage; forceImage = false;
     if (wantImg) ui.status('Đang vẽ ảnh… thường mất 10–40 giây');
-    const wantResearch = $('#research').checked && !$('#rs-wrap').hidden;
-    if (wantResearch) ui.status('Tìm hiểu sâu: em đang tra nhiều nguồn… thường mất 1–3 phút');
-    const r = await chatStream({ runId, convId, text, fileIds: files.map((f) => f.id), deep: $('#deep').checked, image: wantImg, research: wantResearch }, ui);
-    if (wantResearch) $('#research').checked = false;
+    const wantKy = $('#ky').checked && !$('#ky-wrap').hidden;
+    if (wantKy) ui.status('Phân tích kỹ: em đang suy nghĩ, cần thì tra thêm nhiều nguồn…');
+    const r = await chatStream({ runId, convId, text, fileIds: files.map((f) => f.id), ky: wantKy, image: wantImg }, ui);
+    if (wantKy) $('#ky').checked = false;
     ui.stop();
     // gộp các bong bóng "Bổ sung" vào lượt hỏi (đã lưu trên máy chủ)
     const isNew = !convId;
@@ -1004,7 +1004,7 @@ function renderUsers() {
     const txt = cur.length ? 'Xem thêm: ' + cur.join(', ') : 'Xem thêm phòng khác…';
     return dis ? (cur.length ? `<small class="muted">${esc(txt)}</small>` : '') : `<button type="button" class="link mg" data-act="manages" data-u="${esc(u.u)}">${esc(txt)}</button>`;
   };
-  $('#tbl-users').innerHTML = `<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th title="Bấm 'Các vai trò được làm gì' ở trên để xem chi tiết">Vai trò (quyền)</th>${own ? '<th>Hạn mức đ/chu kỳ</th>' : ''}<th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th>Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>` +
+  $('#tbl-users').innerHTML = `<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th title="Bấm 'Các vai trò được làm gì' ở trên để xem chi tiết">Vai trò (quyền)</th>${own ? '<th>Hạn mức đ/chu kỳ</th>' : ''}<th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th title="Người được tích: Phân tích kỹ luôn dùng mô hình mạnh, câu không tra mạng thì không tính lượt. Người không tích: Phân tích kỹ tính mỗi lần vào lượt trong ngày.">Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>` +
     usersCache.map((u) => {
       const dis = canEditUser(u) ? '' : ' disabled';
       return `<tr data-u="${esc(u.u)}"><td><input type="checkbox" class="u-sel"${dis}></td><td>${esc(u.u)}</td>` +

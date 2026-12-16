@@ -170,7 +170,7 @@ try {
   const man = await h.json();
   assert.equal(man.display, 'standalone'); assert.equal(man.start_url, '/');
   assert.ok(man.icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable'));
-  for (const ic of ['/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png', '/favicon.png']) {
+  for (const ic of ['/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png', '/favicon.png', '/logo.png', '/logo-256.png']) {
     h = await get(ic); assert.equal(h.status, 200, ic); assert.equal(h.headers.get('content-type'), 'image/png');
     const buf = Buffer.from(await h.arrayBuffer());
     assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', ic);

@@ -1,7 +1,7 @@
 // Vẽ biểu đồ từ khối ```bieudo {json}``` của AI: SVG thuần, không thư viện ngoài.
 // Nạp trước app.js; app.js gọi window.AigChart.svg(spec) và AigChart.png(svgEl, tên).
 (function () {
-  const PALETTE = ['#0d6b53', '#e08a1e', '#3a7bd5', '#c0392b', '#7d5ba6', '#2a9d8f', '#b5838d', '#6c757d'];
+  const PALETTE = ['#0a6aa8', '#e08a1e', '#2a9d8f', '#c0392b', '#7d5ba6', '#d4a017', '#b5838d', '#6c757d'];
   const W = 640, H = 360;
   const e = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (v) => (v === null || v === undefined || v === '' || !isFinite(+v) ? null : +v);

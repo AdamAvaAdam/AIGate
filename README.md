@@ -86,6 +86,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Giao diện mới, logo Hương Anh, một ô Phân tích kỹ (0.25.0)
+- **Bố cục**: thanh trái sáng, chỉ có nút Cuộc trò chuyện mới, ô tìm cuộc trò chuyện (gõ không dấu cũng được) và danh sách. Thanh phải (nút ở góc trên phải, nhớ trạng thái đóng/mở) gồm thẻ người dùng, mức dùng AI, Công cụ (Nhắc việc, Sổ tay khách, Sổ số liệu, Tài sản, Luyện tập), Quản lý (chỉ quản trị/duyệt), Tài khoản. Màn hình dưới 1180px thì thanh phải trượt ra đè lên; dưới 820px thì cả hai thanh thành ngăn kéo. Có chấm báo trên nút thanh phải khi có nhắc việc hoặc tài sản cần xử lý. Esc đóng thanh phải.
+- **Logo**: ảnh trong `public/brand/` (cắt tròn, nền trong suốt): `/logo.png` (128), `/logo-256.png`, favicon, biểu tượng 192/512, maskable 512 và apple-touch 180 (nền trắng). Thiếu tệp thì máy chủ vẽ biểu tượng chữ như cũ (`lib/icon.mjs`). Tông màu chính đổi sang xanh dương của logo (`--accent:#0a6aa8`, tối `#4db5e6`), vàng (`--gold`) đánh dấu cuộc trò chuyện đang mở.
+- **🔎 Phân tích kỹ** (gộp "Phân tích kỹ" và "Tìm hiểu sâu"): một ô dưới khung chat, gửi `ky: true`. AI suy nghĩ kỹ, kiểm lại số; câu chỉ về file/số liệu/sổ thì không tra mạng, câu cần thông tin bên ngoài thì tự tra nhiều nguồn và viết báo cáo có nguồn.
+  - Người được tích "Mô hình mạnh khi Phân tích kỹ" (cột Phân tích kỹ, trước là "Được dùng Phân tích kỹ") và quản trị: luôn dùng mô hình kỹ; chỉ tính lượt khi AI thực sự tra mạng; hết lượt trong ngày, hạn mức còn ít hoặc tắt Tìm hiểu sâu thì vẫn phân tích kỹ bằng mô hình mạnh, không tra nhiều nguồn.
+  - Nhân viên khác: thấy ô khi Tìm hiểu sâu đang bật; mỗi lần tính một lượt trong ngày như Tìm hiểu sâu cũ; hết lượt thì báo trước khi tốn tiền.
+  - Ô tự bỏ tích sau mỗi lần gửi. API cũ `deep`, `research` và câu bắt đầu "Tìm hiểu sâu…" vẫn chạy.
+- Kiểm thử: `node test/research.mjs`, `node test/link.mjs`. Kiểm thử giao diện (`test/ui-*.mjs`) cần Chromium của Playwright.
+
 ## Kèm nhân viên mới: Luyện tập (0.24.0)
 - Nút **Luyện tập** ở thanh trên. Ba phần: **Thi thử**, **Tình huống**, **Kết quả của tôi**; quản trị và trưởng phòng có thêm **Nhân viên**.
 - **Thi thử**: 5 câu trắc nghiệm theo phần (Sản phẩm và thông số, Chính sách và quy trình, Kỹ năng bán buôn, Về công ty, Trộn tất cả). Đề soạn từ kho kiến thức người đó được xem (đúng phạm vi phòng ban), bỏ dòng có số điện thoại và dòng thông số còn ⚠ chưa chắc. Mỗi câu phải kèm câu trích nguyên văn có trong tài liệu và đáp án phải bám chữ trong tài liệu, không đạt thì loại (AI không bịa được đề). Chọn xong thấy ngay đúng/sai, giải thích và câu trích. Câu sai được hỏi lại ở lượt sau.

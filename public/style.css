@@ -1,15 +1,17 @@
 :root{
-  --bg:#f5f7f5; --panel:#ffffff; --ink:#16201c; --muted:#66716c; --line:#e2e7e3;
-  --accent:#0d6b53; --accent-ink:#fff; --accent-soft:#e3f0ea; --user:#e9f1ed; --warn:#a2421f;
-  --side:#0f2a22; --side-ink:#e3ece7; --side-muted:#8fa69c; --side-hover:rgba(255,255,255,.07); --side-on:rgba(124,214,178,.14);
-  --rail:#f7f9f8; --hover:rgba(16,42,34,.055);
-  --radius:12px; --shadow:0 1px 2px rgba(16,42,34,.05),0 6px 24px rgba(16,42,34,.06);
+  --bg:#f4f7fa; --panel:#ffffff; --ink:#152029; --muted:#62707c; --line:#e0e6ec;
+  --accent:#0a6aa8; --accent-ink:#fff; --accent-soft:#e4f1fa; --user:#e9f3fb; --warn:#b3311f;
+  --gold:#f2c014; --gold-soft:#fff7d1;
+  --side:#0c2a3e; --side-ink:#e3ecf2; --side-muted:#8fa3b2; --side-hover:rgba(255,255,255,.07); --side-on:rgba(31,173,227,.14);
+  --rail:#f8fafc; --hover:rgba(12,42,62,.055);
+  --radius:12px; --shadow:0 1px 2px rgba(12,32,48,.05),0 6px 24px rgba(12,32,48,.07);
   font-family:"Be Vietnam Pro","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
 }
 @media (prefers-color-scheme:dark){:root{
-  --bg:#121715; --panel:#1a201d; --ink:#e7ece9; --muted:#97a19c; --line:#2b3330;
-  --accent:#43b893; --accent-ink:#0b1410; --accent-soft:#1d2f28; --user:#21302a; --warn:#f08a64;
-  --side:#0b1512; --side-ink:#dfe8e3; --side-muted:#7f948a; --rail:#161c19; --hover:rgba(255,255,255,.06);
+  --bg:#10151a; --panel:#182027; --ink:#e5ebf0; --muted:#95a1ab; --line:#29333c;
+  --accent:#4db5e6; --accent-ink:#06121b; --accent-soft:#16293a; --user:#1c2a37; --warn:#f08a64;
+  --gold:#e8b931; --gold-soft:#2e2815;
+  --side:#0a1620; --side-ink:#dfe7ee; --side-muted:#7f909e; --rail:#141b21; --hover:rgba(255,255,255,.06);
   --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 28px rgba(0,0,0,.25);
 }}
 *{box-sizing:border-box}
@@ -45,7 +47,8 @@ label.check input{width:auto}
 .brand{display:flex;align-items:center;gap:12px}
 .brand b{display:block;font-size:17px;font-weight:600;letter-spacing:-.01em}
 .brand small{color:var(--muted);font-size:12.5px}
-.logo{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:13.5px;letter-spacing:.02em}
+.logo{display:block;width:40px;height:40px;border-radius:50%;flex-shrink:0;background:#fff;box-shadow:0 1px 3px rgba(12,32,48,.18)}
+.auth-card .logo{width:56px;height:56px}
 
 /* Đăng nhập */
 .auth{min-height:100vh;display:grid;place-items:center;padding:16px;background:radial-gradient(1200px 600px at 50% -10%,var(--accent-soft),transparent 70%),var(--bg)}
@@ -58,7 +61,7 @@ label.check input{width:auto}
 .ic{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .side{width:268px;flex-shrink:0;background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .side-top{padding:16px 14px 8px;display:flex;flex-direction:column;gap:12px}
-.new-btn{display:flex;align-items:center;gap:8px;width:100%;border:none;background:var(--accent);color:var(--accent-ink);border-radius:11px;padding:10px 12px;font-weight:600;font-size:14px;text-align:left;box-shadow:0 1px 2px rgba(13,107,83,.25);transition:filter .15s,transform .15s}
+.new-btn{display:flex;align-items:center;gap:8px;width:100%;border:none;background:var(--accent);color:var(--accent-ink);border-radius:11px;padding:10px 12px;font-weight:600;font-size:14px;text-align:left;box-shadow:0 1px 2px rgba(10,106,168,.25);transition:filter .15s,transform .15s}
 .new-btn:hover{filter:brightness(1.07)}
 .new-btn:active{transform:scale(.985)}
 .conv-search{flex-direction:row;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 10px;color:var(--muted);transition:border-color .15s}
@@ -73,7 +76,7 @@ label.check input{width:auto}
 .conv a{flex:1;display:block;padding:8px 10px;border-radius:9px;color:var(--ink);text-decoration:none;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.82}
 .conv:hover{background:var(--hover)}
 .conv:hover a,.conv.on a{opacity:1}
-.conv.on{background:var(--accent-soft)}
+.conv.on{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--gold)}
 .conv.on a{color:var(--accent);font-weight:500}
 .conv .del{opacity:0;background:none;border:none;color:var(--muted);padding:4px 8px;border-radius:7px;transition:opacity .12s}
 .conv .del:hover{color:var(--warn)}
@@ -131,7 +134,7 @@ label.check input{width:auto}
 .msg.user .bubble.add{background:transparent;border:1px dashed var(--accent);border-radius:14px;font-size:14px}
 .add-tag{display:inline-block;font-size:11.5px;font-weight:600;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:1px 7px;margin-right:8px;vertical-align:1px}
 .msg.ai{position:relative;padding-left:44px}
-.ai-mark{position:absolute;left:0;top:2px;width:30px;height:30px;border-radius:9px;background:var(--side);color:#7cd6b2;display:grid;place-items:center;font-size:11px;font-weight:700;letter-spacing:.02em}
+.ai-mark{position:absolute;left:0;top:2px;width:30px;height:30px;border-radius:50%;background:#fff url(/logo.png) center/cover no-repeat;box-shadow:0 0 0 1px var(--line);color:transparent;display:grid;place-items:center;font-size:11px;font-weight:700;letter-spacing:.02em}
 .msg.ai .bubble{padding:3px 0 0}
 .msg .meta{font-size:12px;color:var(--muted);margin-top:4px}
 .msg .files{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
@@ -392,7 +395,7 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 .mg-wrap{margin-top:4px}.mg-wrap.chg{background:#fff6cf;border-radius:4px}.mg-wrap .link{font-size:12px}
 #dlg-manages{max-width:420px}#mg-list{display:grid;gap:6px;margin:10px 0}#mg-list .chk{display:flex;gap:8px;align-items:center}
 /* Nhắc việc (0.22.0) */
-.rm-due{margin:12px 20px 0;border:1px solid color-mix(in srgb,var(--accent,#0d6b53) 55%,var(--line));background:color-mix(in srgb,var(--accent,#0d6b53) 12%,var(--panel));border-radius:12px;padding:10px 14px;font-size:14px}
+.rm-due{margin:12px 20px 0;border:1px solid color-mix(in srgb,var(--accent,#0a6aa8) 55%,var(--line));background:color-mix(in srgb,var(--accent,#0a6aa8) 12%,var(--panel));border-radius:12px;padding:10px 14px;font-size:14px}
 .rm-due ul{margin:4px 0 8px;padding-left:18px}
 .rm-dlg{width:min(640px,96vw)}
 .rm-dlg h3{margin:14px 0 6px;font-size:14px}
