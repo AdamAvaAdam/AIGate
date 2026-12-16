@@ -86,6 +86,14 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Chụp đơn khách ra mã, tìm khách nhanh, xưng hô thống nhất (0.27.0)
+
+- **Chụp đơn khách ra mã**: nhân viên gửi ảnh đơn của khách (viết tay, đơn in, ảnh chụp tin nhắn Zalo) hoặc dán danh sách hàng, nhờ "ra mã". AI đọc từng dòng rồi gọi công cụ `khop_ma_hang` (lib/order.mjs) để dò trong danh mục mã hàng (tài liệu gốc + kiến thức đã duyệt trong phạm vi bộ phận người hỏi, cộng bảng tồn). Chỉ ghi mã khi đơn ghi đúng mã/model; dòng chỉ có tên hàng (hãng, BTU/HP, dung tích, số cánh…) thì đưa mã gợi ý để nhân viên chọn; không có thì ghi "không thấy trong danh mục". Ảnh kèm chữ "đơn / ra mã / mã hàng / lấy hàng" đi mô hình thường để đọc chữ viết tay kỹ hơn (hạn mức vẫn ưu tiên). Sổ chi phí ghi `order` (số dòng); Quản trị → Chi phí có dòng "Trong đó đọc đơn khách ra mã" và nhãn "đọc đơn khách" ở bảng lượt gần đây.
+- **Sổ tay khách hàng**: ô tìm riêng, bám đầu trang trên điện thoại, tìm không dấu theo tên, khu vực, ghi chú, nhật ký và số điện thoại (gõ kiểu 0912 345 678, +84 912…, 0912.345.678 hay vài số cuối đều được). Công cụ `tra_khach` của AI cũng tìm theo số điện thoại.
+- **Xưng hô**: AI luôn xưng "em", gọi người hỏi là anh/chị (theo cách gọi trong hồ sơ, tên có chữ "Thị" thì gọi chị, chưa rõ thì "anh/chị"), không gọi "bạn".
+- **Chưa có bảng giá / bảng tồn**: AI nói thẳng "AIGate chưa có dữ liệu giá" / "chưa có số tồn kho", không nhắc "bảng giá hiện hành" hay "theo bảng tồn".
+- Trang Quản trị → Hàng tồn bớt tràn ngang trên điện thoại (link nguồn và mã dài tự xuống dòng, ô nhập co theo màn hình).
+
 ## Chuyển máy, đề nghị chuyển, cam kết trách nhiệm (0.26.0)
 - Quản trị bấm "Chuyển máy" ở máy đang có người giữ (hoặc chọn nhiều máy cùng một người): một lần bấm tạo biên bản thu hồi từ người cũ (TH) và biên bản giao cho người mới (BG), hai biên bản nối với nhau.
 - Cả hai người đều xác nhận, ai trước cũng được. Máy chỉ đổi người giữ khi cả hai đã xác nhận; trong lúc chờ, máy vẫn tính cho người cũ. Một bên báo "không đúng" hoặc quản trị hủy thì cả cặp hủy, máy ở lại người cũ. Người cũ đã bị khóa tài khoản thì phía thu hồi được xác nhận thay, chỉ người mới xác nhận.

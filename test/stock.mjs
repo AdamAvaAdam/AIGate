@@ -240,6 +240,7 @@ try {
   bodies.length = 0;
   r = await call('/api/chat', { text: 'GIA RF608WI' }, undefined, nvbh);
   let req1 = bodies.find((b) => Array.isArray(b.tools));
+  assert.doesNotMatch(req1.system, /CHƯA CÓ BẢNG GIÁ|CHƯA CÓ BẢNG TỒN/, 'đã có bảng thì không dặn "chưa có"');
   assert.ok(req1.tools.some((t) => t.name === 'tra_gia')); assert.match(req1.system, /GIÁ BÁN: hỏi giá thì tra_gia[\s\S]*Giá chốt xem ở banhang\.workshub\.cloud/);
   assert.match(r.j.message.text, /"bang_gia_cap_nhat_luc":"\d\d:\d\d ngày \d\d\/\d\d\/\d{4}"/);
   assert.match(r.j.message.text, /"gia_sau_giam":"14,500,000"[\s\S]*"gia_sau_giam":"14,000,000"/);

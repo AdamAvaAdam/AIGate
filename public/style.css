@@ -438,6 +438,11 @@ dialog.rm-dlg .card{width:min(640px,calc(100vw - 16px));max-height:90vh;overflow
 .cu-form label{display:flex;flex-direction:column;gap:4px}
 .cu-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:10px 0}
 @media (max-width:600px){.cu-dl{grid-template-columns:1fr}.cu-dl dt{margin-top:4px}}
+/* Ô tìm khách dính trên đầu khi cuộn (0.27.0); chữ 16px để điện thoại không tự phóng to khi gõ */
+.cu-searchbar{position:sticky;top:0;z-index:5;padding:10px 14px;margin:12px 0}
+.cu-search{flex-wrap:nowrap}
+.cu-search input{min-width:0;font-size:16px}
+.cu-search #cu-count{white-space:nowrap;font-size:13px}
 /* Luyện tập: kèm nhân viên mới (0.24.0) */
 .co-tabs{display:flex;gap:4px;width:100%;flex-wrap:wrap}
 .co-tabs button{border:none;background:none;padding:8px 14px;border-radius:8px;color:var(--muted);font-weight:500}
@@ -480,3 +485,9 @@ dialog.rm-dlg .card{width:min(640px,calc(100vw - 16px));max-height:90vh;overflow
 .co-rdet summary{cursor:pointer}
 .co-note{max-width:1200px;margin:0 auto 24px;padding:0 4px}
 @media (max-width:640px){.co-bars li{grid-template-columns:110px 1fr 40px}.co-bars small{display:none}.co-turn{max-width:92%}}
+/* 0.27.0: trang Hàng tồn trên điện thoại không tràn ngang (link nguồn dài, mã dài, ô nhập có độ rộng cố định); bảng vẫn cuộn trong khung riêng */
+#t-stock{min-width:0;overflow-wrap:anywhere}
+#t-stock input:not([type=checkbox]):not([type=radio]),#t-stock textarea,#t-stock select{max-width:100%}
+#t-stock .kb-item a{word-break:break-all}
+#t-stock .tbl td,#t-stock .tbl th{overflow-wrap:normal}
+@media (max-width:560px){#t-stock form.row label{flex:1 1 100%}#t-stock input[name=priceSite]{width:100%!important}}

@@ -1193,7 +1193,8 @@ async function loadUsageAdmin() {
   const r = await api('/api/admin/usage');
   const names = Object.fromEntries((usersCache.length ? usersCache : await api('/api/admin/users')).map((u) => [u.u, u.name]));
   $('#usage-sum').innerHTML = `Tháng này cả cổng: <b>${fmtVnd(r.monthTotal)}</b> <span class="muted">(ước tính theo bảng giá trong cài đặt; số chính xác xem trên Claude Console)</span>` +
-    (r.byModel?.length ? '<br>Theo mô hình: ' + r.byModel.map((x) => `${esc(x.model)} <b>${x.n.toLocaleString('vi-VN')}</b> lượt, ${fmtVnd(x.vnd)}`).join(' · ') : '');
+    (r.byModel?.length ? '<br>Theo mô hình: ' + r.byModel.map((x) => `${esc(x.model)} <b>${x.n.toLocaleString('vi-VN')}</b> lượt, ${fmtVnd(x.vnd)}`).join(' · ') : '') +
+    (r.orders?.n ? `<br>Trong đó đọc đơn khách ra mã: <b>${r.orders.n.toLocaleString('vi-VN')}</b> lượt (${r.orders.lines.toLocaleString('vi-VN')} dòng hàng), ${fmtVnd(r.orders.vnd)}` : '');
   $('#tbl-usage').innerHTML = '<tr><th>Người dùng</th><th>Hôm nay</th><th>% hạn mức (chu kỳ hiện tại)</th><th>Tháng này</th><th>Số câu hỏi tháng (câu khó)</th><th>Số ảnh tháng</th><th>Từ trước tới nay</th></tr>' +
     r.byUser.sort((a, b) => b.month - a.month).map((x) => `<tr><td>${esc(names[x.u] || x.u)}</td><td>${fmtVnd(x.today)}</td><td>${x.todayPct === null ? '<span class="muted">không giới hạn</span>' : x.todayPct + '% · ' + fmtVnd(x.winUsed) + ' / ' + fmtVnd(x.dailyCap) + ' trong ' + x.hours + ' giờ'}</td><td>${fmtVnd(x.month)}</td><td>${x.monthAsks}${x.monthDeep ? ` (${x.monthDeep})` : ''}</td><td>${x.monthImages || 0}</td><td>${fmtVnd(x.all)}</td></tr>`).join('');
   const days = [];
@@ -1204,7 +1205,7 @@ async function loadUsageAdmin() {
   const max = Math.max(1, ...days.map((d) => d[1]));
   $('#usage-days').innerHTML = days.map(([d, v]) => `<div style="height:${(v / max) * 100}%" data-t="${d.slice(8)}/${d.slice(5, 7)}: ${fmtVnd(v)}"></div>`).join('');
   $('#tbl-recent').innerHTML = '<tr><th>Lúc</th><th>Người</th><th>Mô hình</th><th>Token vào/ra</th><th>Chi phí</th></tr>' +
-    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : x.kind === 'spec' ? ' <span class="tag">tìm thông số mã mới</span>' : x.kind === 'coach' ? ' <span class="tag">luyện tập</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
+    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : x.kind === 'spec' ? ' <span class="tag">tìm thông số mã mới</span>' : x.kind === 'coach' ? ' <span class="tag">luyện tập</span>' : ''}${x.order ? ' <span class="tag">đọc đơn khách</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
 }
 
 $('#f-imgkey').addEventListener('submit', async (e) => {
@@ -1888,10 +1889,22 @@ $('#f-chat').addEventListener('submit', () => Mic.abort(), true);
 // ---------- Sổ tay khách hàng ----------
 let CU = { u: '', list: [], fields: [], readOnly: false };
 const cuDay = (ms) => new Date(ms).toLocaleDateString('vi-VN');
+// Tìm khách (0.27.0): mỗi chữ gõ vào đều phải có trong tên, các mục hoặc nhật ký (không cần liền nhau, không cần dấu);
+// số điện thoại so theo chữ số, nên "0912345678", "0912 345 678" và "0912.345.678" tìm được nhau.
+function custMatch(c, qRaw) {
+  const hay = looseJs([c.name, ...CU.fields.map(([k]) => c[k] || ''), ...(c.log || []).map((l) => l.text)].join(' '));
+  const digits = hay.replace(/\D+/g, '');
+  const tel = (d) => d.replace(/^84(?=\d{9}$)/, '0');
+  if (/^[\d\s.+\-()]+$/.test(qRaw) && qRaw.replace(/\D+/g, '').length >= 6) return digits.includes(tel(qRaw.replace(/\D+/g, '')));
+  return looseJs(qRaw).split(/\s+/).filter(Boolean).every((w) => {
+    if (/^\+?[\d.\-()]+$/.test(w) && w.replace(/\D+/g, '').length >= 3) return digits.includes(tel(w.replace(/\D+/g, '')));
+    return hay.includes(w);
+  });
+}
 function renderCust() {
-  const qv = looseJs($('#cu-q').value.trim());
+  const qRaw = $('#cu-q').value.trim(), qv = looseJs(qRaw);
   const all = CU.list;
-  const list = qv ? all.filter((c) => looseJs([c.name, ...CU.fields.map(([k]) => c[k] || ''), ...(c.log || []).map((l) => l.text)].join(' ')).includes(qv)) : all;
+  const list = qv ? all.filter((c) => custMatch(c, qRaw)) : all;
   $('#cu-count').textContent = all.length ? (qv ? `${list.length}/${all.length} khách` : `${all.length} khách`) : '';
   const host = $('#cu-list');
   if (!all.length) { host.innerHTML = `<div class="tab card"><p class="muted">${CU.readOnly ? 'Sổ này chưa có khách nào.' : 'Chưa có khách nào. Bấm "＋ Thêm khách", hoặc kể với AI, vd "Khách Điện máy Bình Minh ở Diễn Châu hay lấy tủ đông 2 cánh, trả tiền cuối tháng", AI tự ghi vào đây.'}</p></div>`; return; }
@@ -1933,7 +1946,7 @@ async function loadCust() {
   $('#cu-title').textContent = r.readOnly ? `Sổ tay khách hàng · ${r.name}` : 'Sổ tay khách hàng';
   $('#cu-new').hidden = r.readOnly;
   if (r.readOnly) $('#f-cust').hidden = true;
-  $('#cu-help').hidden = r.readOnly;
+  $('#cu-help').closest('.card').hidden = r.readOnly;
   const sel = $('#cu-user');
   sel.hidden = !r.people;
   if (r.people) sel.innerHTML = r.people.map((x) => `<option value="${esc(x.u)}"${x.u === r.u ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : '') + ` (${x.count} khách)` + (x.active ? '' : ' · đã khóa'))}</option>`).join('');
