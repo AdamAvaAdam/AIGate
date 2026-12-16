@@ -177,7 +177,8 @@ export function ensureKey() {
   if (DRY) { log.push('$ (tạo khóa chỉ đọc nếu chưa có) ' + KEY); return; }
   fs.mkdirSync(KEYDIR, { recursive: true, mode: 0o755 });
   fs.chmodSync(KEYDIR, 0o755);
-  fs.writeFileSync(KNOWN, `github.com ${GH_HOSTKEY}\n[ssh.github.com]:443 ${GH_HOSTKEY}\n`, { mode: 0o644 });
+  // AIGATE_KNOWN_HOSTS chỉ dùng khi kiểm thử với máy git giả; trên máy chủ luôn là khóa GitHub ghim cứng.
+  fs.writeFileSync(KNOWN, process.env.AIGATE_KNOWN_HOSTS || `github.com ${GH_HOSTKEY}\n[ssh.github.com]:443 ${GH_HOSTKEY}\n`, { mode: 0o644 });
   if (!exists(KEY)) {
     const host = (() => { try { return fs.readFileSync('/etc/hostname', 'utf8').trim(); } catch { return 'vps'; } })();
     run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', `aigate-chi-doc@${host}`, '-f', KEY], { allowFail: false });

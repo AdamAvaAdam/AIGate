@@ -12,8 +12,10 @@ DATA=/var/lib/aigate
 PORT=5200
 KEYDIR=/etc/aigate
 KEY=$KEYDIR/deploy_key
-SSH_URLS="git@github.com:AdamAvaAdam/AIGate.git ssh://git@ssh.github.com:443/AdamAvaAdam/AIGate.git"
+SSH_URLS="${AIGATE_SSH_URLS:-git@github.com:AdamAvaAdam/AIGate.git ssh://git@ssh.github.com:443/AdamAvaAdam/AIGate.git}"
 GH_HOSTKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+# AIGATE_SSH_URLS / AIGATE_KNOWN_HOSTS chỉ dùng khi kiểm thử với máy git giả.
+KNOWN_LINES="${AIGATE_KNOWN_HOSTS:-$(printf 'github.com %s\n[ssh.github.com]:443 %s\n' "$GH_HOSTKEY" "$GH_HOSTKEY")}"
 
 say() { echo -e "\n\033[1;32m==> $*\033[0m"; }
 trap 'echo -e "\n\033[1;31m!!! LOI o dong $LINENO: $BASH_COMMAND\033[0m\nChup man hinh nay gui Claude."' ERR
@@ -58,7 +60,7 @@ node -v
 
 say "Khóa chỉ đọc để kéo mã từ GitHub (dùng khi kho riêng tư)"
 mkdir -p "$KEYDIR"; chmod 755 "$KEYDIR"
-printf 'github.com %s\n[ssh.github.com]:443 %s\n' "$GH_HOSTKEY" "$GH_HOSTKEY" > "$KEYDIR/github_known_hosts"; chmod 644 "$KEYDIR/github_known_hosts"
+printf '%s\n' "$KNOWN_LINES" > "$KEYDIR/github_known_hosts"; chmod 644 "$KEYDIR/github_known_hosts"
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C "aigate-chi-doc@$(hostname)" -f "$KEY"
 chmod 600 "$KEY"; chmod 644 "$KEY.pub"
 SSHCMD="ssh -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KEYDIR/github_known_hosts -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=15"

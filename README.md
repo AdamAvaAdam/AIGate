@@ -148,3 +148,15 @@ Kiểm thử: `node test/stock.mjs`.
 - **Cài lại hạ tầng** (nút ở tab Zalo trực, đổi tên miền) dùng mã đã kéo về máy chủ, không tải `install.sh` qua mạng, nên kho riêng tư vẫn chạy.
 - Máy chủ **mới tinh** khi kho đã riêng tư: lệnh `curl …install.sh` không tải được; chép `install.sh` lên máy chủ, chạy `bash install.sh` một lần (sẽ dừng và in khóa), thêm khóa vào Deploy keys, chạy lại.
 - Kiểm thử: `node test/update.mjs`.
+- **Thứ tự bắt buộc:** Bật khóa an toàn **trước** khi chuyển kho sang riêng tư. Máy chủ còn bộ chạy lệnh cũ thì nút Bật khóa tải `install.sh` từ GitHub; kho đã riêng tư thì không tải được, giao diện báo "khóa an toàn CHƯA bật". Chỉ chuyển riêng tư khi **Kiểm tra khóa với GitHub** báo ✓.
+- **Nếu lỗi, quay lại:**
+  - Cập nhật báo không kéo được mã (kho riêng tư): GitHub → Settings → General → Change visibility → **Public**. Nút Cập nhật lại chạy qua HTTPS, không cần khóa. Máy chủ vẫn chạy bản đang có, không dừng.
+  - Gỡ khóa thư mục mã (về như trước 0.19), chạy bằng root trên máy chủ:
+    ```
+    chown -R aigate:aigate /opt/aigate
+    sed -i 's#^ReadWritePaths=.*#ReadWritePaths=/var/lib/aigate /opt/aigate#' /etc/systemd/system/aigate.service
+    systemctl daemon-reload && systemctl restart aigate
+    ```
+    Khóa lại: bấm **Bật khóa an toàn** lần nữa.
+  - Bản mới chạy lỗi, về bản trước: `git -C /opt/aigate log --oneline -5`, rồi `git -C /opt/aigate reset --hard <mã bản trước> && systemctl restart aigate`.
+  - Dữ liệu ở `/var/lib/aigate`, không bước nào ở trên đụng tới.

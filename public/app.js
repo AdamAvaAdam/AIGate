@@ -1363,8 +1363,13 @@ $('#btn-upd-secure').onclick = async () => {
   try {
     const { id } = await api('/api/admin/ops', { body: { action: 'reinstall-aigate', confirm: true } });
     const st = await waitOp(id, out, 'Đang cài lại hạ tầng');
-    if (st) out.textContent = st.ok ? '✓ Đã cài lại. Đang tải lại trang…' : '✗ ' + (st.error || 'Lỗi') + ' (xem Nhật ký cổng AI ở tab Zalo trực)';
-    if (st?.ok) setTimeout(() => location.reload(), 3000);
+    if (!st) return;
+    if (!st.ok) { out.textContent = '✗ ' + (st.error || 'Lỗi') + ' (xem Nhật ký cổng AI ở tab Zalo trực)'; return; }
+    // Bộ chạy cũ báo "xong" cả khi không tải được bộ cài (vd kho đã riêng tư): kiểm tra lại trạng thái thật.
+    let d = null; try { d = await api('/api/admin/update-info'); } catch {}
+    if (!d?.secure || !d?.codeLocked) { out.textContent = '✗ Cài lại xong nhưng khóa an toàn CHƯA bật (kho đã chuyển riêng tư trước bước này?). Cổng vẫn chạy như cũ. Để kho công khai rồi bấm lại.'; loadUpd(); return; }
+    out.textContent = '✓ Đã bật khóa an toàn. Đang tải lại trang…';
+    setTimeout(() => location.reload(), 3000);
   } catch (err) { out.textContent = '✗ ' + err.message; }
   loadUpd();
 };
