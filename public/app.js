@@ -205,6 +205,7 @@ async function loadUsage() {
     $('#ky-left').textContent = u.canResearch ? (u.allowDeep ? `(tra nhiều nguồn còn ${u.researchLeft}/${u.researchCap} lần hôm nay)` : `(còn ${u.researchLeft}/${u.researchCap} lần hôm nay)`) : '';
     if (!u.canKy) $('#ky').checked = false;
     $('#btn-remind').hidden = !u.remind;
+    try { Mic.setMode(u.voice, u.voiceMaxSec); } catch {}
     remindOnSrv = !!u.remind;
     renderRemindBadge(u.remindUnseen || 0);
     if (u.remindUnseen) checkDue(); else $('#rm-due').hidden = true;
@@ -875,8 +876,35 @@ async function loadKb() {
   const src = (x) => x.src?.kind === 'feedback' ? `👎 ${esc(x.srcName)} đính chính${x.src.note ? `: “${esc(x.src.note.slice(0, 160))}”` : ''}${x.src.question ? ` — câu hỏi: “${esc(x.src.question.slice(0, 100))}”` : ''}` : x.src?.kind === 'ai' ? `AI đề xuất khi trò chuyện với ${esc(x.srcName)}` : `Quản trị thêm`;
   $('#kb-pending').innerHTML = pend.length ? pend.map((x) => `<div class="kb-item${x.pii?.length ? ' has-pii' : ''}" data-id="${x.id}">${piiWarn(x)}<textarea>${esc(x.text)}</textarea><div class="meta-line">${src(x)} · ${new Date(x.at).toLocaleString('vi-VN')}</div><div class="acts"><select>${opts(x.scope)}</select><button class="btn primary" data-a="ok">✓ Duyệt</button><button class="btn" data-a="no">✕ Bỏ</button></div></div>`).join('') : '<p class="muted">Không có gì chờ duyệt.</p>';
   renderKbApproved();
+  loadGaps();
+  const ci = kbData.catalog;
+  $('#kb-cat').textContent = !ci ? '' : ci.mode === 'off' ? 'Đang tắt đọc cả tài liệu (Khóa & cài đặt): AI chỉ tra đoạn liên quan.'
+    : ci.chars ? `AI đang đọc cả ${ci.docs} tài liệu dùng chung toàn công ty (khoảng ${ci.chars.toLocaleString('vi-VN')} ký tự, ước ${ci.estTok.toLocaleString('vi-VN')} token) khi trả lời bằng ${ci.mode === 'all' ? 'mọi mô hình' : 'mô hình thường'}. Câu có file đính kèm hoặc cuộc trò chuyện quá dài thì tự quay về tra đoạn liên quan.`
+    : ci.tooLong ? `Tài liệu dài hơn ${ci.maxChars.toLocaleString('vi-VN')} ký tự nên AI chỉ tra đoạn liên quan. Nâng mức ở Khóa & cài đặt nếu muốn AI đọc cả.` : '';
   $('#kb-docs').innerHTML = kbData.docs.length ? '<tr><th>Tài liệu</th><th>Phạm vi</th><th>Số đoạn</th><th>Ngày</th><th></th></tr>' + kbData.docs.map((d) => `<tr><td>${esc(d.name)}</td><td>${esc(d.scope)}</td><td>${d.chunks}</td><td>${new Date(d.at).toLocaleDateString('vi-VN')}</td><td><button class="link" data-doc="${d.id}">Xóa</button></td></tr>`).join('') : '<tr><td class="muted">Chưa có tài liệu nào.</td></tr>';
 }
+// 0.28.0: câu AI chưa trả lời được (chỉ quản trị cao nhất)
+async function loadGaps() {
+  const sec = $('#kb-gaps-sec'); if (!isOwnerMe()) { sec.hidden = true; return; }
+  sec.hidden = false;
+  let r; try { r = await api('/api/admin/gaps'); } catch { sec.hidden = true; return; }
+  const list = r.items || [];
+  $('#kb-gaps-n').textContent = list.length ? `(${list.length})` : '';
+  $('#kb-gaps').innerHTML = list.length ? list.map((x) => `<div class="kb-item" data-gap="${esc(x.ids.join(','))}"><div><b>${esc(x.q || '(không có chữ)')}</b>${x.n > 1 ? ` <span class="muted">· hỏi ${x.n} lần</span>` : ''}</div><div class="meta-line">${x.kind === 'down' ? `👎 ${esc(x.name)}${x.note ? `: “${esc(x.note)}”` : ''}` : `AI trả lời: “${esc(x.a)}”`} · ${esc(x.name)}${x.dept ? ' (' + esc(x.dept) + ')' : ''} · ${new Date(x.at).toLocaleString('vi-VN')}</div><textarea rows="2" placeholder="Viết câu kiến thức đúng để AI dùng lần sau (vd: Tủ đông Sanaky bảo hành 24 tháng)…"></textarea><div class="acts"><select>${kbData.scopes.map((s) => `<option>${esc(s)}</option>`).join('')}</select><button class="btn primary" data-g="add">Thêm kiến thức</button><button class="btn" data-g="skip">Bỏ qua</button></div></div>`).join('') : '<p class="muted">Không có câu nào. AI đang trả lời được hết.</p>';
+}
+$('#kb-gaps').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-g]'); if (!b) return;
+  const box = b.closest('.kb-item'), ids = box.dataset.gap.split(',');
+  try {
+    if (b.dataset.g === 'add') {
+      const text = $('textarea', box).value.trim(); if (!text) return toast('Viết câu kiến thức trước đã');
+      await api('/api/admin/kb/item', { body: { text, scope: $('select', box).value } });
+      toast('Đã thêm vào kho kiến thức');
+    }
+    await api('/api/admin/gaps', { body: { ids } });
+    loadKb();
+  } catch (err) { toast(err.message); }
+});
 const piiWarn = (x) => (x.pii?.length ? `<div class="pii">⚠ Có thể chứa thông tin cá nhân: ${x.pii.map(esc).join(', ')} — kiểm tra trước khi duyệt cho mọi người thấy.</div>` : '');
 function renderKbApproved() {
   const q = looseJs($('#kb-q').value.trim());
@@ -930,7 +958,7 @@ async function loadAdmin() {
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
-  for (const k of ['remind', 'research', 'researchModel', 'researchSearches', 'researchLinks', 'researchPerDay', 'webSearch', 'webSearchMax', 'linkRead', 'linkMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['remind', 'research', 'researchModel', 'researchSearches', 'researchLinks', 'researchPerDay', 'researchSearchNew', 'catalogFull', 'catalogMaxChars', 'voiceInput', 'sttModel', 'sttMaxSec', 'webSearch', 'webSearchMax', 'linkRead', 'linkMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   const fm = $('#f-mail');
   for (const k of ['adminEmail', 'smtpUser', 'smtpHost', 'smtpPort']) fm.elements[k].value = s[k] ?? '';
   fm.smtpPass.value = '';
@@ -956,7 +984,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   const f = e.target.elements;
   try {
     await api('/api/admin/settings', { body: {
-      remind: f.remind.value, research: f.research.value, researchModel: f.researchModel.value, researchSearches: f.researchSearches.value, researchLinks: f.researchLinks.value, researchPerDay: f.researchPerDay.value,
+      remind: f.remind.value, research: f.research.value, researchModel: f.researchModel.value, researchSearches: f.researchSearches.value, researchLinks: f.researchLinks.value, researchPerDay: f.researchPerDay.value, researchSearchNew: f.researchSearchNew.value, catalogFull: f.catalogFull.value, catalogMaxChars: f.catalogMaxChars.value, voiceInput: f.voiceInput.value, sttModel: f.sttModel.value, sttMaxSec: f.sttMaxSec.value,
       webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, linkRead: f.linkRead.value, linkMax: f.linkMax.value, departments: f.departments.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, legalName: f.legalName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
@@ -1823,11 +1851,15 @@ $('#im-go').onclick = async () => {
 
 // ---------- Nói thay gõ (Web Speech API của trình duyệt, không tốn phí) ----------
 // Chạy trên Chrome/Edge (Android, Windows, Mac) và Safari (iPhone/iPad iOS 14.5+). Firefox không có nên nút tự ẩn.
+// 0.28.0: quản trị bật "Gemini" thì ghi âm cả câu rồi gửi máy chủ nhờ Gemini chép lại (đúng dấu, đúng mã hàng hơn);
+// lỗi hoặc chưa bật thì dùng cách nghe của trình duyệt như trước.
 const Mic = (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $('#btn-mic');
-  if (!SR || !btn) return { stop() {}, abort() {} };
-  btn.hidden = false;
+  const CAN_REC = !!(navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext));
+  if ((!SR && !CAN_REC) || !btn) return { stop() {}, abort() {}, setMode() {} };
+  let mode = 'browser', maxSec = 90;
+  btn.hidden = !SR;
   const ANDROID = /Android/i.test(navigator.userAgent);
   let rec = null, on = false, hold = false, base = '', done = '', live = '', downAt = 0, ignore = false, restarts = 0;
   const join = (...a) => a.map((x) => x.trim()).filter(Boolean).join(' ');
@@ -1857,17 +1889,91 @@ const Mic = (() => {
     };
     rec.start();
   }
+  // ---- Ghi âm + Gemini chép lời ----
+  let ac = null, stream = null, node = null, src = null, bufs = [], rate = 48000, timer = null, busy = false;
+  const gemUi = (txt) => { btn.classList.toggle('on', on); btn.classList.toggle('busy', busy); q.placeholder = txt; };
+  function wav16k(chunks, inRate) {
+    const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0;
+    for (const c of chunks) { all.set(c, o); o += c.length; }
+    const ratio = inRate / 16000, len = Math.floor(n / ratio), pcm = new Int16Array(len);
+    for (let i = 0; i < len; i++) { // trung bình các mẫu trong khoảng để giảm méo khi hạ tần số
+      const a = Math.floor(i * ratio), b = Math.min(n, Math.floor((i + 1) * ratio)); let sum = 0;
+      for (let k = a; k < b; k++) sum += all[k];
+      const v = Math.max(-1, Math.min(1, sum / Math.max(1, b - a))); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    const buf = new ArrayBuffer(44 + pcm.length * 2), dv = new DataView(buf);
+    const w = (off, str) => { for (let i = 0; i < str.length; i++) dv.setUint8(off + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); dv.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, pcm.length * 2, true);
+    new Int16Array(buf, 44).set(pcm);
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+  function gemCleanup() {
+    clearTimeout(timer); timer = null;
+    try { node?.disconnect(); src?.disconnect(); } catch {}
+    try { stream?.getTracks().forEach((t) => t.stop()); } catch {}
+    try { ac?.close(); } catch {}
+    ac = stream = node = src = null;
+  }
+  async function gemStart(h) {
+    if (on || busy) return;
+    ignore = false; hold = h; on = true; bufs = []; base = q.value;
+    try {
+      ac = new (window.AudioContext || window.webkitAudioContext)(); // tạo ngay trong lúc bấm để iPhone cho phép
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      if (!on) { gemCleanup(); return; } // đã thả tay trước khi micro kịp mở
+      rate = ac.sampleRate; src = ac.createMediaStreamSource(stream);
+      node = ac.createScriptProcessor(4096, 1, 1);
+      node.onaudioprocess = (e) => { if (on) bufs.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+      src.connect(node); node.connect(ac.destination);
+      if (ac.state === 'suspended') await ac.resume();
+      timer = setTimeout(() => { toast(`Đã ghi đủ ${maxSec} giây, em chép lại phần đã nói.`); gemStop(); }, maxSec * 1000);
+      gemUi(hold ? 'Đang ghi âm… thả tay để em chép lại' : 'Đang ghi âm… bấm micro lần nữa để em chép lại');
+      try { navigator.vibrate?.(20); } catch {}
+    } catch (e) {
+      on = false; gemCleanup(); gemUi('Hỏi gì cũng được…');
+      toast(/denied|NotAllowed|Permission/i.test(e.name + e.message) ? 'Trình duyệt chưa cho dùng micro. Bấm biểu tượng ổ khóa cạnh địa chỉ trang → Micro → Cho phép, rồi thử lại.' : 'Không mở được micro: ' + e.message);
+    }
+  }
+  async function gemStop() {
+    if (!on) return;
+    on = false;
+    const chunks = bufs, r0 = rate; bufs = [];
+    gemCleanup();
+    const secs = chunks.reduce((a, c) => a + c.length, 0) / r0;
+    if (ignore || secs < 0.6) { gemUi('Hỏi gì cũng được…'); if (!ignore && secs < 0.6) toast('Giữ nút micro lâu hơn một chút khi nói.'); return; }
+    busy = true; gemUi('Đang chép lời…');
+    try {
+      const r = await api('/api/stt', { raw: true, headers: { 'content-type': 'audio/wav' }, body: wav16k(chunks, r0) });
+      if (!ignore) {
+        if (r.text) { q.value = [base, r.text].map((x) => x.trim()).filter(Boolean).join(' '); autoSize(); q.dispatchEvent(new Event('input')); q.focus(); }
+        else toast('Em không nghe rõ, anh/chị nói lại giúp em.');
+      }
+    } catch (e) {
+      toast(e.message);
+      if (/Chưa bật nói thay gõ/.test(e.message)) setMode('browser');
+    } finally { busy = false; gemUi('Hỏi gì cũng được…'); }
+  }
+  function setMode(m, sec) {
+    mode = m === 'gemini' && CAN_REC ? 'gemini' : 'browser';
+    if (sec) maxSec = Math.max(10, Math.min(300, +sec || 90));
+    btn.hidden = mode === 'browser' && !SR;
+    btn.title = mode === 'gemini' ? 'Bấm giữ để nói, thả tay để em chép lại (bấm nhanh một lần: nói đến khi bấm lại)' : 'Bấm giữ để nói (bấm nhanh một lần: nói đến khi bấm lại)';
+  }
+
   function start(h) {
+    if (mode === 'gemini') return gemStart(h);
     if (on) return;
     ignore = false; hold = h; on = true; restarts = 0;
     base = q.value; done = ''; live = '';
     try { session(); } catch (e) { on = false; toast('Không mở được micro: ' + e.message); }
     ui(); try { navigator.vibrate?.(20); } catch {}
   }
-  function stop() { if (!on) return; on = false; ui(); try { rec?.stop(); } catch {} }
-  function abort() { ignore = true; on = false; ui(); try { rec?.abort(); } catch {} rec = null; }
+  function stop() { if (mode === 'gemini') return gemStop(); if (!on) return; on = false; ui(); try { rec?.stop(); } catch {} }
+  function abort() { if (mode === 'gemini') { ignore = true; if (on) gemStop(); return; } ignore = true; on = false; ui(); try { rec?.abort(); } catch {} rec = null; }
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    if (busy) return;
     if (on && !hold) { stop(); return; } // đang nghe kiểu bấm nhanh → bấm lần nữa để dừng
     downAt = Date.now(); start(true);
     try { btn.setPointerCapture(e.pointerId); } catch {}
@@ -1882,7 +1988,7 @@ const Mic = (() => {
   btn.addEventListener('contextmenu', (e) => e.preventDefault());
   btn.addEventListener('click', (e) => e.preventDefault());
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
-  return { stop, abort };
+  return { stop, abort, setMode };
 })();
 $('#f-chat').addEventListener('submit', () => Mic.abort(), true);
 

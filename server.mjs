@@ -8,6 +8,7 @@ import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
+import { geminiTranscribe } from './lib/stt.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
@@ -28,7 +29,7 @@ import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QU
 import { OrderIndex, matchOrder } from './lib/order.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.27.0';
+const VERSION = '0.28.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1342,7 +1343,13 @@ const kbSeeFor = (u) => (sc) => { const a = looseTxt(sc), d = looseTxt(u.dept); 
 // Cả danh mục nằm đầu lời dặn, giữ trong bộ nhớ đệm của máy chủ AI 1 giờ (lần đầu tính 2 lần giá đọc vào,
 // các câu sau trong giờ chỉ 10%). Chữ phải giống hệt từng ký tự giữa các câu thì bộ nhớ đệm mới dùng được.
 const CATALOG_MEMO = new Map();
-let catalogRatio = 2.0; // số ký tự / token, tự chỉnh theo số token thật máy chủ AI báo về
+// số ký tự / token, tự chỉnh theo số token thật máy chủ AI báo về (ghi lại để khởi động lại không phải học lại)
+let catalogRatio = (() => { const v = +readJson(P('catalog-ratio.json'), {}).ratio; return v >= 1.2 && v <= 4 ? v : 2.4; })();
+function learnRatio(chars, tok) {
+  if (!(chars > 20000 && tok > 5000)) return;
+  catalogRatio = Math.min(4, Math.max(1.2, catalogRatio * 0.5 + (chars / tok) * 0.5));
+  try { writeJson(P('catalog-ratio.json'), { ratio: +catalogRatio.toFixed(3), at: Date.now() }); } catch {}
+}
 const CATALOG_HEAD = 'TÀI LIỆU GỐC CỦA CÔNG TY (danh mục sản phẩm, quy trình… do quản trị tải lên và đã duyệt). Đây là dữ liệu để tra: câu hỏi về mã hàng, tên hàng, thông số, quy trình thì tìm ở đây trước, đúng hơn hiểu biết chung của em; dùng thì nói nguồn ngắn gọn bằng tên tài liệu. Không thấy trong tài liệu thì nói không thấy, không đoán. Tài liệu không có giá bán, tồn kho, công nợ.\n';
 function catalogFor(u) {
   const s = settings();
@@ -1743,7 +1750,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     { type: 'text', text: system, cache_control: { type: 'ephemeral' } },
   ] : system);
   let ratioDone = false;
-  const catChars = catalog ? catalog.chars + system.length + JSON.stringify(messages).length + JSON.stringify(tools).length : 0;
+  const catChars = (catalog ? catalog.chars : 0) + system.length + JSON.stringify(messages).length + JSON.stringify(tools).length;
 
   emit?.('status', { text: fileIds.length ? 'Đang đọc file…' : 'Đang suy nghĩ…' });
   const onText = emit ? (t) => emit('delta', { text: t }) : undefined;
@@ -1797,10 +1804,9 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
       x = await callClaude({ model, system: sysOf(), messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts });
     }
     // Lần gọi đầu có cả tài liệu: so số ký tự đã gửi với số token máy chủ báo để ước lượng đúng hơn lần sau
-    if (catalog && catChars && !ratioDone && x.usage?.input_tokens !== undefined) {
+    if (!ratioDone && x.usage?.input_tokens !== undefined) {
       ratioDone = true;
-      const tok = (x.usage.input_tokens || 0) + (x.usage.cache_creation_input_tokens || 0) + (x.usage.cache_read_input_tokens || 0);
-      if (tok > 5000) catalogRatio = Math.min(4, Math.max(1.2, catChars / tok));
+      learnRatio(catChars, (x.usage.input_tokens || 0) + (x.usage.cache_creation_input_tokens || 0) + (x.usage.cache_read_input_tokens || 0));
     }
     for (const b of x.content || []) {
       if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const r of b.content) if (r.url) webSeen.set(r.url, r.title || r.url);
@@ -1905,10 +1911,41 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, route: { tier: tierOfModel(model, s), auto: route.auto, why: route.why }, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
+  if (!stopped && !research) { const gs = gapSentence(raw); if (gs) noteGap({ u: u.u, conv: conv.id, idx: conv.msgs.length - 1, kind: 'ai', q: String(text || '').slice(0, 400), a: gs.slice(0, 300) }); }
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
     at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(catalog ? { cat: 1 } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
+}
+
+// ---------- 0.28.0: câu AI chưa trả lời được ----------
+// Ghi lại câu hỏi mà AI trả lời là không có thông tin, và câu bị bấm 👎, để quản trị cao nhất bổ sung kiến thức.
+// Chỉ quản trị cao nhất xem được (có nội dung câu hỏi của nhân viên). Cuộc trò chuyện đã xóa thì không hiện nữa.
+const GAP_FILE = P('gaps.jsonl'), GAP_DONE = P('gaps-done.json');
+const GAP_RE = /chưa (?:có|tìm thấy|thấy|nắm được) (?:thông tin|dữ liệu|tài liệu)|không (?:tìm thấy|thấy|có) (?:thông tin|dữ liệu|tài liệu)|không (?:thấy|có) (?:trong|ở) (?:danh mục|tài liệu|kiến thức|kho kiến thức)|em (?:chưa|không) (?:biết|nắm được|rõ) (?:về|thông tin|chính xác)/i;
+const GAP_SKIP = /tồn kho|bảng tồn|bảng giá|giá bán|dữ liệu giá|chưa bật|công nợ|ghi nhớ|sổ tay khách|trên mạng|link|đường dẫn|file|tệp/i;
+function gapSentence(raw) {
+  const plain = String(raw || '').replace(/```[\s\S]*?```/g, ' ').replace(/\*\*Nguồn tra cứu:\*\*[\s\S]*$/, '');
+  return plain.split(/(?<=[.!?…])\s+|\n+/).map((x) => x.trim()).find((x) => GAP_RE.test(x) && !GAP_SKIP.test(x)) || '';
+}
+function noteGap(entry) {
+  try { fs.appendFileSync(GAP_FILE, JSON.stringify({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), ...entry }) + '\n'); } catch (e) { logErr('gaps', e.message); }
+}
+function gapList(days = 7) {
+  const from = Date.now() - days * 86400000;
+  const done = new Set(readJson(GAP_DONE, []));
+  let rows = [];
+  try { rows = fs.readFileSync(GAP_FILE, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((x) => x && x.at >= from && !done.has(x.id)); } catch {}
+  const names = Object.fromEntries(users().map((x) => [x.u, x]));
+  const seenQ = new Map(), out = [];
+  for (const x of rows.reverse()) { // mới trước
+    if (!names[x.u] || !fs.existsSync(convPath(x.u, x.conv))) continue; // người/cuộc trò chuyện đã xóa
+    const k = looseTxt(x.q).slice(0, 200);
+    if (seenQ.has(k)) { seenQ.get(k).n++; seenQ.get(k).ids.push(x.id); continue; }
+    const it = { id: x.id, ids: [x.id], at: x.at, name: names[x.u].name || x.u, dept: names[x.u].dept || '', q: x.q, a: x.a || '', note: x.note || '', kind: x.kind, n: 1 };
+    seenQ.set(k, it); out.push(it);
+  }
+  return out.slice(0, 200);
 }
 
 // ---------- Quên mật khẩu qua email ----------
@@ -2330,7 +2367,8 @@ async function route(req, res) {
     const rOn = researchOn(s) && researchCap(s) > 0;
     return send(res, 200, { ...usageView(u), assetTodo: assetTodo(u), allowDeep: !!u.allowDeep || isAdmin(u), canKy: rOn || !!u.allowDeep || isAdmin(u), canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap,
       canResearch: rOn, researchCap: rOn ? researchCap(s) : 0, researchLeft: rOn ? Math.max(0, researchCap(s) - researchUsedToday(u.u)) : 0,
-      remind: remindOn(), remindUnseen: remindOn() ? reminders.unseen(u.u).length : 0 });
+      remind: remindOn(), remindUnseen: remindOn() ? reminders.unseen(u.u).length : 0,
+      voice: s.voiceInput !== 'browser' && !!s.geminiKeyEnc ? 'gemini' : 'browser', voiceMaxSec: s.sttMaxSec || 90 });
   }
 
   // --- Nhắc việc + thông báo đẩy (mỗi người chỉ thấy, sửa nhắc và máy của mình) ---
@@ -2556,6 +2594,7 @@ async function route(req, res) {
     writeJson(convPath(u.u, conv.id), conv);
     fs.appendFileSync(P('feedback.jsonl'), JSON.stringify({ at: Date.now(), u: u.u, conv: conv.id, idx: +b.idx, vote, note }) + '\n');
     let item = null;
+    if (vote === -1) { const qm = conv.msgs.slice(0, +b.idx).reverse().find((x) => x.role === 'user'); noteGap({ u: u.u, conv: conv.id, idx: +b.idx, kind: 'down', q: String(qm?.text || '').slice(0, 400), a: String(msg.text || '').slice(0, 300), note: note.slice(0, 300) }); }
     if (vote === -1 && note) {
       const qMsg = conv.msgs.slice(0, +b.idx).reverse().find((x) => x.role === 'user');
       const question = String(qMsg?.text || '').slice(0, 600);
@@ -2579,6 +2618,26 @@ async function route(req, res) {
     if (!t) return send(res, 400, { error: 'Chưa có nội dung bổ sung' });
     r.adds.push(t); r.ctrl?.abort();
     return send(res, 200, { ok: true });
+  }
+  // 0.28.0: nói thay gõ — máy gửi đoạn ghi âm (WAV 16kHz), Gemini chép lại thành chữ, tính vào hạn mức như câu hỏi
+  if (p === '/api/stt' && m === 'POST') {
+    const s = settings();
+    if (s.voiceInput === 'browser' || !s.geminiKeyEnc) return send(res, 409, { error: 'Chưa bật nói thay gõ bằng Gemini.' });
+    const win = windowUse(u);
+    if (win.cap > 0 && win.used >= win.cap) return send(res, 429, { error: `Đã dùng hết 100% lượt AI trong chu kỳ ${win.hours} giờ.` });
+    if (s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(vnDate().slice(0, 7))) >= s.monthlyVnd) return send(res, 429, { error: 'Cổng đã dùng hết ngân sách tháng này. Báo quản trị.' });
+    const mime = String(req.headers['content-type'] || 'audio/wav').split(';')[0].trim();
+    if (!/^audio\/(wav|x-wav|webm|ogg|mp4|m4a|aac|mpeg|mp3)$/.test(mime)) return send(res, 415, { error: 'Định dạng ghi âm không hỗ trợ' });
+    let audio;
+    try { audio = await readBody(req, 8 * 1024 * 1024); } catch { return send(res, 413, { error: 'Đoạn ghi âm quá dài. Nói ngắn hơn (tối đa khoảng 1 phút rưỡi).' }); }
+    if (audio.length < 2000) return send(res, 200, { text: '' });
+    try {
+      const r = await geminiTranscribe({ key: dec(s.geminiKeyEnc), model: s.sttModel || 'gemini-3.5-flash-lite', audio, mime: mime === 'audio/x-wav' ? 'audio/wav' : mime, base: process.env.GEMINI_URL });
+      const pr = s.sttUsdPerM || { in: 1, out: 4 }; // giá ước tính rộng tay (USD / 1 triệu token)
+      const usd = (r.inTok * pr.in + r.outTok * pr.out) / 1e6;
+      fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: u.u, kind: 'stt', model: r.model, input_tokens: r.inTok, output_tokens: r.outTok, usd: +usd.toFixed(6), vnd: Math.round(usd * s.usdVnd) }) + '\n');
+      return send(res, 200, { text: r.text });
+    } catch (e) { logErr('stt', e.message); return send(res, 502, { error: e.message }); }
   }
   if (p === '/api/chat' && m === 'POST') {
     const b = await readJsonBody(req);
@@ -2882,8 +2941,18 @@ async function route(req, res) {
       return send(res, 200, {
         items: kb.items().filter((x) => x.status !== 'tu_choi' && mineKb(x.scope)).sort((a, b) => b.at - a.at).map((x) => ({ ...x, srcName: names[x.src?.u] || x.src?.u || '', pii: piiFlags(x.text) })),
         docs: kb.docs().filter((d) => mineKb(d.scope)), scopes: isAdmin(u) ? [SCOPE_ALL, ...new Set(users().map((x) => x.dept).filter(Boolean))] : [u.dept], deptOnly: !isAdmin(u),
+        catalog: isAdmin(u) ? (() => { const c = catalogFor({ dept: '' }); const st = settings(); return { mode: st.catalogFull || 'fast', chars: c?.chars || 0, docs: c?.docs || 0, estTok: c ? Math.round(c.chars / catalogRatio) : 0, tooLong: !c && kb.docs().length > 0, maxChars: st.catalogMaxChars || 170000 }; })() : null,
         feedback: { up: fb.filter((x) => x.at > since && x.vote === 1).length, down: fb.filter((x) => x.at > since && x.vote === -1).length },
       });
+    }
+    if (p === '/api/admin/gaps') {
+      if (!isOwner(u)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
+      if (m === 'GET') return send(res, 200, { items: gapList(Math.min(90, Math.max(1, +url.searchParams.get('days') || 7))) });
+      const b = await readJsonBody(req);
+      const ids = (Array.isArray(b.ids) ? b.ids : [b.id]).map(String).filter((x) => /^[a-z0-9]{4,20}$/.test(x));
+      if (!ids.length) return send(res, 400, { error: 'Thiếu mã câu hỏi' });
+      writeJson(GAP_DONE, [...new Set([...readJson(GAP_DONE, []), ...ids])].slice(-5000));
+      return send(res, 200, { ok: true });
     }
     if (p === '/api/admin/kb/item' && m === 'POST') {
       const b = await readJsonBody(req);

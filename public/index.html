@@ -324,6 +324,12 @@
           <label>Phân tích kỹ (tra nhiều nguồn): số lượt tìm tối đa mỗi lần (3–20)<input name="researchSearches" type="number" min="3" max="20"></label>
           <label>Phân tích kỹ (tra nhiều nguồn): số trang đọc kỹ tối đa mỗi lần (1–10)<input name="researchLinks" type="number" min="1" max="10"></label>
           <label>Phân tích kỹ (tra nhiều nguồn): số lần / người / ngày (0 = tắt)<input name="researchPerDay" type="number" min="0" max="50"></label>
+          <label>Phân tích kỹ (tra nhiều nguồn): cách tra mạng<select name="researchSearchNew"><option value="on">Bản mới: máy chủ AI tự lọc trang trước khi đọc (đỡ tốn chữ, đúng hơn)</option><option value="off">Bản cũ</option></select></label>
+          <label>AI đọc cả tài liệu gốc (danh mục sản phẩm…) mỗi câu, giữ trong bộ nhớ đệm 1 giờ<select name="catalogFull"><option value="fast">Khi trả lời bằng mô hình thường (khuyên dùng: thêm khoảng 15–20đ mỗi câu)</option><option value="all">Cả mô hình kỹ (đắt hơn nhiều)</option><option value="off">Tắt: chỉ đưa vài đoạn liên quan như trước</option></select></label>
+          <label>Tài liệu gốc dài hơn mức này (ký tự) thì không đưa cả, quay về tìm đoạn<input name="catalogMaxChars" type="number" min="10000" max="400000"></label>
+          <label>Nói thay gõ (nút micro)<select name="voiceInput"><option value="gemini">Gemini chép lời (đúng tiếng Việt hơn; cần khóa Gemini; khoảng 25–50đ mỗi phút nói)</option><option value="browser">Trình duyệt tự nghe (miễn phí, hay sai dấu)</option></select></label>
+          <label>Mô hình Gemini chép lời<input name="sttModel"></label>
+          <label>Ghi âm tối đa mỗi lần (giây, 10–300)<input name="sttMaxSec" type="number" min="10" max="300"></label>
           <label>Bên vẽ ảnh mặc định<select name="imageProvider"><option value="gemini">Gemini (rẻ)</option><option value="openai">OpenAI / ChatGPT</option></select></label>
           <label>Số ảnh mặc định / người / ngày (0 = tắt)<input name="imagesPerDay" type="number" min="0"></label>
           <label>Mô hình ảnh Gemini<input name="geminiImageModel"></label>
@@ -437,6 +443,11 @@
       <div id="t-kb" class="tab card hidden">
         <h2 id="kb-title">Kho kiến thức công ty</h2>
         <p class="muted">AI tự học từ nhân viên: lời đính chính khi bấm 👎 và những điều AI thấy đáng chia sẻ đều vào hàng <b>chờ duyệt</b>. Anh duyệt (sửa câu chữ nếu cần) thì AI mới dùng cho mọi người trong phạm vi đã chọn. <span id="kb-fb"></span></p>
+        <div id="kb-gaps-sec" class="owner-only" hidden>
+        <h2>Câu AI chưa trả lời được <span class="muted" id="kb-gaps-n"></span></h2>
+        <p class="muted">7 ngày qua: câu AI trả lời là chưa có thông tin, và câu nhân viên bấm 👎. Thêm kiến thức đúng thì lần sau AI trả lời được; câu không cần thì bấm Bỏ qua. Chỉ quản trị cao nhất thấy phần này.</p>
+        <div id="kb-gaps" class="kb-list"></div>
+        </div>
         <h2>Chờ duyệt</h2>
         <div id="kb-pending" class="kb-list"></div>
         <h2>Tự thêm kiến thức</h2>
@@ -446,8 +457,9 @@
         <div id="kb-approved" class="kb-list"></div>
 <div id="kb-docs-sec">
         <h2>Tài liệu gốc</h2>
-        <p class="muted">Quy trình, chính sách, bảng mã hàng… (Word, Excel, CSV, .txt). AI tự tra đoạn liên quan và nói rõ trích từ tài liệu nào.</p>
+        <p class="muted">Quy trình, chính sách, bảng mã hàng… (Word, Excel, CSV, .txt). Câu trả lời bằng mô hình thường được đọc cả tài liệu (giữ trong bộ nhớ đệm nên rẻ); mô hình kỹ thì tự tra đoạn liên quan. AI nói rõ trích từ tài liệu nào.</p>
         <div class="row"><select id="kb-doc-scope" style="width:auto"></select><label class="btn" style="flex-direction:row;cursor:pointer">Chọn tài liệu…<input type="file" id="kb-doc" multiple hidden accept=".docx,.xlsx,.csv,.txt,.md"></label><span class="muted" id="kb-doc-out"></span></div>
+        <p class="muted" id="kb-cat"></p>
         <table class="tbl" id="kb-docs"></table>
         </div>
       </div>
