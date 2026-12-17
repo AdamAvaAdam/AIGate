@@ -6,8 +6,8 @@
 <title>AI nội bộ Việt Tuấn</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0a6aa8">
-<link rel="icon" type="image/png" href="/favicon.png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="/favicon.png?v=2">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI Việt Tuấn">
@@ -21,7 +21,7 @@
   <!-- Thiết lập lần đầu / Đăng nhập -->
   <section id="v-auth" class="auth hidden">
     <form id="f-auth" class="card auth-card" autocomplete="on">
-      <div class="brand"><img class="logo" src="/logo.png" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>AI nội bộ Việt Tuấn</b><small id="auth-sub">Đăng nhập để dùng</small></div></div>
+      <div class="brand"><img class="logo" src="/logo.png?v=2" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>AI nội bộ Việt Tuấn</b><small id="auth-sub">Đăng nhập để dùng</small></div></div>
       <div id="setup-fields" class="hidden">
         <label>Mã thiết lập (hiện khi cài máy chủ)<input name="code" autocomplete="off"></label>
         <label>Họ tên quản trị<input name="name" value="Nguyễn Tiến Dũng"></label>
@@ -34,14 +34,14 @@
       <p class="muted owner-note" id="owner-note">Dữ liệu trên hệ thống thuộc về Công ty TNHH Thương mại Việt Tuấn.</p>
     </form>
     <form id="f-forgot" class="card auth-card hidden" autocomplete="on">
-      <div class="brand"><img class="logo" src="/logo.png" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>Quên mật khẩu</b><small>Quản trị cao nhất: link đặt lại gửi về email. Nhân viên: quản trị được báo và gọi hỗ trợ.</small></div></div>
+      <div class="brand"><img class="logo" src="/logo.png?v=2" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>Quên mật khẩu</b><small>Quản trị cao nhất: link đặt lại gửi về email. Nhân viên: quản trị được báo và gọi hỗ trợ.</small></div></div>
       <label>Tên đăng nhập hoặc email<input name="u" autocomplete="username" required autocapitalize="none"></label>
       <button class="btn primary" type="submit" id="forgot-btn">Gửi yêu cầu</button>
       <p class="muted" id="forgot-out"></p>
       <button class="link" type="button" data-back>← Về đăng nhập</button>
     </form>
     <form id="f-reset" class="card auth-card hidden" autocomplete="on">
-      <div class="brand"><img class="logo" src="/logo.png" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>Đặt mật khẩu mới</b><small>Link dùng được một lần</small></div></div>
+      <div class="brand"><img class="logo" src="/logo.png?v=2" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>Đặt mật khẩu mới</b><small>Link dùng được một lần</small></div></div>
       <label>Mật khẩu mới (ít nhất 8 ký tự)<input name="pw" type="password" autocomplete="new-password" required minlength="8"></label>
       <label>Gõ lại mật khẩu mới<input name="pw2" type="password" autocomplete="new-password" required minlength="8"></label>
       <button class="btn primary" type="submit" id="reset-btn">Đặt mật khẩu</button>
@@ -54,7 +54,7 @@
   <section id="v-main" class="main hidden">
     <aside id="side" class="side">
       <div class="side-top">
-        <div class="brand small"><img class="logo" src="/logo.png" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>AI nội bộ</b><small>Việt Tuấn</small></div></div>
+        <div class="brand small"><img class="logo" src="/logo.png?v=2" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>AI nội bộ</b><small>Việt Tuấn</small></div></div>
         <button class="new-btn" id="btn-new"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Cuộc trò chuyện mới</span></button>
         <label class="conv-search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="conv-q" type="search" placeholder="Tìm cuộc trò chuyện…" autocomplete="off" aria-label="Tìm cuộc trò chuyện"></label>
       </div>

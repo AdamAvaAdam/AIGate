@@ -86,6 +86,10 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Logo Hương Anh mới (0.28.1)
+- Thay toàn bộ ảnh trong `public/brand/` bằng logo mới (bản vẽ vector "VIET TUAN CO., LTD / HUONG ANH / CÔNG TY TNHH THƯƠNG MẠI VIỆT TUẤN"), xuất nền trong suốt: logo 128/256, favicon 64, biểu tượng 192/512; maskable 512 và apple-touch 180 nền trắng.
+- Đường dẫn ảnh trong trang, CSS và manifest thêm `?v=2` để trình duyệt lấy ảnh mới ngay, không chờ hết hạn lưu đệm 1 ngày. App đã cài lên màn hình điện thoại có thể vẫn giữ biểu tượng cũ cho tới khi gỡ ra cài lại.
+
 ## AI đọc cả danh mục, nói thay gõ bằng Gemini, câu AI chưa trả lời được, tra mạng bản mới (0.28.0)
 
 - **AI đọc cả tài liệu gốc**: câu trả lời bằng mô hình thường nhận cả tài liệu gốc trong phạm vi người hỏi (danh mục sản phẩm, quy trình…) ở đầu lời dặn, thay vì vài đoạn tìm theo từ khóa. Khối này giữ trong bộ nhớ đệm 1 giờ của máy chủ AI (`cache_control` `ttl: 1h`, lần ghi tính 2 lần giá đọc vào, các lần đọc sau 10%). Dòng "Nguồn: Đã rà soát và duyệt ngày…" lặp lại được bỏ cho đỡ tốn. Không đưa cả khi: câu dùng mô hình kỹ (trừ khi chọn "Cả mô hình kỹ"), Tìm hiểu sâu / Phân tích kỹ, cuộc trò chuyện có file, tài liệu dài hơn `catalogMaxChars` (mặc định 170.000 ký tự), hoặc ước tính cả lời nhắn vượt 90% ngưỡng 100k token của Haiku (quá ngưỡng giá gấp 5). Số ký tự / token tự học theo số token máy chủ AI báo về (`catalog-ratio.json`). Quản trị → Kiến thức → Tài liệu gốc ghi AI đang đọc cả bao nhiêu tài liệu. Sổ chi phí ghi `cat: 1`.

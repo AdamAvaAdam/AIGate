@@ -137,7 +137,7 @@ label.chk{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 .msg.user .bubble.add{background:transparent;border:1px dashed var(--accent);border-radius:14px;font-size:14px}
 .add-tag{display:inline-block;font-size:11.5px;font-weight:600;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:1px 7px;margin-right:8px;vertical-align:1px}
 .msg.ai{position:relative;padding-left:44px}
-.ai-mark{position:absolute;left:0;top:2px;width:30px;height:30px;border-radius:50%;background:#fff url(/logo.png) center/cover no-repeat;box-shadow:0 0 0 1px var(--line);color:transparent;display:grid;place-items:center;font-size:11px;font-weight:700;letter-spacing:.02em}
+.ai-mark{position:absolute;left:0;top:2px;width:30px;height:30px;border-radius:50%;background:#fff url(/logo.png?v=2) center/cover no-repeat;box-shadow:0 0 0 1px var(--line);color:transparent;display:grid;place-items:center;font-size:11px;font-weight:700;letter-spacing:.02em}
 .msg.ai .bubble{padding:3px 0 0}
 .msg .meta{font-size:12px;color:var(--muted);margin-top:4px}
 .msg .files{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}

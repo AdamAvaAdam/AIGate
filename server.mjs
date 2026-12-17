@@ -29,7 +29,7 @@ import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QU
 import { OrderIndex, matchOrder } from './lib/order.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.28.0';
+const VERSION = '0.28.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -2204,7 +2204,7 @@ async function route(req, res) {
     return send(res, 200, JSON.stringify({
       name: `AI nội bộ ${org}`, short_name: `AI ${org}`.slice(0, 24), id: '/', start_url: '/', scope: '/', display: 'standalone',
       background_color: '#ffffff', theme_color: '#0a6aa8', lang: 'vi', description: 'Trợ lý AI nội bộ của công ty',
-      icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' }, { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
+      icons: [{ src: '/icon-192.png?v=2', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: '/icon-512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'any' }, { src: '/icon-maskable-512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
     }), { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
   }
   if (m === 'GET' && p === '/sw.js') return send(res, 200, page('sw.js'), { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
