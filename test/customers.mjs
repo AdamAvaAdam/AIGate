@@ -78,11 +78,12 @@ try {
   assert.equal(mine.list[0].log[0].text, 'hẹn thứ Sáu chốt 5 tủ');
   console.log('✓ AI ghi khách vào sổ của người hỏi (kèm nhật ký có ngày)');
 
-  // Hỏi lại về khách: thẻ khách có sẵn trong lời dặn; tra_khach trả thẻ
+  // Hỏi lại về khách: thẻ khách gửi kèm câu hỏi (0.28.0: không nằm trong lời dặn chung); tra_khach trả thẻ
   script.push([['tra_khach', { tu_khoa: 'Bình Minh' }]]);
   r = await call('/api/chat', { text: 'khách bình minh lần trước em báo giá bao nhiêu' });
   const firstReq = bodies.at(-2);
-  assert.match(sys(firstReq), /Khách được nhắc trong câu hỏi[\s\S]*Điện máy Bình Minh[\s\S]*7\.950\.000/);
+  const ref = firstReq.messages.at(-1).content.filter((x) => /^\[AIGate gửi kèm/.test(x.text || '')).map((x) => x.text).join('\n');
+  assert.match(ref, /Khách được nhắc trong câu hỏi[\s\S]*Điện máy Bình Minh[\s\S]*7\.950\.000/);
   assert.match(r.j.message.text, /RF608WI 7\.950\.000/);
   // AI sửa cùng khách bằng tên ngắn → không tạo khách mới
   script.push([['ghi_khach', { ten_khach: 'Bình Minh', thanh_toan: 'trả cuối tháng' }]]);

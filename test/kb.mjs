@@ -7,6 +7,9 @@ import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-kb-'));
+const sysText = (b) => (Array.isArray(b.system) ? b.system.map((x) => x.text).join('\n') : String(b.system));
+const lastRef = (b) => { const c = b.messages.at(-1).content; return Array.isArray(c) ? c.filter((x) => /^\[AIGate gửi kèm/.test(x.text || '')).map((x) => x.text).join('\n') : ''; };
+const seen = (b) => sysText(b) + JSON.stringify(b.messages);
 const bodies = [];
 const fake = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
@@ -57,16 +60,29 @@ try {
   console.log('✓ 👎 + đính chính → AI viết lại thành kiến thức, chờ duyệt; người đó được nhớ ngay');
   // 2) chưa duyệt thì người khác chưa thấy; duyệt phạm vi "Kho" → kho thấy, bán hàng không thấy
   await call('/api/chat', { text: 'bảo hành tủ đông sanaky mấy tháng' }, undefined, bh);
-  assert.doesNotMatch(bodies.at(-1).system, /24 tháng/);
+  assert.doesNotMatch(seen(bodies.at(-1)), /24 tháng/);
   await call('/api/admin/kb/item', { id: pend.id, text: pend.text, scope: 'Kho', status: 'da_duyet' });
   await call('/api/chat', { text: 'bảo hành tủ đông sanaky mấy tháng' }, undefined, kho);
-  assert.match(bodies.at(-1).system, /Kiến thức công ty liên quan[\s\S]*Tủ đông Sanaky được bảo hành 24 tháng/);
+  // 0.28.0: kiến thức tìm được đi kèm câu hỏi (sau điểm bộ nhớ đệm), lời dặn chung không đổi
+  assert.match(lastRef(bodies.at(-1)), /Kiến thức công ty liên quan[\s\S]*Tủ đông Sanaky được bảo hành 24 tháng/);
   await call('/api/chat', { text: 'bảo hành tủ đông sanaky mấy tháng' }, undefined, bh);
-  assert.doesNotMatch(bodies.at(-1).system, /24 tháng/);
+  assert.doesNotMatch(seen(bodies.at(-1)), /24 tháng/);
   console.log('✓ duyệt rồi mới dùng; đúng phạm vi bộ phận');
   // 3) tài liệu gốc được đưa vào + tra_kien_thuc
   await call('/api/chat', { text: 'quy trình kiểm kê cuối tháng thế nào' }, undefined, bh);
-  assert.match(bodies.at(-1).system, /Tài liệu "Quy trình kho\.txt"[\s\S]*sau 17h/);
+  { const b = bodies.at(-1);
+    // 0.28.0: cả tài liệu gốc nằm đầu lời dặn, giữ bộ nhớ đệm 1 giờ; đoạn tài liệu không lặp lại ở phần gửi kèm
+    assert.ok(Array.isArray(b.system)); assert.equal(b.system.length, 2);
+    assert.match(b.system[0].text, /TÀI LIỆU GỐC CỦA CÔNG TY[\s\S]*Tài liệu "Quy trình kho\.txt"[\s\S]*sau 17h/);
+    assert.deepEqual(b.system[0].cache_control, { type: 'ephemeral', ttl: '1h' }); assert.deepEqual(b.system[1].cache_control, { type: 'ephemeral' });
+    assert.doesNotMatch(lastRef(b), /Quy trình kho\.txt/); }
+  // tắt đưa cả tài liệu → quay về tìm đoạn liên quan, đi kèm câu hỏi; lời dặn là chữ thường như trước
+  assert.equal((await call('/api/admin/settings', { catalogFull: 'off' })).status, 200);
+  await call('/api/chat', { text: 'quy trình kiểm kê cuối tháng thế nào' }, undefined, bh);
+  assert.equal(typeof bodies.at(-1).system, 'string');
+  assert.match(lastRef(bodies.at(-1)), /Tài liệu "Quy trình kho\.txt"[\s\S]*sau 17h/);
+  assert.equal((await call('/api/admin/settings', { catalogFull: 'fast' })).status, 200);
+  console.log('✓ 0.28.0: cả tài liệu gốc trong bộ nhớ đệm 1 giờ; tắt thì về tìm đoạn');
   r = await call('/api/chat', { text: 'TRA giúp' }, undefined, bh);
   assert.match(r.j.message.text, /Quy trình kho\.txt[\s\S]*sau 17h/);
   console.log('✓ tài liệu gốc: tự đưa đoạn liên quan + công cụ tra, có nguồn');

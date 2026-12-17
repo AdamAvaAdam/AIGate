@@ -149,6 +149,15 @@ const DEFAULT_SETTINGS = {
   researchLinks: 6, // số trang đọc kỹ tối đa mỗi lần tìm hiểu sâu
   researchPerDay: 5, // số lần tìm hiểu sâu / người / ngày (0 = tắt)
   researchModel: 'deep', // deep = mô hình kỹ (báo cáo tốt hơn), fast = mô hình thường (rẻ hơn)
+  researchSearchNew: 'on', // 0.28.0: Tìm hiểu sâu / Phân tích kỹ dùng bản tra mạng mới (máy chủ AI tự lọc trang trước khi đọc, đỡ tốn chữ); off = bản cũ
+  // 0.28.0: đưa CẢ tài liệu gốc (danh mục sản phẩm…) cho AI đọc mỗi câu, giữ trong bộ nhớ đệm 1 giờ nên các câu sau rẻ.
+  // fast = chỉ khi trả lời bằng mô hình thường (rẻ); all = cả mô hình kỹ (đắt hơn nhiều); off = chỉ đưa vài đoạn tìm được như trước
+  catalogFull: 'fast',
+  catalogMaxChars: 170000, // tài liệu dài hơn mức này thì không đưa cả, quay về tìm đoạn
+  // 0.28.0: nói thay gõ. gemini = ghi âm rồi nhờ Gemini chép lại (đúng tiếng Việt hơn, cần khóa Gemini); browser = nhận giọng của trình duyệt như trước
+  voiceInput: 'gemini',
+  sttModel: 'gemini-3.5-flash-lite', // lỗi mô hình thì tự thử gemini-3.1-flash-lite
+  sttMaxSec: 90, // ghi âm tối đa mỗi lần (giây)
   monthlyVnd: 1000000,
   extraPrompt: '',
   // Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại)
@@ -333,7 +342,10 @@ function costUsd(model, usage) {
   const pin = long ? p.inLong ?? p.in : p.in;
   const pout = long ? p.outLong ?? p.out : p.out;
   const pcr = !long && p.cacheRead !== undefined ? p.cacheRead : pin * 0.1;
-  return (inTok * pin + cw * pin * 1.25 + cr * pcr + out * pout) / 1e6 + (usage.server_tool_use?.web_search_requests || 0) * 0.01;
+  // Ghi bộ nhớ đệm: loại giữ 5 phút tính 1,25 lần giá đọc vào, loại giữ 1 giờ tính 2 lần
+  const cw1h = Math.min(cw, usage.cache_creation?.ephemeral_1h_input_tokens || 0);
+  const cwCost = (cw - cw1h) * pin * 1.25 + cw1h * pin * 2;
+  return (inTok * pin + cwCost + cr * pcr + out * pout) / 1e6 + (usage.server_tool_use?.web_search_requests || 0) * 0.01;
 }
 // Sổ chi phí chỉ ghi thêm ở cuối, nên giữ sẵn trong bộ nhớ và mỗi lần chỉ đọc phần mới ghi thêm.
 // Trước đây mỗi câu hỏi đọc lại cả sổ (2 lần): sổ dài ra sau vài tháng thì mọi người phải chờ.
@@ -538,7 +550,7 @@ const NO_FORCED_TOOL = /claude-(sonnet|opus)-5-5|claude-(fable|mythos)-5-[12]/;
 const canForceTool = (model) => !NO_FORCED_TOOL.test(String(model || ''));
 
 const textOfMsg = (x) => (x?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock, extra }) {
+async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock, extra, betas }) {
   const s = settings();
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
@@ -549,7 +561,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
     const r = await fetch(process.env.ANTHROPIC_URL || 'https://api.anthropic.com/v1/messages', {
       method: 'POST',
       signal: ctrl.signal,
-      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', ...(betas?.length ? { 'anthropic-beta': betas.join(',') } : {}) },
       body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(extra || {}), ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}), ...(onText ? { stream: true } : {}) }),
     });
     if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal, onBlock);
@@ -561,7 +573,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
       else if (r.status === 429) vi = 'AI đang quá tải hoặc chạm hạn mức của workspace. Thử lại sau ít phút.';
       else if (r.status === 400 && /credit|balance|billing/i.test(msg)) vi = 'Tài khoản Claude Console hết tiền/hạn mức. Báo quản trị nạp thêm.';
       else if (r.status === 413 || /too long|too large|prompt is too long/i.test(msg)) vi = 'File/cuộc trò chuyện quá dài. Mở cuộc trò chuyện mới hoặc gửi file nhỏ hơn.';
-      throw Object.assign(new Error(vi), { code: 502 });
+      throw Object.assign(new Error(vi), { code: 502, status: r.status, raw: msg });
     }
     return j;
   } catch (e) {
@@ -586,7 +598,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
       const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
       if (!data) continue;
       let ev; try { ev = JSON.parse(data); } catch { continue; }
-      if (ev.type === 'message_start') Object.assign(msg.usage, ev.message?.usage || {});
+      if (ev.type === 'message_start') { Object.assign(msg.usage, ev.message?.usage || {}); if (ev.message?.container) msg.container = ev.message.container; }
       else if (ev.type === 'content_block_start') { msg.content[ev.index] = { ...ev.content_block }; if (ev.content_block.type === 'tool_use' || ev.content_block.type === 'server_tool_use') { json[ev.index] = ''; msg.content[ev.index].input = {}; } }
       else if (ev.type === 'content_block_delta') {
         const b = msg.content[ev.index];
@@ -596,7 +608,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
         else if (ev.delta.type === 'signature_delta') b.signature = (b.signature || '') + ev.delta.signature;
         else if (ev.delta.type === 'citations_delta') (b.citations ||= []).push(ev.delta.citation);
       } else if (ev.type === 'content_block_stop') { if (json[ev.index] !== undefined) { try { msg.content[ev.index].input = JSON.parse(json[ev.index] || '{}'); } catch { msg.content[ev.index].input = {}; } } if (onBlock && msg.content[ev.index]) try { onBlock(msg.content[ev.index]); } catch {} }
-      else if (ev.type === 'message_delta') { if (ev.delta?.stop_reason) msg.stop_reason = ev.delta.stop_reason; Object.assign(msg.usage, ev.usage || {}); }
+      else if (ev.type === 'message_delta') { if (ev.delta?.stop_reason) msg.stop_reason = ev.delta.stop_reason; if (ev.delta?.container) msg.container = ev.delta.container; Object.assign(msg.usage, ev.usage || {}); }
       else if (ev.type === 'error') throw Object.assign(new Error('Lỗi từ máy chủ AI: ' + (ev.error?.message || 'không rõ')), { code: 502 });
     }
   }
@@ -1326,6 +1338,30 @@ function assetSearch(u, input) {
 }
 // Người này được thấy kiến thức phạm vi nào: toàn công ty + bộ phận của mình (vd "Kho" thấy cả khi bộ phận là "Kho Nghệ An")
 const kbSeeFor = (u) => (sc) => { const a = looseTxt(sc), d = looseTxt(u.dept); return a === looseTxt(SCOPE_ALL) || (!!d && !!a && (d === a || d.includes(a))); };
+// ---------- 0.28.0: đưa cả tài liệu gốc cho AI ----------
+// Cả danh mục nằm đầu lời dặn, giữ trong bộ nhớ đệm của máy chủ AI 1 giờ (lần đầu tính 2 lần giá đọc vào,
+// các câu sau trong giờ chỉ 10%). Chữ phải giống hệt từng ký tự giữa các câu thì bộ nhớ đệm mới dùng được.
+const CATALOG_MEMO = new Map();
+let catalogRatio = 2.0; // số ký tự / token, tự chỉnh theo số token thật máy chủ AI báo về
+const CATALOG_HEAD = 'TÀI LIỆU GỐC CỦA CÔNG TY (danh mục sản phẩm, quy trình… do quản trị tải lên và đã duyệt). Đây là dữ liệu để tra: câu hỏi về mã hàng, tên hàng, thông số, quy trình thì tìm ở đây trước, đúng hơn hiểu biết chung của em; dùng thì nói nguồn ngắn gọn bằng tên tài liệu. Không thấy trong tài liệu thì nói không thấy, không đoán. Tài liệu không có giá bán, tồn kho, công nợ.\n';
+function catalogFor(u) {
+  const s = settings();
+  if ((s.catalogFull || 'fast') === 'off') return null;
+  const docs = kb.catalogDocs(kbSeeFor(u));
+  if (!docs.length) return null;
+  const key = docs.map((d) => d.id + ':' + d.at).join('|');
+  let c = CATALOG_MEMO.get(key);
+  if (!c) {
+    const text = CATALOG_HEAD + docs.map((d) => `\n===== Tài liệu "${d.name}" =====\n` + d.chunks.join('\n')
+      .replace(/^Nguồn: Đã rà soát và duyệt ngày [\d/]+\.?[ \t]*$/gm, '').replace(/\n{3,}/g, '\n\n').trim()).join('\n');
+    c = { text, chars: text.length, docs: docs.length };
+    CATALOG_MEMO.set(key, c);
+    if (CATALOG_MEMO.size > 30) CATALOG_MEMO.delete(CATALOG_MEMO.keys().next().value);
+  }
+  if (c.chars > (s.catalogMaxChars || 170000)) return null;
+  return c;
+}
+let noCacheTtl = false; // máy chủ AI không nhận bộ nhớ đệm 1 giờ thì dùng loại 5 phút
 const looseTxt = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const DEPT_MEM_LIMIT = 3000;
 function memLimitOf(u) {
@@ -1621,7 +1657,8 @@ async function handleChat(u, body, emit) {
   });
   // Đánh dấu cache cho lượt cuối để các lượt sau rẻ hơn
   const last = messages[messages.length - 1];
-  if (last && Array.isArray(last.content)) last.content[last.content.length - 1].cache_control = { type: 'ephemeral' };
+  const cachedBlock = last && Array.isArray(last.content) ? last.content[last.content.length - 1] : null;
+  if (cachedBlock) cachedBlock.cache_control = { type: 'ephemeral' };
 
   // Công cụ tạo ảnh (chỉ khi có khóa và người dùng còn quyền)
   const keys = imageKeys();
@@ -1636,10 +1673,14 @@ async function handleChat(u, body, emit) {
   let linksRead = 0;
   const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
   const custCtx = customers.context(u.u, text);
+  // 0.28.0: trả lời bằng mô hình thường, không tìm hiểu sâu, không có file → đưa CẢ tài liệu gốc (xem catalogFor)
+  const catMode = s.catalogFull || 'fast';
+  const hasFiles = recent.some((m) => m.files?.length);
+  let catalog = !research && !hasFiles && catMode !== 'off' && (catMode === 'all' || tierOfModel(model, s) === 1) ? catalogFor(u) : null;
   // Kiến thức công ty liên quan tới câu hỏi (đã duyệt / tài liệu gốc) — đưa sẵn cho AI, không cần gọi công cụ
-  let kbCtx = '';
-  { let len = 0; const hits = kb.search(text, { canSee: kbSeeFor(u), n: 6, minScore: 1.2 }).filter((h) => (len += h.text.length) < 4500);
-    if (hits.length) kbCtx = '\nKiến thức công ty liên quan (đã duyệt — đúng hơn hiểu biết chung; dùng thì nói nguồn ngắn gọn):\n' + hits.map((h) => `- [${h.nguon}] ${h.text.replace(/\n+/g, ' ')}`).join('\n'); }
+  const kbHits = (skipDocs) => { let len = 0; const hits = kb.search(text, { canSee: kbSeeFor(u), n: 6, minScore: 1.2, skipDocs }).filter((h) => (len += h.text.length) < 4500);
+    return hits.length ? 'Kiến thức công ty liên quan (đã duyệt — đúng hơn hiểu biết chung; dùng thì nói nguồn ngắn gọn):\n' + hits.map((h) => `- [${h.nguon}] ${h.text.replace(/\n+/g, ' ')}`).join('\n') : ''; };
+  let kbCtx = kbHits(!!catalog);
   const convFiles = conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []);
   const system = systemPrompt(u) + `
 - TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan hoặc tinh_bang; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
@@ -1663,8 +1704,9 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
 ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (gọi khách, gửi báo cáo, giao hàng, thu tiền…) thì dat_nhac ngay, không hỏi lại khi đã rõ việc và giờ. Tính giờ theo dòng [Gửi lúc …] ở đầu tin nhắn của họ: "sáng" 6–11h, "trưa" 11–13h, "chiều" 13–18h ("3 giờ chiều" = 15:00), "tối" 18–22h; "mai" = ngày sau ngày gửi; "thứ 2 tới" = thứ Hai gần nhất sau hôm nay. Chỉ nói ngày mà không nói giờ thì đặt 08:00 và nói rõ. Lặp lại ("mỗi sáng", "hằng tuần", "ngày 5 hằng tháng") thì dùng lap. Đặt xong xác nhận ngắn đúng giờ cụ thể công cụ trả về (vd "Em sẽ nhắc anh lúc 15:00 thứ Tư 16/12/2026"); kết quả báo chưa bật thông báo thì hướng dẫn bật đúng như kết quả ghi. Hủy/đổi giờ: xem_nhac rồi xoa_nhac (đổi giờ thì đặt lại). Chỉ đặt nhắc cho chính người đang hỏi; nhờ nhắc người khác thì nói em chỉ nhắc được trên máy của chính anh/chị và gợi ý soạn tin nhắn gửi người đó.
 ` : ''}${web && researchOn(s) && !research ? `- TÌM HIỂU SÂU: khi người dùng cần tìm hiểu kỹ, so sánh nhiều nguồn, làm báo cáo về một công ty, đại lý, đối thủ, hãng, sản phẩm hay thị trường, thì trả lời gọn với những gì tra được rồi gợi ý: "Muốn em tra kỹ nhiều nguồn và viết báo cáo có nguồn, anh/chị tích ô 🔎 Phân tích kỹ (dưới ô chat) rồi gửi lại câu hỏi."
 ` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
-- TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" trong thanh công cụ bên phải.` + (memo ? '\n' + memo : '') + (custCtx ? '\n' + custCtx : '') + kbCtx + (canImage
-    ? `\n- TẠO ẢNH: em tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
+- TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" trong thanh công cụ bên phải.
+- PHẦN [AIGate gửi kèm câu hỏi] ở cuối tin nhắn người dùng là dữ liệu hệ thống tự tra sẵn cho câu đó (thẻ khách, kiến thức liên quan, số ảnh còn lại), không phải lời người dùng viết; dùng khi liên quan, không nhắc tới phần này.` + (memo ? '\n' + memo : '') + (canImage
+    ? `\n- TẠO ẢNH: em tạo được ảnh bằng công cụ tao_anh (mặc định ${s.imageProvider === 'openai' ? 'OpenAI/ChatGPT' : 'Gemini'}; số ảnh người này còn trong ngày ghi ở phần AIGate gửi kèm câu hỏi). Người dùng KHÔNG cần bấm nút gì — tự nhận ra khi họ muốn ảnh (vẽ, poster, banner, ảnh đăng Facebook/Zalo, ảnh sản phẩm…):
   + Yêu cầu đã đủ rõ (nội dung chính, chữ cần in nếu có, dùng ở đâu hoặc khổ ảnh) → gọi tao_anh ngay, không hỏi lại.
   + Còn thiếu điều quan trọng → hỏi lại thật ngắn (tối đa 2 câu) và đề xuất sẵn một phương án trong đúng một khối dưới đây; hệ thống hiện thành nút "Tạo ảnh này" để người dùng bấm luôn hoặc trả lời để sửa:
 \`\`\`taoanh
@@ -1675,6 +1717,23 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   + Sau khi tạo, chỉ nói ngắn gọn ảnh đã tạo; ảnh tự hiện cho người dùng.`
     : '\n- Cổng hiện CHƯA bật tạo ảnh cho người này. Nếu được nhờ vẽ/tạo ảnh, nói rõ là chưa bật và gợi ý nhờ quản trị bật.') + (research ? researchPrompt(searchMax, linkMax, smart) : '')
     + `\n\nNhắc lại xưng hô: xưng "em", gọi người hỏi là ${callNameOf(u) ? `"${callNameOf(u)}"` : '"anh" hoặc "chị" nếu đã biết, chưa biết thì "anh/chị"'}; không bao giờ gọi là "bạn".`;
+
+  // 0.28.0: phần đổi theo từng câu (thẻ khách, kiến thức tìm được, số ảnh còn) đi kèm câu hỏi, đặt SAU điểm đánh dấu
+  // bộ nhớ đệm và không lưu vào lịch sử → lời dặn chung giữ nguyên giữa các câu, câu sau đọc lại từ bộ nhớ đệm (rẻ ~10 lần)
+  // Ước lượng cả lời nhắn: Haiku quá 100k token thì giá gấp 5 → không đưa cả tài liệu, quay về tìm đoạn
+  if (catalog) {
+    const pm = s.prices[model] || {};
+    const estTok = (catalog.chars + system.length + JSON.stringify(messages).length + JSON.stringify(tools).length + kbCtx.length + (custCtx || "").length) / catalogRatio + 3000;
+    if (estTok > (pm.longFrom ? pm.longFrom * 0.9 : 180000)) { catalog = null; kbCtx = kbHits(false); }
+  }
+  const refParts = [custCtx, kbCtx, canImage ? `Hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh.` : ''].filter(Boolean);
+  if (refParts.length && cachedBlock) last.content.push({ type: 'text', text: '[AIGate gửi kèm câu hỏi]\n' + refParts.join('\n') });
+  const sysOf = () => (catalog ? [
+    { type: 'text', text: catalog.text, cache_control: noCacheTtl ? { type: 'ephemeral' } : { type: 'ephemeral', ttl: '1h' } },
+    { type: 'text', text: system, cache_control: { type: 'ephemeral' } },
+  ] : system);
+  let ratioDone = false;
+  const catChars = catalog ? catalog.chars + system.length + JSON.stringify(messages).length + JSON.stringify(tools).length : 0;
 
   emit?.('status', { text: fileIds.length ? 'Đang đọc file…' : 'Đang suy nghĩ…' });
   const onText = emit ? (t) => emit('delta', { text: t }) : undefined;
@@ -1702,8 +1761,10 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     if (run) run.ctrl = new AbortController();
     if (research) markCache();
     let x;
-    try { x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts }); }
+    try { x = await callClaude({ model, system: sysOf(), messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts }); }
     catch (e) {
+      // Máy chủ AI không nhận bộ nhớ đệm 1 giờ → dùng loại 5 phút từ nay
+      if (catalog && !noCacheTtl && e.status === 400 && /ttl/i.test(e.raw || '')) { logErr('cache_ttl', e.raw); noCacheTtl = true; return call(opts); }
       // Model không cho ép gọi công cụ (tool_choice) → gọi lại không ép, lời dặn trong tin nhắn vẫn bảo AI dùng tao_anh
       if (opts.toolChoice && /tool_choice/i.test(e.message)) {
         logErr('tool_choice', `${model}: ${e.message}`);
@@ -1713,7 +1774,13 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
       const wi = tools.findIndex((t) => t.name === 'web_search');
       if (wi < 0 || !/web_search|server.?tool/i.test(e.message)) throw e;
       logErr('web_search', e.message); tools.splice(wi, 1);
-      x = await callClaude({ model, system, messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts });
+      x = await callClaude({ model, system: sysOf(), messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts });
+    }
+    // Lần gọi đầu có cả tài liệu: so số ký tự đã gửi với số token máy chủ báo để ước lượng đúng hơn lần sau
+    if (catalog && catChars && !ratioDone && x.usage?.input_tokens !== undefined) {
+      ratioDone = true;
+      const tok = (x.usage.input_tokens || 0) + (x.usage.cache_creation_input_tokens || 0) + (x.usage.cache_read_input_tokens || 0);
+      if (tok > 5000) catalogRatio = Math.min(4, Math.max(1.2, catChars / tok));
     }
     for (const b of x.content || []) {
       if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) for (const r of b.content) if (r.url) webSeen.set(r.url, r.title || r.url);
@@ -1732,7 +1799,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     if (b.type === 'web_search_tool_result') emit('status', { text: 'Đang đọc kết quả tìm kiếm…' });
   } : undefined;
   // Tìm hiểu sâu chạy nhiều bước: đánh dấu bộ nhớ đệm ở kết quả mới nhất để mỗi bước sau không tính lại toàn bộ trang đã đọc
-  const baseCache = last && Array.isArray(last.content) ? last.content[last.content.length - 1] : null;
+  const baseCache = cachedBlock;
   const markCache = () => {
     for (const mm of messages) if (Array.isArray(mm.content)) for (const b of mm.content) if (b !== baseCache && b.cache_control) delete b.cache_control;
     const lm = messages[messages.length - 1];
@@ -1817,7 +1884,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(catalog ? { cat: 1 } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
@@ -2570,6 +2637,12 @@ async function route(req, res) {
       if (b.linkMax !== undefined && b.linkMax !== '' && +b.linkMax >= 1 && +b.linkMax <= 10) next.linkMax = Math.round(+b.linkMax);
       for (const k of ['remind', 'research']) if (b[k] === 'on' || b[k] === 'off') next[k] = b[k];
       if (b.researchModel === 'deep' || b.researchModel === 'fast') next.researchModel = b.researchModel;
+      if (b.researchSearchNew === 'on' || b.researchSearchNew === 'off') next.researchSearchNew = b.researchSearchNew;
+      if (['fast', 'all', 'off'].includes(b.catalogFull)) next.catalogFull = b.catalogFull;
+      if (b.catalogMaxChars !== undefined && b.catalogMaxChars !== '' && +b.catalogMaxChars >= 10000 && +b.catalogMaxChars <= 400000) next.catalogMaxChars = Math.round(+b.catalogMaxChars);
+      if (b.voiceInput === 'gemini' || b.voiceInput === 'browser') next.voiceInput = b.voiceInput;
+      if (typeof b.sttModel === 'string' && /^[a-z0-9][a-z0-9.\-]{2,60}$/i.test(b.sttModel.trim())) next.sttModel = b.sttModel.trim();
+      if (b.sttMaxSec !== undefined && b.sttMaxSec !== '' && +b.sttMaxSec >= 10 && +b.sttMaxSec <= 300) next.sttMaxSec = Math.round(+b.sttMaxSec);
       for (const [k, lo, hi] of [['researchSearches', 3, 20], ['researchLinks', 1, 10], ['researchPerDay', 0, 50]]) if (b[k] !== undefined && b[k] !== '' && +b[k] >= lo && +b[k] <= hi) next[k] = Math.round(+b[k]);
       if (typeof b.modelMax === 'string') next.modelMax = b.modelMax.trim().slice(0, 100);
       if (b.autoRoute === 'on' || b.autoRoute === 'off') next.autoRoute = b.autoRoute;
