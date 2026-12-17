@@ -1361,7 +1361,17 @@ function catalogFor(u) {
   if (c.chars > (s.catalogMaxChars || 170000)) return null;
   return c;
 }
-let noCacheTtl = false; // máy chủ AI không nhận bộ nhớ đệm 1 giờ thì dùng loại 5 phút
+let noCacheTtl = false;
+// 0.28.0: Tìm hiểu sâu / Phân tích kỹ dùng bản tra mạng mới: máy chủ AI tự viết đoạn mã lọc kết quả tìm kiếm trước khi
+// đọc (không tính thêm tiền chạy mã), chỉ phần liên quan vào lời nhắn nên đỡ tốn chữ và đúng hơn. Hỏi thường và tra thông số
+// mã hàng vẫn dùng bản cũ (1–3 lượt tìm, lọc không đáng). Mô hình nào không nhận bản mới thì nhớ lại và dùng bản cũ.
+const WEB_NEW = 'web_search_20260318';
+const webNewRefused = new Set();
+function webSearchTool(model, research, max) {
+  const s = settings();
+  if (research && s.researchSearchNew !== 'off' && !webNewRefused.has(model)) return { type: WEB_NEW, name: 'web_search', max_uses: max, response_inclusion: 'excluded' };
+  return { type: 'web_search_20250305', name: 'web_search', max_uses: max };
+} // máy chủ AI không nhận bộ nhớ đệm 1 giờ thì dùng loại 5 phút
 const looseTxt = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const DEPT_MEM_LIMIT = 3000;
 function memLimitOf(u) {
@@ -1669,7 +1679,7 @@ async function handleChat(u, body, emit) {
   const linkMax = research ? (s.researchLinks || 6) : (s.linkMax || 3);
   const searchMax = research ? (s.researchSearches || 8) : (s.webSearchMax || 3);
   const remindTools = remindOn() ? REMIND_TOOLS : [];
-  const tools = [...dataTools(u), ...remindTools, ...(linkOn ? [LINK_TOOL] : []), ...(canImage ? [imageTool(providers)] : []), ...(web ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: searchMax }] : [])];
+  const tools = [...dataTools(u), ...remindTools, ...(linkOn ? [LINK_TOOL] : []), ...(canImage ? [imageTool(providers)] : []), ...(web ? [webSearchTool(model, research, searchMax)] : [])];
   let linksRead = 0;
   const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
   const custCtx = customers.context(u.u, text);
@@ -1756,10 +1766,13 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     lastM.content.push({ type: 'text', text: '[Người dùng BỔ SUNG trong lúc em đang làm — ưu tiên thông tin này; nếu mâu thuẫn với yêu cầu ban đầu thì làm theo phần bổ sung. Trả lời một lần, đầy đủ, như thể đã biết từ đầu.]\n' + adds.join('\n') });
     emit?.('reset', {}); emit?.('status', { text: 'Đã nhận bổ sung, đang làm lại…' });
   };
+  let container = null;
   const call = async (opts) => {
     if (run?.adds.length) applyAdds();
     if (run) run.ctrl = new AbortController();
     if (research) markCache();
+    // Bản tra mạng mới chạy mã trong một "hộp" của máy chủ AI: các lượt gọi sau trong cùng câu hỏi phải gửi lại mã hộp
+    if (container && !opts.extra) opts = { ...opts, extra: { container } };
     let x;
     try { x = await callClaude({ model, system: sysOf(), messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts }); }
     catch (e) {
@@ -1769,6 +1782,13 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
       if (opts.toolChoice && /tool_choice/i.test(e.message)) {
         logErr('tool_choice', `${model}: ${e.message}`);
         return call({ ...opts, toolChoice: undefined });
+      }
+      // Bản tra mạng mới bị từ chối (mô hình chưa hỗ trợ lọc bằng mã…) → dùng bản cũ, nhớ cho các câu sau
+      const wn = tools.findIndex((t) => t.type === WEB_NEW);
+      if (wn >= 0 && e.status === 400 && /allowed_callers|programmatic|code_execution|web_search_2026|response_inclusion|not supported|does not support/i.test(e.raw || '')) {
+        logErr('web_search_new', `${model}: ${e.raw}`); webNewRefused.add(model);
+        tools[wn] = { type: 'web_search_20250305', name: 'web_search', max_uses: tools[wn].max_uses };
+        delete opts.extra; return call(opts);
       }
       // Tra mạng bị từ chối (vùng, model, tài khoản) → bỏ công cụ tra mạng và trả lời tiếp, không làm hỏng câu hỏi
       const wi = tools.findIndex((t) => t.name === 'web_search');
@@ -1787,6 +1807,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
       if (b.type === 'text') for (const c of b.citations || []) if (c.url) webCited.set(c.url, c.title || c.url);
     }
     if (run) run.ctrl = null;
+    if (x.container?.id) container = x.container.id;
     totalUsd += costUsd(model, x.usage || {});
     for (const k of Object.keys(usageSum)) usageSum[k] += x.usage?.[k] || 0;
     webSearches += x.usage?.server_tool_use?.web_search_requests || 0;
@@ -1797,6 +1818,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   const onBlock = emit ? (b) => {
     if (b.type === 'server_tool_use' && b.name === 'web_search') { searchShown++; emit('status', { text: `${research ? `Tìm hiểu sâu (lượt ${searchShown}/${searchMax}): đang tìm` : 'Đang tìm trên mạng'}: “${String(b.input?.query || '').slice(0, 80)}”…` }); }
     if (b.type === 'web_search_tool_result') emit('status', { text: 'Đang đọc kết quả tìm kiếm…' });
+    if (b.type === 'server_tool_use' && /code_execution/.test(b.name || '')) emit('status', { text: 'Đang lọc kết quả tìm kiếm…' });
   } : undefined;
   // Tìm hiểu sâu chạy nhiều bước: đánh dấu bộ nhớ đệm ở kết quả mới nhất để mỗi bước sau không tính lại toàn bộ trang đã đọc
   const baseCache = cachedBlock;
