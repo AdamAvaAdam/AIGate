@@ -406,7 +406,15 @@ dialog.as-dlg .card{width:min(760px,calc(100vw - 16px));max-height:90vh;overflow
 .roles-help td:first-child{white-space:nowrap;font-weight:600}
 .link.danger{color:#c0392b}
 .mg-wrap{margin-top:4px}.mg-wrap.chg{background:#fff6cf;border-radius:4px}.mg-wrap .link{font-size:12px}
-#dlg-manages{max-width:420px}#mg-list{display:grid;gap:6px;margin:10px 0}#mg-list .chk{display:flex;gap:8px;align-items:center}
+/* Hộp chọn phòng trưởng phòng được xem thêm (0.28.2: có nền, ô tick cạnh tên phòng) */
+dialog.mg-dlg{max-width:calc(100vw - 16px)}
+dialog.mg-dlg .card{width:min(440px,calc(100vw - 16px));max-height:85vh;overflow:auto;text-align:left}
+dialog.mg-dlg .muted{margin:0;font-size:13.5px}
+#mg-list{display:grid;gap:2px;margin:2px 0}
+#mg-list label.chk{display:flex;flex-direction:row;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;color:var(--ink);font-size:14.5px;cursor:pointer}
+#mg-list label.chk:hover{background:var(--hover)}
+#mg-list input[type=checkbox]{width:18px;height:18px;margin:0;flex:0 0 auto}
+.mg-actions{justify-content:flex-end;gap:8px}
 /* Nhắc việc (0.22.0) */
 .rm-due{margin:12px 20px 0;border:1px solid color-mix(in srgb,var(--accent,#0a6aa8) 55%,var(--line));background:color-mix(in srgb,var(--accent,#0a6aa8) 12%,var(--panel));border-radius:12px;padding:10px 14px;font-size:14px}
 .rm-due ul{margin:4px 0 8px;padding-left:18px}

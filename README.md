@@ -86,6 +86,9 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Sửa hộp "Xem thêm phòng khác" của trưởng phòng (0.28.2)
+- Quản trị → Người dùng → "Xem thêm phòng khác…": hộp chọn phòng trước đây không có nền, chữ và ô tick đè lên bảng, ô tick nằm lệch trên tên phòng. Nay hộp có nền như các hộp khác, mỗi phòng một dòng với ô tick ngay cạnh tên, bấm cả dòng để tick, dài thì cuộn trong hộp, vừa màn hình điện thoại.
+
 ## Logo Hương Anh mới (0.28.1)
 - Thay toàn bộ ảnh trong `public/brand/` bằng logo mới (bản vẽ vector "VIET TUAN CO., LTD / HUONG ANH / CÔNG TY TNHH THƯƠNG MẠI VIỆT TUẤN"), xuất nền trong suốt: logo 128/256, favicon 64, biểu tượng 192/512; maskable 512 và apple-touch 180 nền trắng.
 - Đường dẫn ảnh trong trang, CSS và manifest thêm `?v=2` để trình duyệt lấy ảnh mới ngay, không chờ hết hạn lưu đệm 1 ngày. App đã cài lên màn hình điện thoại có thể vẫn giữ biểu tượng cũ cho tới khi gỡ ra cài lại.
