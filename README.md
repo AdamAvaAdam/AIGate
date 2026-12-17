@@ -86,6 +86,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Kiểm kê tài sản: nhân viên tự khai (0.29.0)
+- **Mở đợt**: Tài sản → 📝 Kiểm kê… → đặt tên đợt, hạn nộp, lời nhắn, chọn tất cả tài khoản đang dùng hoặc chọn từng người. Mỗi lúc chỉ mở một đợt; thêm người, bỏ người chọn nhầm, nhắc người chưa nộp (gửi thông báo lên điện thoại ai đã bật), xuất Excel cả đợt, đóng đợt (người chưa nộp ghi "Không nộp").
+- **Nhân viên khai** (dùng được trên điện thoại): phần I là máy sổ đang ghi họ giữ — chọn Còn giữ (kèm tình trạng) hoặc Không còn giữ (bắt buộc ghi lý do); phần II là tài sản khác họ đang giữ mà sổ chưa có: loại, tên, hãng, model, serial/IMEI, tình trạng, phụ kiện, ghi chú, một ảnh mỗi dòng (ảnh thu nhỏ trên máy, ≤1,5 MB, lưu `assets/kk-photos/`). Ai không giữ gì thì tích "Tôi không giữ tài sản nào". Lưu nháp được; nộp phải tích đồng ý lời cam kết tài sản hiện hành (ghi số bản, giờ, IP, trình duyệt). Đã nộp vẫn rút về sửa được tới khi duyệt.
+- **Quản trị duyệt**: mỗi dòng tự khai có gợi ý trùng serial/IMEI với máy có sẵn; gộp vào mã có sẵn hoặc để cấp mã mới (VT-<loại>-nnnn); sửa chữ hoặc loại dòng (cần lý do) thì nhân viên phải xác nhận lại bản sửa rồi mới ghi sổ, chỉ gộp mã thì ghi sổ luôn; trả lại để sửa kèm lý do. Duyệt xong: máy mới ghi người đó đang giữ (tình trạng Hỏng nếu khai hỏng), máy có sẵn ghi "kiểm kê gần nhất"; máy bị báo không còn giữ không tự đổi sổ mà hiện ở mục "Máy bị báo không còn giữ" để quản trị thu hồi / chuyển / sửa tình trạng rồi bấm Đã xử lý.
+- **Biên bản in** `/api/assets/kk?id=KK-…`: từng người, phần I/II, phần quản trị sửa, lời cam kết đã đồng ý, giờ nộp và giờ duyệt. AI tra tài sản (`kiem_ke_can_lam`) biết ai còn phải khai.
+- Kiểm thử: `node test/kiemke.mjs`.
+
 ## Sửa hộp "Xem thêm phòng khác" của trưởng phòng (0.28.2)
 - Quản trị → Người dùng → "Xem thêm phòng khác…": hộp chọn phòng trước đây không có nền, chữ và ô tick đè lên bảng, ô tick nằm lệch trên tên phòng. Nay hộp có nền như các hộp khác, mỗi phòng một dòng với ô tick ngay cạnh tên, bấm cả dòng để tick, dài thì cuộn trong hộp, vừa màn hình điện thoại.
 

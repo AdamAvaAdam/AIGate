@@ -183,6 +183,7 @@ function enterMain() {
   loadUsage();
   const ts = takeDeepLink(); // quét tem QR trên máy → mở thẳng máy đó
   if (ts) openAssets(ts);
+  else if (new URLSearchParams(location.search).has('taisan')) { history.replaceState(null, '', '/'); openAssets(); } // bấm thông báo kiểm kê / biên bản
 }
 
 function renderUsage(u) {
@@ -218,7 +219,8 @@ function renderAssetTodo(t) {
   const n = (t.mine || 0) + (t.admin || 0);
   $('#as-badge').hidden = !n; $('#as-badge').textContent = n; updateDot();
   $('#as-pend').hidden = !t.mine;
-  $('#as-pend').innerHTML = t.mine ? `📋 Anh/chị có <b>${t.mine} biên bản tài sản</b> chờ xác nhận — <u>bấm để xem và xác nhận</u>` : '';
+  const ho = (t.mine || 0) - (t.kk || 0);
+  $('#as-pend').innerHTML = t.mine ? `📋 Anh/chị ${[t.kk ? `cần <b>kê khai kiểm kê tài sản</b>` : '', ho > 0 ? `có <b>${ho} biên bản tài sản</b> chờ xác nhận` : ''].filter(Boolean).join(' và ')} — <u>bấm để xem</u>` : '';
 }
 
 async function loadConvs() {
@@ -1479,10 +1481,12 @@ async function loadAssets() {
   keep($('#as-fdept'), '<option value="">Mọi bộ phận</option>' + depts.map((d) => `<option>${esc(d)}</option>`).join(''));
   $('#as-filters').hidden = !(c.all || c.dept);
   renderMine();
+  renderKk();
   $('#as-alerts').hidden = !AS.alerts.length;
   $('#as-alerts').innerHTML = AS.alerts.map((h) => `<div class="as-al"><span><b>${esc(h.id)}</b> bị <b>${esc(h.user.name)}</b> báo không đúng: “${esc(h.reject.reason)}”. Máy đã trở về như trước; sửa lại rồi lập biên bản mới.</span><button class="btn" data-seen="${esc(h.id)}">Đã xem</button></div>`).join('');
   renderRequests();
-  renderAssetTodo({ mine: AS.mine.length, admin: AS.caps.edit ? AS.alerts.length + AS.orphans.length + AS.requests.filter((r) => r.state === 'cho_duyet').length : 0 });
+  const kkTodo = AS.kk.mine.filter((c) => ['chua_khai', 'nhap', 'tra_lai', 'cho_xac_nhan'].includes(c.state)).length;
+  renderAssetTodo({ kk: kkTodo, mine: AS.mine.length + kkTodo, admin: (AS.caps.edit ? (AS.kk.list || []).concat(AS.kk.review || []).filter((c) => c.state === 'cho_duyet').length + (AS.kk.missing || []).length : 0) + (AS.caps.edit ? AS.alerts.length + AS.orphans.length + AS.requests.filter((r) => r.state === 'cho_duyet').length : 0) });
   $('#as-orphans').hidden = !AS.orphans.length;
   if (AS.orphans.length) {
     const by = {}; for (const o of AS.orphans) (by[o.holderName] ||= []).push(o.id);
@@ -1653,6 +1657,9 @@ async function openAsset(id) {
   if (!isNew) {
     const hos = r.handovers || [];
     $('#fa-more').innerHTML = (hos.length ? `<h3>Biên bản</h3><ul class="as-hist">${hos.map((h) => `<li><a href="/api/assets/bb?id=${encodeURIComponent(h.id)}" target="_blank">${esc(h.id)}</a> · ${viDay(h.day)} · ${h.kind === 'giao' ? 'giao cho' : 'thu hồi từ'} ${esc(h.user.name)}</li>`).join('')}</ul>` : '') +
+      (x.photo ? `<p><a href="/api/assets/count/photo?f=${encodeURIComponent(x.photo)}" target="_blank"><img class="kk-ph" src="/api/assets/count/photo?f=${encodeURIComponent(x.photo)}" alt="Ảnh tài sản"></a></p>` : '') +
+      (x.countMissing ? `<p class="as-wait">⚠ Kiểm kê ${esc(x.countMissing.kk)}: người giữ báo không còn giữ máy này (“${esc(x.countMissing.note)}”).</p>` : '') +
+      (x.lastCount ? `<p class="muted">Kiểm kê gần nhất: <a href="/api/assets/kk?id=${encodeURIComponent(x.lastCount.kk)}" target="_blank">${esc(x.lastCount.kk)}</a>, ${new Date(x.lastCount.at).toLocaleDateString('vi-VN')}</p>` : '') +
       (x.history?.length ? `<h3>Lịch sử</h3><ul class="as-hist">${[...x.history].reverse().map((h) => `<li><span class="muted">${new Date(h.at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</span> ${esc(h.text)} <span class="muted">— ${esc(h.byName || '')}</span></li>`).join('')}</ul>` : '');
   }
   $('#dlg-asset').showModal();
@@ -1819,6 +1826,314 @@ $('#f-pledge').addEventListener('submit', async (e) => {
     toast(r.pledge.v === AS.pledge.v ? 'Lời cam kết không đổi' : `Đã lưu lời cam kết bản số ${r.pledge.v}`);
     $('#dlg-pledge').close(); loadAssets();
   } catch (err) { $('#pl-err').textContent = err.message; $('#pl-ok').disabled = false; }
+});
+
+// ---------- Kiểm kê tài sản: nhân viên tự khai, quản trị duyệt ----------
+const KK_TONE = { chua_khai: '', nhap: 'mid', cho_duyet: 'mid', tra_lai: 'bad', cho_xac_nhan: 'mid', da_duyet: 'ok', khong_nop: 'bad', huy: 'off' };
+const kkTag = (s) => `<span class="st ${KK_TONE[s] || ''}">${esc(AS.kk.states[s] || s)}</span>`;
+const kkTime = (ms) => new Date(ms).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+const kkPrint = (id, t = '🖨 Bản in') => `<a href="/api/assets/kk?id=${encodeURIComponent(id)}" target="_blank">${t}</a>`;
+const kkCondOpts = (v) => Object.entries(AS.kk.conds).map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('');
+let kkFilter = '';
+function renderKk() {
+  const k = AS.kk, r = k.open;
+  const dl = r?.deadline ? ` · hạn nộp <b>${viDay(r.deadline)}</b>` : '';
+  $('#as-kk').innerHTML = k.mine.map((c) => {
+    const open = ['chua_khai', 'nhap', 'tra_lai'].includes(c.state);
+    if (open) return `<div class="as-mine card kk-mine" data-kk="${esc(c.id)}">
+      <h2>📝 Kiểm kê tài sản${r ? ': ' + esc(r.name) : ''}</h2>
+      <p>Công ty đang kiểm kê để biết ai đang giữ tài sản gì. Anh/chị kê khai <b>mọi tài sản của công ty đang giữ</b>: laptop, điện thoại, máy tính bảng, sim, máy in, dụng cụ, đồ nghề… rồi bấm nộp${dl}.</p>
+      ${r?.note ? `<p class="as-wait">Lời nhắn: ${esc(r.note)}</p>` : ''}
+      ${c.state === 'tra_lai' ? `<p class="as-wait">↩ Quản trị trả lại để sửa: “${esc(c.returned?.reason || '')}”</p>` : ''}
+      ${c.held.length ? `<p class="muted">Sổ đang ghi anh/chị giữ ${c.held.length} máy — anh/chị kiểm tra lại từng máy trong biên bản.</p>` : ''}
+      <div class="row"><button class="btn primary" type="button" data-kko="${esc(c.id)}">${c.state === 'chua_khai' ? 'Khai ngay' : c.state === 'nhap' ? 'Tiếp tục khai' : 'Sửa và nộp lại'}</button><span class="muted">Số ${esc(c.id)}</span></div>
+    </div>`;
+    if (c.state === 'cho_duyet') return `<div class="tab card kk-done"><p>✓ Anh/chị đã nộp biên bản kiểm kê <b>${esc(c.id)}</b> lúc ${kkTime(c.submitAt)} — chờ quản trị duyệt. ${kkPrint(c.id, 'Xem bản in')} · <button class="link" type="button" data-kko="${esc(c.id)}">Sửa lại</button></p></div>`;
+    if (c.state === 'cho_xac_nhan') return `<div class="as-mine card kk-mine" data-kk="${esc(c.id)}">
+      <h2>📝 Quản trị đã sửa biên bản kiểm kê ${esc(c.id)}, anh/chị xem và xác nhận lại</h2>
+      <ul class="as-hist">${(c.review?.changes || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <p class="muted">${kkPrint(c.id, 'Xem toàn bộ bản in')} · Không đúng thì bấm "Sửa lại" để sửa và nộp lại.</p>
+      <div class="as-pledge"><div class="as-pledge-text">${esc(AS.pledge.text).replace(/\n/g, '<br>')}</div><label class="as-agree"><input type="checkbox" data-kkagree> Tôi đã đọc và đồng ý lời cam kết trên cho các tài sản trong biên bản</label></div>
+      <div class="row"><button class="btn primary" type="button" data-kkc="${esc(c.id)}" disabled>✓ Tôi đồng ý bản đã sửa</button><button class="btn" type="button" data-kko="${esc(c.id)}">Sửa lại…</button></div>
+    </div>`;
+    if (c.state === 'da_duyet') return `<div class="tab card kk-done"><p>✓ Biên bản kiểm kê <b>${esc(c.id)}</b> đã được duyệt và ghi sổ. ${kkPrint(c.id, 'Xem bản in')}</p></div>`;
+    return '';
+  }).join('') + (k.last ? `<p class="muted kk-last">✓ Lần kiểm kê gần nhất: ${kkPrint(k.last.id, esc(k.last.id))}, duyệt lúc ${kkTime(k.last.approveAt)}.</p>` : '');
+  renderKkAdmin();
+}
+function renderKkAdmin() {
+  const k = AS.kk, box = $('#as-kk-admin');
+  box.hidden = !AS.caps.edit || (!k.round && !k.missing?.length && !k.review?.length);
+  if (box.hidden) return;
+  const r = k.round, L = k.list || [];
+  const cnt = (f) => L.filter(f).length;
+  const live = L.filter((c) => c.state !== 'huy');
+  const nNop = cnt((c) => ['cho_duyet', 'cho_xac_nhan', 'da_duyet'].includes(c.state)), nDuyet = cnt((c) => c.state === 'da_duyet'), nCho = cnt((c) => c.state === 'cho_duyet');
+  const nChua = cnt((c) => ['chua_khai', 'nhap', 'tra_lai', 'khong_nop'].includes(c.state));
+  const F = { '': 'Tất cả', chua: `Chưa nộp (${nChua})`, duyet: `Chờ duyệt (${nCho})`, xong: `Đã duyệt (${nDuyet})` };
+  const pass = (c) => !kkFilter || (kkFilter === 'chua' ? ['chua_khai', 'nhap', 'tra_lai', 'khong_nop'].includes(c.state) : kkFilter === 'duyet' ? ['cho_duyet', 'cho_xac_nhan'].includes(c.state) : c.state === 'da_duyet');
+  const pct = live.length ? Math.round((nNop / live.length) * 100) : 0;
+  const rows = live.filter(pass).sort((a, b) => (a.state === 'cho_duyet' ? 0 : 1) - (b.state === 'cho_duyet' ? 0 : 1) || a.user.name.localeCompare(b.user.name, 'vi')).map((c) => `<div class="kk-row">
+      <div class="kk-who"><b>${esc(c.user.name)}</b>${c.user.dept ? ` <span class="muted">· ${esc(c.user.dept)}</span>` : ''}${c.locked ? ' <span class="st off">TK đã khóa</span>' : ''}<br>${kkTag(c.state)} <small class="muted">${c.submitAt ? `nộp ${kkTime(c.submitAt)} · ` : c.state === 'nhap' ? `lưu nháp ${kkTime(c.updated)} · ` : ''}${c.submitAt ? `${c.held} máy trong sổ, ${c.lines} khai thêm${c.missing ? `, <b class="w-bad">${c.missing} báo không còn giữ</b>` : ''}${c.none ? ', không giữ gì' : ''}` : esc(c.id)}</small></div>
+      <div class="row kk-act">${c.state === 'cho_duyet' ? `<button class="btn primary" type="button" data-kkr="${esc(c.id)}">Xem & duyệt</button>` : c.submitAt ? `<button class="btn" type="button" data-kkr="${esc(c.id)}">Xem</button>` : ''}${kkPrint(c.id, '🖨')}${r?.state === 'mo' && ['chua_khai', 'nhap', 'tra_lai'].includes(c.state) ? `<button class="link" type="button" data-kkx="${esc(c.id)}">Bỏ khỏi đợt</button>` : ''}</div>
+    </div>`).join('');
+  box.innerHTML = (r ? `<div class="kk-head"><h2>📝 ${esc(r.name)}</h2>${r.state === 'mo' ? '<span class="st ok">Đang mở</span>' : '<span class="st off">Đã đóng</span>'}</div>
+    <p class="muted">Mở ${kkTime(r.at)}${r.deadline ? ` · hạn nộp ${viDay(r.deadline)}` : ''}${r.closed ? ` · đóng ${kkTime(r.closed.at)}` : ''} · ${esc(r.id)}</p>
+    <div class="kk-prog"><i style="width:${pct}%"></i></div>
+    <p><b>Đã nộp ${nNop}/${live.length}</b> · đã duyệt ${nDuyet} · chờ duyệt ${nCho} · chưa nộp ${nChua}</p>
+    <div class="row kk-chips">${Object.entries(F).map(([v, t]) => `<button class="chipf${kkFilter === v ? ' on' : ''}" type="button" data-kkf="${v}">${t}</button>`).join('')}</div>
+    <div class="kk-list">${rows || '<p class="muted">Không có ai trong mục này.</p>'}</div>
+    <div class="row kk-tools">${r.state === 'mo' ? `<button class="btn" type="button" id="kk-remind">🔔 Nhắc người chưa nộp</button><button class="btn" type="button" id="kk-add">＋ Thêm người</button>` : ''}<a class="btn" href="/api/assets/count/export?round=${encodeURIComponent(r.id)}" download>Xuất Excel</a>${r.state === 'mo' ? `<button class="btn" type="button" id="kk-close">Đóng đợt</button>` : `<button class="btn" type="button" id="kk-new">Mở đợt mới</button>`}</div>` : '')
+    + (k.review?.length ? `<h3>Biên bản đợt trước còn chờ duyệt</h3>${k.review.map((c) => `<div class="kk-row"><div class="kk-who"><b>${esc(c.user.name)}</b> · ${esc(c.id)}</div><div class="row kk-act"><button class="btn primary" type="button" data-kkr="${esc(c.id)}">Xem & duyệt</button></div></div>`).join('')}` : '')
+    + (k.missing?.length ? `<h3>Máy bị báo "không còn giữ" khi kiểm kê</h3><p class="muted">Sổ vẫn ghi người đó giữ. Anh thu hồi, chuyển máy hoặc sửa tình trạng (vd Thất lạc) rồi bấm "Đã xử lý".</p>${k.missing.map((x) => `<div class="kk-row"><div class="kk-who"><a href="#" data-open="${esc(x.id)}"><b>${esc(x.id)}</b></a> ${esc(x.name)} · sổ ghi <b>${esc(x.holderName)}</b><br><small class="muted">“${esc(x.note)}” (${esc(x.kk)})</small></div><div class="row kk-act"><button class="btn" type="button" data-kkm="${esc(x.id)}">Đã xử lý</button></div></div>`).join('')}` : '');
+}
+$('#as-kk').addEventListener('change', (e) => {
+  if (!e.target.matches('[data-kkagree]')) return;
+  $('[data-kkc]', e.target.closest('.kk-mine')).disabled = !e.target.checked;
+});
+$('#as-kk').addEventListener('click', async (e) => {
+  const o = e.target.closest('[data-kko]'); if (o) return openKk(o.dataset.kko, false);
+  const c = e.target.closest('[data-kkc]'); if (!c) return;
+  if (!confirm('Đồng ý bản quản trị đã sửa? Các tài sản trong biên bản sẽ được ghi sổ là anh/chị đang giữ và chịu trách nhiệm.')) return;
+  c.disabled = true;
+  try { await api('/api/assets/count/confirm', { body: { id: c.dataset.kkc, pledge: AS.pledge.v } }); toast('Đã xác nhận. Biên bản kiểm kê đã ghi sổ.'); await loadAssets(); loadUsage(); } catch (err) { toast(err.message); c.disabled = false; }
+});
+$('#as-kk-admin').addEventListener('click', async (e) => {
+  const t = e.target;
+  const a = t.closest('[data-open]'); if (a) { e.preventDefault(); return openAsset(a.dataset.open); }
+  const f = t.closest('[data-kkf]'); if (f) { kkFilter = f.dataset.kkf; return renderKkAdmin(); }
+  const r = t.closest('[data-kkr]'); if (r) return openKk(r.dataset.kkr, true);
+  const x = t.closest('[data-kkx]');
+  if (x) { if (!confirm('Bỏ người này khỏi đợt kiểm kê? (dùng khi chọn nhầm hoặc người không giữ gì)')) return; try { await api('/api/assets/count/remove', { body: { id: x.dataset.kkx } }); loadAssets(); } catch (err) { toast(err.message); } return; }
+  const m = t.closest('[data-kkm]');
+  if (m) { try { await api('/api/assets/count/missing-done', { body: { id: m.dataset.kkm } }); loadAssets(); } catch (err) { toast(err.message); } return; }
+  if (t.id === 'kk-remind') { t.disabled = true; try { const q = await api('/api/assets/count/remind', { body: {} }); toast(q.people ? `Đã nhắc ${q.people} người chưa nộp${q.withPhone < q.people ? ` (${q.withPhone} người đã bật thông báo trên máy, số còn lại sẽ thấy khi mở AI nội bộ)` : ''}` : 'Ai cũng đã nộp rồi'); } catch (err) { toast(err.message); } t.disabled = false; return; }
+  if (t.id === 'kk-add') return openKkStart(true);
+  if (t.id === 'kk-new') return openKkStart(false);
+  if (t.id === 'kk-close') {
+    const n = (AS.kk.list || []).filter((c) => ['chua_khai', 'nhap', 'tra_lai'].includes(c.state)).length;
+    if (!confirm(`Đóng đợt "${AS.kk.round.name}"?${n ? `\n${n} người chưa nộp sẽ ghi là "Không nộp".` : ''}\nBiên bản đã nộp vẫn duyệt được sau khi đóng.`)) return;
+    try { await api('/api/assets/count/close', { body: {} }); toast('Đã đóng đợt kiểm kê'); loadAssets(); } catch (err) { toast(err.message); }
+  }
+});
+$('#as-kk-btn').onclick = () => {
+  if (AS.kk.open) { $('#as-kk-admin').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  openKkStart(false);
+};
+
+$('#f-kk').addEventListener('submit', (e) => e.preventDefault()); // Enter trong ô nhập không đóng hộp
+// Mở đợt / thêm người
+let kksAdd = false;
+function openKkStart(add) {
+  kksAdd = add;
+  const f = $('#f-kks'), el = f.elements;
+  f.reset(); $('#kks-err').textContent = ''; $('#kks-ok').disabled = false;
+  const now = new Date(Date.now() + 7 * 3600000);
+  el.name.value = `Kiểm kê tài sản tháng ${now.getUTCMonth() + 1}/${now.getUTCFullYear()}`;
+  el.deadline.value = new Date(Date.now() + 7 * 3600000 + 7 * 86400000).toISOString().slice(0, 10);
+  $('#kks-title').textContent = add ? 'Thêm người vào đợt kiểm kê' : 'Mở đợt kiểm kê';
+  $('#kks-fields').hidden = add; $('#kks-info').hidden = add; $('#kks-who').hidden = add;
+  for (const i of $$('#kks-fields input')) i.disabled = add;
+  $('#kks-ok').textContent = add ? 'Thêm vào đợt' : 'Mở đợt kiểm kê';
+  const inRound = new Set((AS.kk.list || []).filter((c) => c.state !== 'huy').map((c) => c.user.u));
+  const people = (AS.users || []).filter((x) => !add || !inRound.has(x.u)).sort((a, b) => (a.dept || '').localeCompare(b.dept || '', 'vi') || a.name.localeCompare(b.name, 'vi'));
+  if (add && !people.length) return toast('Mọi tài khoản đang dùng đều đã có trong đợt');
+  $('#kks-users').innerHTML = people.map((x) => `<label class="as-agree" data-q="${esc(looseJs(x.name + ' ' + x.dept + ' ' + x.u))}"><input type="checkbox" value="${esc(x.u)}"> ${esc(x.name)} <span class="muted">${esc(x.dept || '')}</span></label>`).join('');
+  $('#kks-pick').hidden = !add; $('#kks-q').value = ''; kksCount();
+  $('#dlg-kks').showModal();
+}
+const kksCount = () => { $('#kks-count').textContent = `Đã chọn ${$$('#kks-users input:checked').length}`; };
+$('#kks-users').addEventListener('change', kksCount);
+$('#kks-who').addEventListener('change', () => { $('#kks-pick').hidden = $('#f-kks').elements.who.value !== 'pick'; });
+$('#kks-q').oninput = (e) => { const q = looseJs(e.target.value.trim()); for (const l of $$('#kks-users label')) l.hidden = q && !l.dataset.q.includes(q); };
+$('#kks-all').onclick = () => { for (const l of $$('#kks-users label')) if (!l.hidden) $('input', l).checked = true; kksCount(); };
+$('#kks-none').onclick = () => { for (const i of $$('#kks-users input')) i.checked = false; kksCount(); };
+$('#f-kks').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'ok') return;
+  e.preventDefault();
+  const el = e.target.elements;
+  const all = !kksAdd && el.who.value === 'all';
+  const users = $$('#kks-users input:checked').map((i) => i.value);
+  if (!all && !users.length) { $('#kks-err').textContent = 'Chọn ít nhất một người'; return; }
+  $('#kks-ok').disabled = true; $('#kks-err').textContent = '';
+  try {
+    if (kksAdd) { const r = await api('/api/assets/count/add', { body: { users } }); toast(`Đã thêm ${r.added} người vào đợt`); }
+    else { const r = await api('/api/assets/count/start', { body: { name: el.name.value, deadline: el.deadline.value, note: el.note.value, all, users } }); toast(`Đã mở đợt kiểm kê cho ${r.n} người`); }
+    $('#dlg-kks').close(); kkFilter = ''; await loadAssets(); loadUsage();
+  } catch (err) { $('#kks-err').textContent = err.message; $('#kks-ok').disabled = false; }
+});
+
+// Soạn / duyệt biên bản kiểm kê (một hộp cho cả nhân viên và quản trị)
+let KKE = null; // {rec, admin, edit}
+async function openKk(id, admin) {
+  let rec;
+  try { rec = (await api('/api/assets/count/get?id=' + encodeURIComponent(id))).record; } catch (e) { return toast(e.message); }
+  const edit = admin ? rec.state === 'cho_duyet' : ['chua_khai', 'nhap', 'tra_lai', 'cho_duyet', 'cho_xac_nhan'].includes(rec.state);
+  KKE = { rec, admin, edit, lines: rec.lines.map((l) => ({ ...l })), held: rec.held.map((h) => ({ ...h })) };
+  if (!admin && edit && !KKE.lines.length && !KKE.held.length) KKE.lines.push({ type: 'LT', cond: 'tot' });
+  $('#kk-title').textContent = admin ? `Biên bản kiểm kê ${rec.id} · ${rec.user.name}` : `Biên bản kiểm kê ${rec.id}`;
+  $('#kk-err').textContent = ''; $('#kk-body').innerHTML = '';
+  renderKkEditor();
+  $('#dlg-kk').showModal();
+}
+const kkTypeOpts = (v) => Object.entries(AS.types).map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${AS_ICON[k] || ''} ${esc(t)}</option>`).join('');
+function kkLineHtml(l, i) {
+  const ro = KKE.edit ? '' : ' disabled';
+  const ph = l.photo ? `<a href="/api/assets/count/photo?f=${encodeURIComponent(l.photo)}" target="_blank"><img class="kk-ph" src="/api/assets/count/photo?f=${encodeURIComponent(l.photo)}" alt="Ảnh tài sản"></a>` : '';
+  const adm = KKE.admin ? `<div class="kk-adm">
+      ${l.match && l.match.id !== l.link ? `<p class="as-wait">Trùng serial với <a href="#" data-open="${esc(l.match.id)}"><b>${esc(l.match.id)}</b></a> ${esc(l.match.name)} — ${l.match.holder ? (l.match.holder === KKE.rec.user.u ? 'đã ghi người này giữ' : 'đang ghi <b>' + esc(l.match.holderName) + '</b> giữ') : 'đang ở kho'}${!l.match.pending && (!l.match.holder || l.match.holder === KKE.rec.user.u) && KKE.edit ? ` · <button class="link" type="button" data-kklink="${esc(l.match.id)}">Gộp vào mã này</button>` : ''}</p>` : ''}
+      <label>Gộp với mã có sẵn trong sổ (không bắt buộc)<input name="link" value="${esc(l.link || '')}" placeholder="vd VT-LT-0003 — để trống thì cấp mã mới"${ro}></label>
+      <label class="as-agree"><input type="checkbox" name="dropOn"${l.drop ? ' checked' : ''}${ro}> Loại khỏi biên bản (không phải tài sản công ty, khai trùng…)</label>
+      <input name="drop" value="${esc(l.drop || '')}" placeholder="Lý do loại"${l.drop ? '' : ' hidden'}${ro}>
+    </div>` : '';
+  return `<div class="kk-card kk-line${l.drop ? ' kk-dropped' : ''}" data-n="${l.n ?? ''}" data-photo="${esc(l.photo || '')}">
+    <div class="kk-card-head"><b>${l.assetId ? esc(l.assetId) : 'Tài sản ' + (i + 1)}</b>${KKE.edit && !KKE.admin ? '<button class="link" type="button" data-kkdel>Xóa dòng</button>' : ''}</div>
+    <div class="grid kk-grid">
+      <label>Loại<select name="type"${ro}>${kkTypeOpts(l.type || 'KH')}</select></label>
+      <label>Tên tài sản<input name="name" value="${esc(l.name || '')}" maxlength="120" placeholder="vd Laptop Dell, Máy khoan Bosch"${ro}></label>
+      <label>Hãng<input name="brand" value="${esc(l.brand || '')}" maxlength="80"${ro}></label>
+      <label>Model<input name="model" value="${esc(l.model || '')}" maxlength="80"${ro}></label>
+      <label>Serial / IMEI / mã in trên máy<input name="serial" value="${esc(l.serial || '')}" maxlength="80" placeholder="nếu có"${ro}></label>
+      <label>Tình trạng<select name="cond"${ro}>${kkCondOpts(l.cond || 'tot')}</select></label>
+      <label>Phụ kiện kèm theo<input name="acc" value="${esc(l.acc || '')}" maxlength="200" placeholder="vd sạc, chuột, ốp, túi"${ro}></label>
+      <label>Ghi chú<input name="note" value="${esc(l.note || '')}" maxlength="300"${ro}></label>
+    </div>
+    <div class="row kk-photo">${ph}${KKE.edit && !KKE.admin ? `<label class="btn kk-phbtn">📷 ${l.photo ? 'Đổi ảnh' : 'Chụp / chọn ảnh'}<input type="file" accept="image/*" capture="environment" hidden data-kkph></label>${l.photo ? '<button class="link" type="button" data-kkphdel>Bỏ ảnh</button>' : '<span class="muted">không bắt buộc</span>'}` : ''}</div>
+    ${adm}
+  </div>`;
+}
+function kkHeldHtml(h) {
+  const ro = KKE.edit && !KKE.admin ? '' : ' disabled';
+  const nm = `kkh-${h.id}`;
+  return `<div class="kk-card kk-held${h.ok === false ? ' kk-miss' : ''}" data-id="${esc(h.id)}">
+    <div class="kk-card-head"><b>${AS_ICON[h.type] || ''} ${esc(h.id)}</b> <span>${esc(h.name)}</span></div>
+    ${[h.brand, h.model].filter(Boolean).length || h.serial || h.imei ? `<p class="muted">${esc([h.brand, h.model].filter(Boolean).join(' '))}${h.serial ? ' · serial ' + esc(h.serial) : ''}${h.imei ? ' · IMEI ' + esc(h.imei) : ''}</p>` : ''}
+    <div class="row kk-seg"><label class="as-agree"><input type="radio" name="${nm}" value="1"${h.ok === true ? ' checked' : ''}${ro}> Còn giữ</label><label class="as-agree"><input type="radio" name="${nm}" value="0"${h.ok === false ? ' checked' : ''}${ro}> Không còn giữ</label></div>
+    <div class="grid kk-grid">
+      <label${h.ok === false ? ' hidden' : ''} data-show="1">Tình trạng<select name="cond"${ro}>${kkCondOpts(h.cond || 'tot')}</select></label>
+      <label data-note>${h.ok === false ? 'Lý do không còn giữ' : 'Ghi chú'}<input name="note" value="${esc(h.note || '')}" maxlength="300" placeholder="${h.ok === false ? 'đã trả ai, khi nào / bị mất / hỏng bỏ…' : 'không bắt buộc'}"${ro}></label>
+    </div>
+  </div>`;
+}
+function renderKkEditor() {
+  const { rec, admin, edit } = KKE;
+  const agreed = !!$('#kk-agree')?.checked;
+  const staffEdit = edit && !admin;
+  let h = '';
+  if (admin) h += `<p class="muted">${esc(rec.user.name)}${rec.user.dept ? ' · ' + esc(rec.user.dept) : ''} · ${kkTag(rec.state)} ${rec.submitAt ? '· nộp ' + kkTime(rec.submitAt) : ''} · ${kkPrint(rec.id)}</p>`;
+  else if (rec.state === 'tra_lai') h += `<p class="as-wait">↩ Quản trị trả lại để sửa: “${esc(rec.returned?.reason || '')}”</p>`;
+  else if (rec.state === 'cho_duyet') h += `<p class="as-wait">Biên bản đã nộp. Sửa ở đây rồi bấm "Nộp biên bản" lại; bấm "Lưu nháp" thì biên bản rút về, chưa gửi quản trị.</p>`;
+  else if (rec.state === 'cho_xac_nhan') h += `<p class="as-wait">Đây là bản quản trị đã sửa. Sửa lại rồi nộp thì quản trị duyệt lại từ đầu.</p>`;
+  if (admin && rec.held.some((x) => x.ok === false)) h += `<p class="as-wait">⚠ Có máy bị báo không còn giữ. Duyệt xong, máy đó hiện ở mục "Máy bị báo không còn giữ" để anh xử lý.</p>`;
+  h += KKE.held.length ? `<h3>I. Máy công ty ${admin ? 'sổ ghi người này' : 'ghi anh/chị'} đang giữ (${KKE.held.length})</h3>${staffEdit ? '<p class="muted">Kiểm tra từng máy: còn giữ thì chọn tình trạng; không còn giữ thì ghi lý do.</p>' : ''}<div id="kk-held">${KKE.held.map(kkHeldHtml).join('')}</div>` : '';
+  h += `<h3>${KKE.held.length ? 'II. ' : ''}Tài sản ${KKE.held.length ? 'khác ' : ''}của công ty ${admin ? 'người này khai' : 'anh/chị đang giữ'}${KKE.held.length ? ' (chưa có trong sổ)' : ''}</h3>`;
+  if (staffEdit) h += `<p class="muted">Mỗi tài sản một ô: laptop, điện thoại, máy tính bảng, sim, máy in, dụng cụ, đồ nghề… Có serial/IMEI thì ghi, chụp ảnh nếu tiện.</p>`;
+  h += `<div id="kk-lines">${KKE.lines.map(kkLineHtml).join('') || '<p class="muted">Không có.</p>'}</div>`;
+  if (staffEdit) h += `<button class="btn kk-addline" type="button" id="kk-addline">＋ Thêm tài sản</button>`;
+  if (staffEdit && !KKE.held.length) h += `<label class="as-agree kk-none"${KKE.lines.length ? ' hidden' : ''}><input type="checkbox" id="kk-none"${rec.none ? ' checked' : ''}> Tôi không giữ tài sản nào của công ty</label>`;
+  if (admin && rec.none) h += `<p><b>Người khai xác nhận không giữ tài sản nào của công ty.</b></p>`;
+  if (staffEdit) h += `<div class="as-pledge"><div class="as-pledge-text">${esc(AS.pledge.text).replace(/\n/g, '<br>')}</div><label class="as-agree"><input type="checkbox" id="kk-agree"> Tôi đã kê khai đủ, đúng và đồng ý lời cam kết trên cho các tài sản trong biên bản</label></div>`;
+  if (admin && rec.log?.length) h += `<details class="kk-log"><summary>Nhật ký biên bản</summary><ul class="as-hist">${rec.log.map((x) => `<li>${kkTime(x.at)} · ${esc(x.text)}</li>`).join('')}</ul></details>`;
+  $('#kk-body').innerHTML = h;
+  $('#kk-foot').innerHTML = staffEdit ? `<button class="btn primary" type="button" id="kk-submit" disabled>Nộp biên bản</button><button class="btn" type="button" id="kk-save">Lưu nháp</button>`
+    : admin && edit ? `<button class="btn primary" type="button" id="kk-approve">✓ Duyệt và ghi sổ</button><button class="btn" type="button" id="kk-return">Trả lại để sửa…</button><span class="muted">Anh sửa chữ hoặc loại dòng thì nhân viên phải xác nhận lại trước khi ghi sổ; chỉ gộp mã thì ghi sổ luôn.</span>`
+    : `${kkPrint(rec.id, '🖨 Mở bản in')}`;
+  if (agreed && $('#kk-agree')) { $('#kk-agree').checked = true; kkAgreeSync(); }
+}
+// Đọc lại những gì đang gõ trong hộp (để thêm/xóa dòng không mất chữ, và để gửi đi)
+function kkCollect() {
+  const val = (c, n) => $(`[name="${n}"]`, c)?.value ?? '';
+  KKE.held = $$('#kk-held .kk-held').map((c) => {
+    const h = KKE.held.find((x) => x.id === c.dataset.id);
+    const r = $('input[type=radio]:checked', c);
+    return { ...h, ok: r ? r.value === '1' : null, cond: val(c, 'cond'), note: val(c, 'note') };
+  });
+  KKE.lines = $$('#kk-lines .kk-line').map((c, i) => {
+    const old = KKE.lines[i] || {};
+    const l = { ...old, type: val(c, 'type'), name: val(c, 'name'), brand: val(c, 'brand'), model: val(c, 'model'), serial: val(c, 'serial'), cond: val(c, 'cond'), acc: val(c, 'acc'), note: val(c, 'note'), photo: c.dataset.photo || '' };
+    if (c.dataset.n) l.n = +c.dataset.n;
+    if (KKE.admin) { l.link = val(c, 'link').trim().toUpperCase(); l.drop = $('[name=dropOn]', c).checked ? val(c, 'drop').trim() || ' ' : ''; }
+    return l;
+  });
+}
+const kkAgreeSync = () => { const b = $('#kk-submit'); if (b) b.disabled = !$('#kk-agree')?.checked; };
+$('#kk-body').addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.id === 'kk-agree') return kkAgreeSync();
+  if (t.type === 'radio' && t.closest('.kk-held')) {
+    const c = t.closest('.kk-held'), no = t.value === '0';
+    c.classList.toggle('kk-miss', no);
+    $('[data-show]', c).hidden = no;
+    $('[data-note]', c).firstChild.textContent = no ? 'Lý do không còn giữ' : 'Ghi chú';
+    $('[name=note]', c).placeholder = no ? 'đã trả ai, khi nào / bị mất / hỏng bỏ…' : 'không bắt buộc';
+    if (no) $('[name=note]', c).focus();
+    return;
+  }
+  if (t.name === 'dropOn') { const c = t.closest('.kk-line'); $('[name=drop]', c).hidden = !t.checked; c.classList.toggle('kk-dropped', t.checked); if (t.checked) $('[name=drop]', c).focus(); return; }
+  if (t.matches('[data-kkph]')) {
+    const file = t.files[0]; t.value = ''; if (!file) return;
+    const c = t.closest('.kk-line');
+    try {
+      const data = await kkShrink(file);
+      const r = await api('/api/assets/count/photo', { body: { id: KKE.rec.id, data } });
+      kkCollect(); const i = $$('#kk-lines .kk-line').indexOf(c);
+      KKE.lines[i].photo = r.photo; renderKkEditor(); kkAgreeSync();
+    } catch (err) { toast(err.message || 'Không tải được ảnh'); }
+  }
+});
+$('#kk-body').addEventListener('click', (e) => {
+  const t = e.target;
+  const a = t.closest('[data-open]'); if (a) { e.preventDefault(); $('#dlg-kk').close(); return openAsset(a.dataset.open); }
+  if (t.id === 'kk-addline') { kkCollect(); KKE.lines.push({ type: KKE.lines.at(-1)?.type || 'LT', cond: 'tot' }); renderKkEditor(); const last = $$('#kk-lines .kk-line').at(-1); last?.scrollIntoView({ block: 'center' }); $('[name=name]', last)?.focus(); return; }
+  if (t.matches('[data-kkdel]')) { kkCollect(); const i = $$('#kk-lines .kk-line').indexOf(t.closest('.kk-line')); KKE.lines.splice(i, 1); renderKkEditor(); return; }
+  if (t.matches('[data-kkphdel]')) { kkCollect(); const i = $$('#kk-lines .kk-line').indexOf(t.closest('.kk-line')); KKE.lines[i].photo = ''; renderKkEditor(); return; }
+  if (t.matches('[data-kklink]')) { $('[name=link]', t.closest('.kk-line')).value = t.dataset.kklink; toast('Đã điền mã gộp — bấm Duyệt để ghi sổ'); }
+});
+// Thu nhỏ ảnh chụp trên điện thoại (≤1280px, JPEG) trước khi gửi
+async function kkShrink(file) {
+  if (!/^image\//.test(file.type)) throw new Error('Chọn file ảnh');
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Không đọc được ảnh (thử chụp lại)')); i.src = URL.createObjectURL(file); });
+  const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+  const cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+  cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+  URL.revokeObjectURL(img.src);
+  let q = 0.78, d = cv.toDataURL('image/jpeg', q);
+  while (d.length > 1.3e6 * 1.37 && q > 0.35) { q -= 0.12; d = cv.toDataURL('image/jpeg', q); }
+  return d;
+}
+$('#kk-foot').addEventListener('click', async (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  kkCollect();
+  const { rec } = KKE;
+  const lines = KKE.lines.filter((l) => !KKE.admin ? (l.name || l.serial || l.brand || l.model || l.photo) : true);
+  try {
+    if (t.id === 'kk-save' || t.id === 'kk-submit') {
+      const submit = t.id === 'kk-submit';
+      if (submit) {
+        const miss = KKE.held.filter((h) => h.ok === null);
+        if (miss.length) throw new Error(`Chọn "Còn giữ" hoặc "Không còn giữ" cho ${miss.map((h) => h.id).join(', ')}`);
+        if (lines.some((l) => !l.name.trim())) throw new Error('Mỗi tài sản cần có tên');
+        if (!confirm(`Nộp biên bản kiểm kê ${rec.id}?\n${KKE.held.length ? KKE.held.filter((h) => h.ok).length + ' máy còn giữ, ' : ''}${lines.length} tài sản khai thêm.\nQuản trị duyệt xong, các tài sản này ghi sổ là anh/chị đang giữ.`)) return;
+      }
+      t.disabled = true;
+      await api('/api/assets/count/save', { body: { id: rec.id, held: KKE.held.map(({ id, ok, cond, note }) => ({ id, ok, cond, note })), lines, none: !!$('#kk-none')?.checked, submit, pledge: submit ? AS.pledge.v : undefined } });
+      toast(submit ? 'Đã nộp biên bản kiểm kê. Cảm ơn anh/chị!' : 'Đã lưu nháp');
+      $('#dlg-kk').close(); await loadAssets(); loadUsage();
+    } else if (t.id === 'kk-approve') {
+      if (lines.some((l) => l.drop === ' ')) throw new Error('Ghi lý do loại dòng khỏi biên bản');
+      if (!confirm(`Duyệt biên bản ${rec.id} của ${rec.user.name}?`)) return;
+      t.disabled = true;
+      const r = await api('/api/assets/count/review', { body: { id: rec.id, ok: true, lines: lines.map(({ match, assetId, ...l }) => l) } });
+      toast(r.record.state === 'da_duyet' ? 'Đã duyệt và ghi sổ' : 'Đã lưu bản sửa — chờ nhân viên xác nhận lại rồi mới ghi sổ');
+      $('#dlg-kk').close(); await loadAssets(); loadUsage();
+    } else if (t.id === 'kk-return') {
+      const reason = prompt(`Trả lại biên bản ${rec.id} cho ${rec.user.name}. Cần sửa gì (nhân viên sẽ thấy)?`);
+      if (reason === null) return;
+      t.disabled = true;
+      await api('/api/assets/count/review', { body: { id: rec.id, ok: false, reason } });
+      toast('Đã trả lại biên bản'); $('#dlg-kk').close(); await loadAssets(); loadUsage();
+    }
+  } catch (err) { $('#kk-err').textContent = err.message; t.disabled = false; kkAgreeSync(); }
 });
 
 // Nhập từ Excel

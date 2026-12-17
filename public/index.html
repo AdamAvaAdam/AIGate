@@ -222,17 +222,20 @@
         <button class="btn" type="button" id="as-labels">In tem QR</button>
         <a class="btn" id="as-export" href="/api/assets/export" download hidden>Xuất Excel</a>
         <button class="btn" type="button" id="as-pledge">Lời cam kết</button>
+        <button class="btn" type="button" id="as-kk-btn">📝 Kiểm kê…</button>
       </div>
       <div class="row as-acts" id="as-acts-user" hidden>
         <button class="btn" type="button" id="as-req-new">Đề nghị chuyển máy…</button>
       </div>
     </div>
     <div class="admin-body">
+      <div id="as-kk"></div>
       <div id="as-mine"></div>
       <div id="as-alerts" class="as-alert" hidden></div>
       <div id="as-reqs" class="as-alert" hidden></div>
       <div id="as-myreqs" class="tab card" hidden></div>
       <div id="as-orphans" class="as-alert" hidden></div>
+      <div id="as-kk-admin" class="tab card" hidden></div>
       <div id="as-stats" class="as-stats"></div>
       <div class="tab card" id="as-list-card">
         <div class="row as-filters" id="as-filters">
@@ -659,6 +662,29 @@
     </div>
     <p class="err" id="rq-err"></p>
     <div class="row"><button class="btn primary" value="ok" id="rq-ok">Gửi đề nghị</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-kk" class="as-dlg kk-dlg">
+  <form id="f-kk" method="dialog" class="card">
+    <div class="as-dlg-head"><h2 id="kk-title">Biên bản kiểm kê</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
+    <div id="kk-body"></div>
+    <p class="err" id="kk-err"></p>
+    <div class="row kk-foot" id="kk-foot"></div>
+  </form>
+</dialog>
+<dialog id="dlg-kks" class="as-dlg">
+  <form id="f-kks" method="dialog" class="card">
+    <div class="as-dlg-head"><h2 id="kks-title">Mở đợt kiểm kê</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
+    <p class="muted" id="kks-info">Mỗi người được chọn sẽ thấy yêu cầu ở mục Tài sản (và thông báo trên điện thoại nếu đã bật): kê khai tài sản công ty đang giữ, tích đồng ý lời cam kết rồi nộp. Anh duyệt từng biên bản thì tài sản mới vào sổ.</p>
+    <div class="grid" id="kks-fields">
+      <label class="full">Tên đợt<input name="name" maxlength="120" required></label>
+      <label>Hạn nộp<input name="deadline" type="date"></label>
+      <label class="full">Lời nhắn cho mọi người (không bắt buộc)<input name="note" maxlength="500" placeholder="vd: khai cả sim, chìa khóa kho, dụng cụ đang giữ"></label>
+    </div>
+    <div class="row kk-who" id="kks-who"><label class="as-agree"><input type="radio" name="who" value="all" checked> Tất cả tài khoản đang dùng</label><label class="as-agree"><input type="radio" name="who" value="pick"> Chọn người</label></div>
+    <div id="kks-pick" hidden><input type="search" id="kks-q" placeholder="Lọc theo tên, bộ phận…"><div class="row"><button class="link" type="button" id="kks-all">Chọn hết đang hiện</button><button class="link" type="button" id="kks-none">Bỏ chọn</button><span class="muted" id="kks-count"></span></div><div id="kks-users" class="kk-users"></div></div>
+    <p class="err" id="kks-err"></p>
+    <div class="row"><button class="btn primary" value="ok" id="kks-ok">Mở đợt kiểm kê</button></div>
   </form>
 </dialog>
 <dialog id="dlg-pledge" class="as-dlg">

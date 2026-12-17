@@ -15,8 +15,8 @@ import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 import { Stock, parseStock, parsePrices, normCode, codesInText, isKnown, SPEC_SYSTEM, specPrompt, parseSpecReply, specText, pushScript, PRICE_RE } from './lib/stock.mjs';
-import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS } from './lib/assets.mjs';
-import { handoverHtml, labelsHtml, PRINT_CSP } from './lib/asset-pages.mjs';
+import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS, COND as KK_COND } from './lib/assets.mjs';
+import { handoverHtml, labelsHtml, countHtml, PRINT_CSP } from './lib/asset-pages.mjs';
 import { sendMail, validEmail } from './lib/mail.mjs';
 import { makeBackup, listBackups, deriveKey, NAME_RE as BACKUP_NAME } from './lib/backup.mjs';
 import { laptopScript } from './lib/backup-laptop.mjs';
@@ -29,7 +29,7 @@ import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QU
 import { OrderIndex, matchOrder } from './lib/order.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.28.2';
+const VERSION = '0.29.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1309,12 +1309,45 @@ const hoState = (h) => h.state || 'da_xac_nhan';
 const hoSummary = (h) => ({ id: h.id, kind: h.kind, day: h.day, at: h.at, state: hoState(h), user: h.user, by: h.by, n: h.items.length, ids: h.items.map((x) => x.id), confirmAt: h.confirm?.at || null, reject: h.reject ? { at: h.reject.at, reason: h.reject.reason } : null, seen: !!h.seen,
   link: h.link || null, transfer: h.transfer || null, pledge: h.pledge ? { v: h.pledge.v, at: h.pledge.at } : null, cancelReason: h.cancel?.reason || null });
 const hoFull = (h) => ({ ...hoSummary(h), condition: h.condition, note: h.note, after: h.after, items: h.items.map(({ prev, ...x }) => x) });
+// Kiểm kê
+const KK_STATE = { chua_khai: 'Chưa khai', nhap: 'Đang khai (nháp)', cho_duyet: 'Chờ duyệt', tra_lai: 'Trả lại để sửa', cho_xac_nhan: 'Chờ nhân viên xác nhận bản sửa', da_duyet: 'Đã duyệt, đã ghi sổ', khong_nop: 'Không nộp', huy: 'Đã bỏ khỏi đợt' };
+const KK_TODO = ['chua_khai', 'nhap', 'tra_lai', 'cho_xac_nhan'];
+const kkSummary = (c) => ({ id: c.id, round: c.round, state: c.state, user: c.user, at: c.at, held: c.held.length, missing: c.held.filter((h) => h.ok === false).length, lines: c.lines.filter((l) => !l.drop).length, none: !!c.none,
+  submitAt: c.submit?.at || null, approveAt: c.approve?.at || null, returned: c.returned ? { at: c.returned.at, reason: c.returned.reason } : null, updated: c.updated || c.at });
+// Bản đầy đủ: máy sổ đang ghi người này giữ (hiện tại, để khai) + dòng tự khai; quản trị thêm gợi ý trùng serial với máy có sẵn
+function kkFull(c, forAdmin = false) {
+  const live = KK_TODO.includes(c.state) && c.state !== 'cho_xac_nhan';
+  const ans = new Map(c.held.map((h) => [h.id, h]));
+  const held = live ? assets.all().filter((x) => x.holder === c.user.u && x.status !== 'thanh_ly' && !x.pending).map((x) => { const a = ans.get(x.id); return { id: x.id, type: x.type, name: x.name, brand: x.brand || '', model: x.model || '', serial: x.serial || '', imei: x.imei || '', ok: a ? a.ok : null, cond: a?.cond || 'tot', note: a?.note || '' }; }) : c.held;
+  const out = { ...kkSummary(c), held, lines: c.lines, review: c.review ? { at: c.review.at, name: c.review.name, changes: c.review.changes } : null, pledgeV: c.submit?.pledge?.v || null, log: forAdmin ? c.log : undefined };
+  if (forAdmin) {
+    const items = assets.all();
+    const key = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    out.lines = c.lines.map((l) => {
+      const k = key(l.serial);
+      const hit = k.length >= 4 ? items.find((x) => x.status !== 'thanh_ly' && (key(x.serial) === k || key(x.imei) === k)) : null;
+      return hit ? { ...l, match: { id: hit.id, name: hit.name, holder: hit.holder || '', holderName: hit.holder ? userMapOf()[hit.holder]?.name || hit.holder : '', pending: !!hit.pending } } : l;
+    });
+  }
+  return out;
+}
+// Báo lên điện thoại người phải kiểm kê (ai đã bật thông báo)
+async function kkNotify(list, round, again = false) {
+  let sent = 0, devices = 0;
+  for (const name of [...new Set(list)]) {
+    try { const r = await pushToUser(name, { title: '📝 Kiểm kê tài sản', body: `${again ? 'Nhắc: ' : ''}${round.name}${round.deadline ? ` — hạn ${vnDay(round.deadline)}` : ''}. Vào mục Tài sản để khai các tài sản công ty anh/chị đang giữ.`, tag: 'kk-' + round.id, url: '/?taisan=1' }); sent += r.sent; devices += r.devices ? 1 : 0; } catch {}
+  }
+  return { sent, withPhone: devices };
+}
 // Việc tài sản đang chờ người này: biên bản chờ họ xác nhận; quản trị thêm biên bản bị báo sai chưa xem + máy ở chỗ TK đã khóa
 function assetTodo(u) {
   const hos = assets.handovers();
-  const mine = hos.filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).length;
-  if (!isAdmin(u)) return { mine, admin: 0 };
-  return { mine, admin: hos.filter((h) => hoState(h) === 'tu_choi' && !h.seen).length + assetOrphans(userMapOf()).length + assets.requests().filter((r) => r.state === 'cho_duyet').length };
+  const open = assets.kkOpen();
+  const kk = assets.kkAll().filter((c) => c.user.u === u.u && KK_TODO.includes(c.state) && (c.state === 'cho_xac_nhan' || c.round === open?.id)).length;
+  const mine = hos.filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).length + kk;
+  if (!isAdmin(u)) return { mine, admin: 0, kk };
+  return { mine, kk, admin: hos.filter((h) => hoState(h) === 'tu_choi' && !h.seen).length + assetOrphans(userMapOf()).length + assets.requests().filter((r) => r.state === 'cho_duyet').length
+    + assets.kkAll().filter((c) => c.state === 'cho_duyet').length + assets.all().filter((x) => x.countMissing && x.holder).length };
 }
 // Máy còn nằm ở chỗ người đã khóa tài khoản (nghỉ việc) → cần thu hồi
 const assetOrphans = (um) => assets.all().filter((x) => x.holder && x.status !== 'thanh_ly' && !um[x.holder]?.active);
@@ -1329,6 +1362,7 @@ function assetSearch(u, input) {
     || kw.split(' ').every((w) => looseTxt([x.id, x.name, x.brand, x.model, x.serial, um[x.holder]?.name, x.dept, x.location, ASSET_TYPES[x.type]].join(' ')).includes(w)));
   const today = vnDate();
   return {
+    ...(mine ? { kiem_ke_can_lam: assets.kkAll().filter((c) => c.user.u === u.u && KK_TODO.includes(c.state) && (c.state === 'cho_xac_nhan' || c.round === assets.kkOpen()?.id)).map((c) => `${c.id}: ${KK_STATE[c.state]} — vào mục Tài sản, bấm "Khai ngay" để kê khai tài sản công ty đang giữ`) } : {}),
     ...(mine ? { bien_ban_cho_nguoi_hoi_xac_nhan: assets.handovers().filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).map((h) => `${h.id} (${h.kind === 'giao' ? 'nhận' : 'trả'} ${h.items.length} máy) — vào mục Tài sản bấm xác nhận`) } : {}),
     pham_vi: caps.all ? 'toàn công ty' : caps.dept ? 'các bộ phận ' + caps.dept + ' và máy người hỏi giữ' : 'chỉ máy người hỏi đang giữ',
     tong: list.length,
@@ -2021,6 +2055,22 @@ async function assetRoutes(req, res, u, url) {
       pledge: (({ v, text, at }) => ({ v, text, at }))(assets.pledge()),
       requests: assets.requests().filter((r) => caps.edit || r.from.u === u.u).slice(-100).reverse(),
       me: u.u,
+      kk: (() => {
+        const open = assets.kkOpen(), all = assets.kkAll();
+        const mineKk = all.filter((c) => c.user.u === u.u && (c.round === open?.id || c.state === 'cho_xac_nhan') && c.state !== 'huy').map((c) => kkFull(c));
+        const rounds = assets.kkRounds();
+        const lastDone = all.filter((c) => c.user.u === u.u && c.state === 'da_duyet').at(-1);
+        const out = { open, mine: mineKk, states: KK_STATE, conds: KK_COND, last: lastDone && !mineKk.some((c) => c.id === lastDone.id) ? kkSummary(lastDone) : null };
+        if (caps.edit) {
+          const show = open || rounds.at(-1) || null;
+          out.round = show;
+          out.rounds = rounds.slice(-10).reverse();
+          out.list = show ? all.filter((c) => c.round === show.id).map((c) => ({ ...kkSummary(c), locked: !um[c.user.u]?.active })) : [];
+          out.review = all.filter((c) => c.state === 'cho_duyet' && c.round !== show?.id).map(kkSummary);
+          out.missing = assets.all().filter((x) => x.countMissing && x.holder).map((x) => ({ id: x.id, name: x.name, holder: x.holder, holderName: um[x.holder]?.name || x.holder, kk: x.countMissing.kk, note: x.countMissing.note }));
+        }
+        return out;
+      })(),
     });
   }
   if (p === '/api/assets/item' && m === 'GET') {
@@ -2182,6 +2232,115 @@ async function assetRoutes(req, res, u, url) {
       try { return send(res, 200, assets.importRows(rows, { by: u.u, dry, knownUsers: known })); } catch (e) { lastErr = e; }
     }
     return send(res, 400, { error: lastErr?.message || 'Không đọc được bảng' });
+  }
+  // ---------- Kiểm kê: nhân viên tự khai tài sản đang giữ ----------
+  if (p === '/api/assets/count/start' && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    const act = users().filter((x) => x.active !== false);
+    const pick = b.all ? act : act.filter((x) => (Array.isArray(b.users) ? b.users : []).map(String).includes(x.u));
+    try {
+      const round = assets.kkStart({ name: b.name, deadline: b.deadline, note: b.note, users: pick.map((x) => ({ u: x.u, name: x.name, dept: x.dept || '' })), by: { u: u.u, name: u.name } });
+      logErr('assets', `${u.u} mở đợt kiểm kê ${round.id} cho ${pick.length} người`);
+      kkNotify(pick.map((x) => x.u), round);
+      return send(res, 200, { round, n: pick.length });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/count/add' && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    const pick = users().filter((x) => x.active !== false && (Array.isArray(b.users) ? b.users : []).map(String).includes(x.u));
+    try {
+      const ids = assets.kkAdd(pick.map((x) => ({ u: x.u, name: x.name, dept: x.dept || '' })), { u: u.u, name: u.name });
+      kkNotify(pick.map((x) => x.u), assets.kkOpen());
+      return send(res, 200, { added: ids.length });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/count/remind' && m === 'POST') {
+    admin();
+    const round = assets.kkOpen();
+    if (!round) return send(res, 400, { error: 'Không có đợt kiểm kê nào đang mở' });
+    const todo = assets.kkAll().filter((c) => c.round === round.id && ['chua_khai', 'nhap', 'tra_lai', 'cho_xac_nhan'].includes(c.state) && um[c.user.u]?.active).map((c) => c.user.u);
+    const r = await kkNotify(todo, round, true);
+    return send(res, 200, { people: todo.length, ...r });
+  }
+  if ((p === '/api/assets/count/close' || p === '/api/assets/count/remove' || p === '/api/assets/count/missing-done') && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    try {
+      if (p.endsWith('close')) return send(res, 200, { round: assets.kkClose({ u: u.u, name: u.name }) });
+      if (p.endsWith('remove')) return send(res, 200, { record: kkSummary(assets.kkRemove(String(b.id || ''), { u: u.u, name: u.name })) });
+      return send(res, 200, { item: assetView(assets.kkMissingDone(String(b.id || ''), u.u), caps, um) });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/count/get' && m === 'GET') {
+    const rec = assets.kkGet(String(url.searchParams.get('id') || ''));
+    if (!rec || !(caps.all || rec.user.u === u.u)) return send(res, 404, { error: 'Không thấy biên bản kiểm kê' });
+    return send(res, 200, { record: kkFull(rec, caps.all) });
+  }
+  if (p === '/api/assets/count/save' && m === 'POST') {
+    const b = await readJsonBody(req);
+    try {
+      const rec = assets.kkSave(String(b.id || ''), u.u, { held: b.held, lines: b.lines, none: b.none === true, submit: b.submit === true, pledge: b.pledge, ip: clientIp(req), ua: req.headers['user-agent'] || '' });
+      if (b.submit) logErr('assets', `${u.u} nộp biên bản kiểm kê ${rec.id}`);
+      return send(res, 200, { record: kkFull(rec) });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/count/photo' && m === 'POST') {
+    const b = await readJsonBody(req);
+    const mm = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.data || ''));
+    if (!mm) return send(res, 400, { error: 'Ảnh không đọc được' });
+    try { return send(res, 200, { photo: assets.kkPhoto(String(b.id || ''), u.u, Buffer.from(mm[2], 'base64'), mm[1] === 'jpeg' ? 'jpg' : mm[1]) }); } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/count/photo' && m === 'GET') {
+    const f = String(url.searchParams.get('f') || '');
+    const file = assets.photoPath(f);
+    const rec = file && assets.kkGet(f.slice(0, 12));
+    const ok = rec && (caps.all || rec.user.u === u.u || assets.all().some((x) => x.photo === f && canSeeAsset(u, caps, x, um)));
+    if (!ok || !fs.existsSync(file)) return send(res, 404, { error: 'Không thấy ảnh' });
+    return send(res, 200, fs.readFileSync(file), { 'Content-Type': f.endsWith('.png') ? 'image/png' : f.endsWith('.webp') ? 'image/webp' : 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+  }
+  if (p === '/api/assets/count/review' && m === 'POST') {
+    admin();
+    const b = await readJsonBody(req);
+    try {
+      const rec = assets.kkReview(String(b.id || ''), { u: u.u, name: u.name }, { ok: b.ok === true, reason: b.reason, lines: Array.isArray(b.lines) ? b.lines : null });
+      logErr('assets', `${u.u} ${rec.state === 'da_duyet' ? 'duyệt' : rec.state === 'tra_lai' ? 'trả lại' : 'sửa'} biên bản kiểm kê ${rec.id}`);
+      if (rec.state === 'tra_lai' || rec.state === 'cho_xac_nhan') pushToUser(rec.user.u, { title: '📝 Biên bản kiểm kê', body: rec.state === 'tra_lai' ? `Quản trị trả lại để sửa: ${rec.returned.reason}` : 'Quản trị đã sửa biên bản kiểm kê, anh/chị xem và xác nhận lại', tag: 'kk-' + rec.id, url: '/?taisan=1' }).catch(() => {});
+      return send(res, 200, { record: kkFull(rec, true) });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/count/confirm' && m === 'POST') {
+    const b = await readJsonBody(req);
+    try {
+      const rec = assets.kkConfirm(String(b.id || ''), u.u, { pledge: b.pledge, ip: clientIp(req), ua: req.headers['user-agent'] || '' });
+      logErr('assets', `${u.u} xác nhận bản sửa biên bản kiểm kê ${rec.id}`);
+      return send(res, 200, { record: kkFull(rec) });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/assets/kk' && m === 'GET') {
+    const rec = assets.kkGet(String(url.searchParams.get('id') || ''));
+    if (!rec || !(caps.all || rec.user.u === u.u)) return send(res, 404, { error: 'Không thấy biên bản kiểm kê' });
+    return send(res, 200, countHtml(rec, { legalName: settings().legalName, round: assets.kkRounds().find((r) => r.id === rec.round), pledge: assets.pledge() }), { 'Content-Security-Policy': PRINT_CSP, 'Cache-Control': 'no-store' });
+  }
+  if (p === '/api/assets/count/export' && m === 'GET') {
+    if (!caps.all) return send(res, 403, { error: 'Không có quyền' });
+    const rid = String(url.searchParams.get('round') || '');
+    const round = assets.kkRounds().find((r) => r.id === rid);
+    if (!round) return send(res, 404, { error: 'Không thấy đợt kiểm kê' });
+    const recs = assets.kkAll().filter((c) => c.round === rid && c.state !== 'huy');
+    const people = [['Số biên bản', 'Họ tên', 'Tên đăng nhập', 'Bộ phận', 'Trạng thái', 'Máy có trong sổ', 'Không còn giữ', 'Tự khai thêm', 'Nộp lúc', 'Duyệt lúc']];
+    const t = (ms) => (ms ? fmtVn(ms) : '');
+    for (const c of recs) people.push([c.id, c.user.name, c.user.u, c.user.dept, KK_STATE[c.state] || c.state, c.held.length, c.held.filter((h) => h.ok === false).length, c.lines.filter((l) => !l.drop).length, t(c.submit?.at), t(c.approve?.at)]);
+    const rows = [['Số biên bản', 'Người giữ', 'Bộ phận', 'Phần', 'Mã tài sản', 'Loại', 'Tên', 'Hãng', 'Model', 'Serial / IMEI', 'Kết quả / tình trạng', 'Phụ kiện', 'Ghi chú']];
+    for (const c of recs) {
+      for (const h of c.held) rows.push([c.id, c.user.name, c.user.dept, 'Có trong sổ', h.id, ASSET_TYPES[h.type] || '', h.name, h.brand, h.model, h.serial || h.imei, h.ok === true ? 'Còn giữ — ' + KK_COND[h.cond] : h.ok === false ? 'KHÔNG còn giữ' : 'Chưa trả lời', '', h.note]);
+      for (const l of c.lines) rows.push([c.id, c.user.name, c.user.dept, l.drop ? 'Tự khai (bị loại)' : 'Tự khai thêm', l.assetId || l.link || '', ASSET_TYPES[l.type] || '', l.name, l.brand, l.model, l.serial, KK_COND[l.cond], l.acc, [l.note, l.drop ? 'Loại: ' + l.drop : ''].filter(Boolean).join('. ')]);
+    }
+    return send(res, 200, writeXlsx([{ name: 'Từng người', rows: people }, { name: 'Tài sản khai', rows }]), {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="kiem-ke.xlsx"; filename*=UTF-8''${encodeURIComponent('Kiem ke ' + round.id + '.xlsx')}`,
+    });
   }
   return send(res, 404, { error: 'Không tìm thấy' });
 }
