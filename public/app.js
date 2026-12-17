@@ -173,7 +173,8 @@ $('#f-auth').addEventListener('submit', async (e) => {
 function enterMain() {
   show('#v-main');
   $('#me-name').textContent = me.name;
-  $('#me-avatar').textContent = initials(me.name);
+  $('#me-avatar').textContent = $('#sb-avatar').textContent = initials(me.name);
+  $('#sb-name').textContent = me.name;
   $('#me-role').textContent = me.role === 'truongbp' ? `Trưởng phòng ${me.dept || ''}`.trim() : ROLE_VI[me.role] || '';
   $('#btn-admin').hidden = $('#rp-admin').hidden = !TABS_FOR[me.role];
   $('#btn-admin-t').textContent = me.role === 'truongbp' ? 'Duyệt kiến thức' : 'Quản trị';
@@ -189,7 +190,9 @@ function enterMain() {
 function renderUsage(u) {
   if (!u) return;
   const el = $('#me-usage');
-  if (!u.limited) { el.innerHTML = 'Lượt dùng AI: không giới hạn'; return; }
+  const ring = $('#sb-ring');
+  if (!u.limited) { el.innerHTML = 'Lượt dùng AI: không giới hạn'; ring.style.setProperty('--p', 0); ring.className = 'sb-ring'; $('#sb-use').textContent = 'Dùng AI không giới hạn'; return; }
+  { const p = Math.min(100, u.usedPct ?? 0); ring.style.setProperty('--p', p); ring.className = 'sb-ring' + (p >= 90 ? ' high' : p >= 70 ? ' mid' : ''); $('#sb-use').textContent = `Đã dùng ${p}% lượt AI`; }
   const pct = u.usedPct ?? 0;
   const lvl = pct >= 90 ? 'high' : pct >= 70 ? 'mid' : 'low';
   const h = u.hours || 24;
@@ -225,18 +228,53 @@ function renderAssetTodo(t) {
 
 async function loadConvs() {
   const list = await api('/api/convs').catch(() => []);
-  $('#conv-list').innerHTML = list.length ? list.map((c) =>
-    `<div class="conv${c.id === convId ? ' on' : ''}" data-id="${c.id}"><a href="#" title="${esc(c.title)}">${esc(c.title)}</a><button class="del" title="Xóa" aria-label="Xóa">✕</button></div>`).join('') +
-    '<p class="muted conv-none" hidden>Không thấy cuộc trò chuyện nào khớp.</p>'
-    : '<p class="muted" style="padding:8px 10px">Chưa có cuộc trò chuyện nào.</p>';
+  $('#conv-list').innerHTML = list.length ? convGroups(list) + '<p class="muted conv-none" hidden>Không thấy cuộc trò chuyện nào khớp.</p>'
+    : '<p class="muted">Chưa có cuộc trò chuyện nào.</p>';
   filterConvs();
 }
+// Thanh trái (0.30): chia nhóm theo thời gian, nhóm gập/mở nhớ trong máy; chữ cái đầu dùng khi thu thành cột biểu tượng
+const SB_GROUPS = [['today', 'Hôm nay'], ['week', '7 ngày qua'], ['month', '30 ngày qua'], ['old', 'Cũ hơn']];
+const sbShut = () => new Set((localStorage.getItem('aig-sbg') || '').split(',').filter(Boolean));
+function convGroups(list) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const t0 = d0.getTime(), DAY = 864e5;
+  const by = { today: [], week: [], month: [], old: [] };
+  for (const c of list) { const t = +c.updated || 0; by[t >= t0 ? 'today' : t >= t0 - 6 * DAY ? 'week' : t >= t0 - 29 * DAY ? 'month' : 'old'].push(c); }
+  const shut = sbShut();
+  const row = (c) => `<div class="conv${c.id === convId ? ' on' : ''}" data-id="${c.id}"><a href="#" title="${esc(c.title)}"><span class="sb-ci" aria-hidden="true">${esc(initials(c.title).slice(0, 2))}</span><span class="sb-ct">${esc(c.title)}</span></a><button class="del" title="Xóa" aria-label="Xóa">✕</button></div>`;
+  return SB_GROUPS.filter(([k]) => by[k].length).map(([k, name]) =>
+    `<div class="sb-grp${shut.has(k) && !by[k].some((c) => c.id === convId) ? ' shut' : ''}" data-g="${k}"><button class="sb-grp-h" type="button" aria-expanded="${!shut.has(k)}"><span>${name}</span><span class="sb-n">${by[k].length}</span><svg class="ic sb-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></button>` +
+    `<div class="sb-grp-b"><div class="sb-grp-in">${by[k].map(row).join('')}</div></div></div>`).join('');
+}
+function sbGroupToggle(g, open) {
+  g.classList.toggle('shut', !open);
+  g.querySelector('.sb-grp-h')?.setAttribute('aria-expanded', String(open));
+  const s = sbShut(); if (open) s.delete(g.dataset.g); else s.add(g.dataset.g);
+  localStorage.setItem('aig-sbg', [...s].join(','));
+}
+function markConv(id) {
+  $$('.conv').forEach((x) => x.classList.toggle('on', !!id && x.dataset.id === id));
+  const on = id && $(`.conv[data-id="${id}"]`);
+  if (on) { const g = on.closest('.sb-grp'); if (g?.classList.contains('shut')) g.classList.remove('shut'); }
+}
+// Thu gọn thanh trái thành cột biểu tượng (màn rộng), nhớ trong máy
+function sbMini(on) {
+  $('#v-main').classList.toggle('s-mini', on);
+  localStorage.setItem('aig-sb', on ? 'mini' : '');
+  const b = $('#btn-fold'); const t = on ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên';
+  b.setAttribute('aria-label', t); b.title = t; b.setAttribute('aria-expanded', String(!on));
+}
+sbMini(localStorage.getItem('aig-sb') === 'mini');
+$('#btn-fold').onclick = () => sbMini(!$('#v-main').classList.contains('s-mini'));
+$('.side .conv-search').addEventListener('click', () => { if ($('#v-main').classList.contains('s-mini') && !matchMedia('(max-width:820px)').matches) { sbMini(false); setTimeout(() => $('#conv-q').focus(), 200); } });
+$('#sb-me').onclick = () => { $('#v-main').classList.remove('open'); panelToggle(!panelOpen()); };
 // Tìm cuộc trò chuyện theo tên (lọc ngay trên danh sách đã tải, không gọi máy chủ)
 const fold = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
 function filterConvs() {
   const k = fold($('#conv-q').value.trim());
   let n = 0;
-  $$('#conv-list .conv').forEach((r) => { const ok = !k || fold(r.textContent).includes(k); r.hidden = !ok; if (ok) n++; });
+  $$('#conv-list .conv').forEach((r) => { const ok = !k || fold(r.querySelector('.sb-ct')?.textContent || r.textContent).includes(k); r.hidden = !ok; if (ok) n++; });
+  $$('#conv-list .sb-grp').forEach((g) => { const any = [...g.querySelectorAll('.conv')].some((r) => !r.hidden); g.hidden = !any; if (k && any) g.classList.remove('shut'); else if (!k) g.classList.toggle('shut', sbShut().has(g.dataset.g) && !g.querySelector('.conv.on')); });
   const none = $('#conv-list .conv-none'); if (none) none.hidden = !k || n > 0;
 }
 $('#conv-q').addEventListener('input', filterConvs);
@@ -262,6 +300,8 @@ $('#rpanel').addEventListener('click', (e) => { if (e.target.closest('.rp-item')
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#v-main').classList.contains('open-r')) panelToggle(false); });
 matchMedia('(max-width:1180px)').addEventListener?.('change', () => { $('#v-main').classList.remove('open-r'); panelSync(); });
 $('#conv-list').addEventListener('click', async (e) => {
+  const gh = e.target.closest('.sb-grp-h');
+  if (gh) { const g = gh.closest('.sb-grp'); return sbGroupToggle(g, g.classList.contains('shut')); }
   const row = e.target.closest('.conv');
   if (!row) return;
   e.preventDefault();
@@ -281,7 +321,7 @@ function newChat() {
   $('#chat-title').textContent = 'Cuộc trò chuyện mới';
   $('#msgs').innerHTML = welcomeHtml();
   bindChips();
-  $$('.conv').forEach((c) => c.classList.remove('on'));
+  markConv(null);
   $('#q').value = ''; restoreDraft();
   $('#q').focus();
 }
@@ -309,7 +349,7 @@ async function openConv(id, owner, archKey) {
   $('#chat-title').textContent = (owner ? `[${owner}] ` : '') + c.title;
   $('#msgs').innerHTML = '';
   c.msgs.forEach(renderMsg);
-  $$('.conv').forEach((x) => x.classList.toggle('on', x.dataset.id === id));
+  markConv(owner || archKey ? null : id);
   if (!owner) { $('#q').value = ''; restoreDraft(); }
   scrollEnd();
 }

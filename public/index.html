@@ -53,13 +53,19 @@
   <!-- Trò chuyện -->
   <section id="v-main" class="main hidden">
     <aside id="side" class="side">
-      <div class="side-top">
-        <div class="brand small"><img class="logo" src="/logo.png?v=2" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40"><div><b>AI nội bộ</b><small>Việt Tuấn</small></div></div>
-        <button class="new-btn" id="btn-new"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Cuộc trò chuyện mới</span></button>
-        <label class="conv-search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="conv-q" type="search" placeholder="Tìm cuộc trò chuyện…" autocomplete="off" aria-label="Tìm cuộc trò chuyện"></label>
+      <div class="sb-head">
+        <img class="logo sb-logo" src="/logo.png?v=2" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40">
+        <div class="sb-title sb-t"><b>AI nội bộ</b><small>Việt Tuấn</small></div>
+        <button class="sb-fold" id="btn-fold" type="button" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg></button>
       </div>
-      <div class="side-label">Gần đây</div>
-      <nav id="conv-list" class="conv-list"></nav>
+      <label class="conv-search sb-pill" title="Tìm cuộc trò chuyện"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="conv-q" class="sb-t" type="search" placeholder="Tìm cuộc trò chuyện…" autocomplete="off" aria-label="Tìm cuộc trò chuyện"></label>
+      <button class="new-btn sb-pill" id="btn-new" title="Cuộc trò chuyện mới"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sb-t">Cuộc trò chuyện mới</span></button>
+      <nav id="conv-list" class="conv-list" aria-label="Các cuộc trò chuyện"></nav>
+      <button class="sb-me" id="sb-me" type="button" title="Công cụ và tài khoản">
+        <span class="sb-ring" id="sb-ring"><span class="avatar" id="sb-avatar"></span></span>
+        <span class="sb-me-t sb-t"><b id="sb-name"></b><small id="sb-use">Công cụ và tài khoản</small></span>
+        <svg class="ic sb-t" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>
+      </button>
     </aside>
     <div class="side-shade" id="side-shade"></div>
 

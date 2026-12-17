@@ -86,6 +86,14 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Thanh trái kiểu "tab nối liền", thu gọn thành cột biểu tượng (0.30.0)
+- Thanh trái nền xanh đậm theo logo, các mục bo tròn dạng viên thuốc. Cuộc trò chuyện đang mở hiện thành một tab sáng nối liền vào khung chat (hai góc khoét lõm), có chấm vàng.
+- Cuộc trò chuyện chia nhóm Hôm nay, 7 ngày qua, 30 ngày qua, Cũ hơn; bấm tên nhóm để gập/mở (trượt mượt, nhớ trong máy, nhóm có cuộc đang mở luôn mở). Tìm kiếm tự mở nhóm có kết quả.
+- Nút « cạnh logo thu thanh trái thành cột biểu tượng 80px (chữ cái đầu của từng cuộc trò chuyện), bấm lại để mở; nhớ trong máy (`localStorage aig-sb`). Đang thu gọn mà bấm ô tìm thì tự mở ra.
+- Thẻ tên ở đáy: vòng tròn quanh chữ cái tên cho biết phần lượt AI đã dùng (xanh, vàng từ 70%, cam từ 90%); bấm để mở/đóng thanh công cụ bên phải.
+- Điện thoại (dưới 820px): thanh trái vẫn là ngăn kéo, luôn ở dạng đầy đủ, tab đang mở không khoét góc.
+- Không đổi máy chủ hay dữ liệu.
+
 ## Kiểm kê tài sản: nhân viên tự khai (0.29.0)
 - **Mở đợt**: Tài sản → 📝 Kiểm kê… → đặt tên đợt, hạn nộp, lời nhắn, chọn tất cả tài khoản đang dùng hoặc chọn từng người. Mỗi lúc chỉ mở một đợt; thêm người, bỏ người chọn nhầm, nhắc người chưa nộp (gửi thông báo lên điện thoại ai đã bật), xuất Excel cả đợt, đóng đợt (người chưa nộp ghi "Không nộp").
 - **Nhân viên khai** (dùng được trên điện thoại): phần I là máy sổ đang ghi họ giữ — chọn Còn giữ (kèm tình trạng) hoặc Không còn giữ (bắt buộc ghi lý do); phần II là tài sản khác họ đang giữ mà sổ chưa có: loại, tên, hãng, model, serial/IMEI, tình trạng, phụ kiện, ghi chú, một ảnh mỗi dòng (ảnh thu nhỏ trên máy, ≤1,5 MB, lưu `assets/kk-photos/`). Ai không giữ gì thì tích "Tôi không giữ tài sản nào". Lưu nháp được; nộp phải tích đồng ý lời cam kết tài sản hiện hành (ghi số bản, giờ, IP, trình duyệt). Đã nộp vẫn rút về sửa được tới khi duyệt.
