@@ -175,7 +175,7 @@ function enterMain() {
   $('#me-name').textContent = me.name;
   $('#me-avatar').textContent = $('#sb-avatar').textContent = initials(me.name);
   $('#sb-name').textContent = me.name;
-  $('#me-role').textContent = me.role === 'truongbp' ? `Trưởng phòng ${me.dept || ''}`.trim() : ROLE_VI[me.role] || '';
+  $('#me-role').textContent = me.roleId ? me.roleName : me.role === 'truongbp' ? `Trưởng phòng ${me.dept || ''}`.trim() : ROLE_VI[me.role] || '';
   $('#btn-admin').hidden = $('#rp-admin').hidden = !TABS_FOR[me.role];
   $('#btn-admin-t').textContent = me.role === 'truongbp' ? 'Duyệt kiến thức' : 'Quản trị';
   panelInit();
@@ -805,7 +805,7 @@ async function loadMarketAdmin() {
   f.on.value = c.on ? '1' : '0'; f.hour.value = c.hour; f.deepPct.value = c.deepPct; f.popup.value = c.popup ? '1' : '0'; f.onlyMine.value = c.onlyMine ? '1' : '0';
   f.brands.value = (c.brands || []).join(', '); f.pages.value = (c.pages || []).join('\n');
   const pick = new Set(c.viewRoles || []);
-  $('#mk-roles').innerHTML = 'Ai được xem bảng tin: ' + r.roles.filter((x) => !['owner', 'admin'].includes(x.k)).map((x) => `<label class="chk"><input type="checkbox" value="${x.k}"${pick.has(x.k) ? ' checked' : ''}> ${esc(x.name)}</label>`).join('') + ' <span class="muted">(quản trị luôn xem được; mục "Rẻ hơn giá mình" chỉ hiện cho người được xem bảng giá)</span>';
+  $('#mk-roles').innerHTML = `<span>Vai trò được xem bảng tin: <b>${esc(r.roles.filter((x) => !['owner', 'admin'].includes(x.k) && pick.has(x.k)).map((x) => x.name).join(', ') || 'chưa có')}</b>, cộng bộ phận và người được tích riêng. Mục "Rẻ hơn giá mình" chỉ hiện cho người được xem bảng giá.</span> <button type="button" class="link" data-org-open>Đổi ở Bộ phận &amp; vai trò ›</button>`;
   const L = r.last;
   $('#mk-state').innerHTML = (r.running ? '<b>Đang thu giá…</b> ' : '') + (L ? `Lần thu gần nhất: <b>${esc(stTime(L.at))}</b> (${esc(L.by)}), đọc được ${L.okPages}/${L.pages.length} trang, ${L.items} mã, ${L.mine} mã khớp với mã mình, mất ${Math.round(L.ms / 1000)} giây.` : 'Chưa thu lần nào.') +
     ` Mã của mình để ghép: ${r.ours.prices.toLocaleString('vi-VN')} mã trong bảng giá, ${r.ours.stock.toLocaleString('vi-VN')} mã trong bảng tồn.`;
@@ -817,7 +817,7 @@ $('#f-mk').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
-    await api('/api/admin/market', { body: { on: f.on.value === '1', hour: f.hour.value, deepPct: f.deepPct.value, popup: f.popup.value === '1', onlyMine: f.onlyMine.value === '1', brands: f.brands.value, pages: f.pages.value, viewRoles: $$('#mk-roles input:checked').map((x) => x.value) } });
+    await api('/api/admin/market', { body: { on: f.on.value === '1', hour: f.hour.value, deepPct: f.deepPct.value, popup: f.popup.value === '1', onlyMine: f.onlyMine.value === '1', brands: f.brands.value, pages: f.pages.value } });
     $('#mk-out').textContent = 'Đã lưu'; setTimeout(() => ($('#mk-out').textContent = ''), 2500);
     loadMarketAdmin(); loadMarket(false);
   } catch (err) { $('#mk-out').textContent = err.message; }
@@ -830,7 +830,7 @@ $('#mk-open').onclick = async () => { await loadMarket(false); if (!MK) return t
 
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-zalo'], admin: ['t-dash', 't-users', 't-kb', 't-stock', 't-market'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-zalo'], admin: ['t-dash', 't-users', 't-org', 't-kb', 't-stock', 't-market'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -909,6 +909,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
   if (b.dataset.tab === 't-dash') loadDash();
   if (b.dataset.tab === 't-users') loadUsers();
+  if (b.dataset.tab === 't-org') loadOrg();
   if (b.dataset.tab === 't-usage') loadUsageAdmin();
   if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); loadBackup(); loadUpd(); }
   if (b.dataset.tab === 't-kb') loadKb();
@@ -1072,7 +1073,7 @@ async function loadStock() {
     : 'Chưa có bảng giá. Bảng tính gửi tab Bảng giá khi dùng đoạn mã từ bản 0.20.0 trở đi (tạo mã gửi mới rồi dán lại).';
   if (r.isOwner) {
     const pick = new Set(cfg.priceRoles || []);
-    $('#pr-roles').innerHTML = 'Được hỏi giá: ' + ['banhang', 'user', 'ketoan', 'truongbp'].map((k) => `<label class="chk"><input type="checkbox" value="${k}"${pick.has(k) ? ' checked' : ''}> ${esc({ banhang: 'Nhân viên bán hàng', user: 'Nhân viên', ketoan: 'Kế toán', truongbp: 'Trưởng phòng' }[k])}</label>`).join('') + ' <span class="muted">(quản trị luôn xem được)</span>';
+    $('#pr-roles').innerHTML = `<span>Vai trò được hỏi giá: <b>${esc([...pick].map((k) => ROLE_VI[k] || k).join(', ') || 'chưa có')}</b>, cộng bộ phận và người được tích riêng.</span> <button type="button" class="link" data-org-open>Đổi ở Bộ phận &amp; vai trò ›</button>`;
     $('#f-pr-cfg').priceSite.value = cfg.priceSite || '';
   }
   prSearch();
@@ -1121,8 +1122,7 @@ let prTimer;
 $('#pr-q').oninput = () => { clearTimeout(prTimer); prTimer = setTimeout(prSearch, 250); };
 $('#f-pr-cfg').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const priceRoles = $$('#pr-roles input:checked').map((x) => x.value);
-  try { await api('/api/admin/stock/config', { body: { priceRoles, priceSite: e.target.priceSite.value } }); toast('Đã lưu'); loadStock(); } catch (err) { toast(err.message); }
+  try { await api('/api/admin/stock/config', { body: { priceSite: e.target.priceSite.value } }); toast('Đã lưu'); loadStock(); } catch (err) { toast(err.message); }
 });
 let stTimer;
 $('#st-q').oninput = () => { clearTimeout(stTimer); stTimer = setTimeout(stSearch, 250); };
@@ -1244,7 +1244,7 @@ async function loadAdmin() {
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
-  for (const k of ['remind', 'research', 'researchModel', 'researchSearches', 'researchLinks', 'researchPerDay', 'researchSearchNew', 'catalogFull', 'catalogMaxChars', 'voiceInput', 'sttModel', 'sttMaxSec', 'webSearch', 'webSearchMax', 'linkRead', 'linkMax', 'departments', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['remind', 'research', 'researchModel', 'researchSearches', 'researchLinks', 'researchPerDay', 'researchSearchNew', 'catalogFull', 'catalogMaxChars', 'voiceInput', 'sttModel', 'sttMaxSec', 'webSearch', 'webSearchMax', 'linkRead', 'linkMax', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   const fm = $('#f-mail');
   for (const k of ['adminEmail', 'smtpUser', 'smtpHost', 'smtpPort']) fm.elements[k].value = s[k] ?? '';
   fm.smtpPass.value = '';
@@ -1271,7 +1271,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   try {
     await api('/api/admin/settings', { body: {
       remind: f.remind.value, research: f.research.value, researchModel: f.researchModel.value, researchSearches: f.researchSearches.value, researchLinks: f.researchLinks.value, researchPerDay: f.researchPerDay.value, researchSearchNew: f.researchSearchNew.value, catalogFull: f.catalogFull.value, catalogMaxChars: f.catalogMaxChars.value, voiceInput: f.voiceInput.value, sttModel: f.sttModel.value, sttMaxSec: f.sttMaxSec.value,
-      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, linkRead: f.linkRead.value, linkMax: f.linkMax.value, departments: f.departments.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, linkRead: f.linkRead.value, linkMax: f.linkMax.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, legalName: f.legalName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,
@@ -1284,19 +1284,25 @@ $('#f-set').addEventListener('submit', async (e) => {
 
 let usersCache = [];
 const uDraft = {}; // u → {trường: giá trị mới}
-const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'allowDeep', 'role', 'manages'];
+const U_FIELDS = ['name', 'dept', 'dailyVnd', 'limitHours', 'imagesPerDay', 'pdeep', 'role', 'manages'];
 const ROLE_VI = { owner: 'Quản trị cao nhất', admin: 'Quản trị', truongbp: 'Trưởng phòng', ketoan: 'Kế toán (xem giá tài sản)', banhang: 'Nhân viên bán hàng', user: 'Nhân viên' };
 let deptsCache = [];
 // Ô chọn bộ phận: danh sách công ty + giá trị đang có (nếu lạ)
 const deptOptions = (cur, empty = '— chưa có —') => { const list = cur && !deptsCache.includes(cur) ? [...deptsCache, cur] : deptsCache; return `<option value="">${empty}</option>` + list.map((d) => `<option${d === cur ? ' selected' : ''}>${esc(d)}</option>`).join(''); };
-const roleShow = (u, dept) => (u.role === 'truongbp' ? `Trưởng phòng ${dept || ''}`.trim() : ROLE_VI[u.role] || u.role);
+let customRoles = []; // vai trò tự tạo (0.33.0): [{id, name, base}]
+const roleShow = (u, dept) => (u.roleId ? u.roleName : u.role === 'truongbp' ? `Trưởng phòng ${dept || ''}`.trim() : ROLE_VI[u.role] || u.role);
 const ROLE_TAG = { owner: 'ok', admin: 'ok', truongbp: 'mid', ketoan: 'mid', banhang: '', user: '' };
 // Người đang đăng nhập có sửa được dòng này không (quản trị phụ không sửa quản trị khác)
 const canEditUser = (u) => isOwnerMe() || u.u === me.u || !['owner', 'admin'].includes(u.role);
-const roleChoices = () => Object.entries(ROLE_VI).filter(([k]) => k !== 'owner' && (isOwnerMe() || k !== 'admin'));
-const uOrig = (u, k) => { const x = usersCache.find((y) => y.u === u); const v = k === 'manages' ? (x?.manages || []).join(',') : x?.[k]; return k === 'allowDeep' ? !!v : v === null || v === undefined ? '' : String(v); };
+const roleChoices = () => [...Object.entries(ROLE_VI).filter(([k]) => k !== 'owner' && (isOwnerMe() || k !== 'admin')), ...customRoles.map((r) => [r.id, r.name])];
+const baseOfChoice = (v) => customRoles.find((r) => r.id === v)?.base || v;
+// Phân tích kỹ riêng: '' = theo vai trò và bộ phận, '1' bật riêng, '0' tắt riêng
+const pdeepOf = (x) => (x?.perms?.deep === true ? '1' : x?.perms?.deep === false ? '0' : '');
+const uOrig = (u, k) => { const x = usersCache.find((y) => y.u === u); if (k === 'pdeep') return pdeepOf(x); if (k === 'role') return x?.roleId || x?.role || ''; const v = k === 'manages' ? (x?.manages || []).join(',') : x?.[k]; return v === null || v === undefined ? '' : String(v); };
 async function loadUsers() {
-  [usersCache, deptsCache] = await Promise.all([api('/api/admin/users'), api('/api/admin/depts').catch(() => [])]);
+  let og;
+  [usersCache, deptsCache, og] = await Promise.all([api('/api/admin/users'), api('/api/admin/depts').catch(() => []), api('/api/admin/org').catch(() => null)]);
+  customRoles = og ? og.roles.filter((r) => !r.builtin) : [];
   $('#bk-dept').innerHTML = deptOptions('', 'Bộ phận: giữ nguyên');
   { const f = $('#f-user'); const cur = f.dept.value; f.dept.innerHTML = deptOptions(cur); }
   loadArchived();
@@ -1313,12 +1319,12 @@ function renderUsers() {
   const own = isOwnerMe();
   const roleCell = (u, dis) => (dis || u.role === 'owner' || u.u === me.u ? `<span class="st ${ROLE_TAG[u.role] || ''}">${esc(roleShow(u, val(u, 'dept')))}</span>` : `<select data-k="role">${roleChoices().map(([k, t]) => `<option value="${k}"${val(u, 'role') === k ? ' selected' : ''}>${k === 'truongbp' ? esc(`Trưởng phòng ${val(u, 'dept') || '(chọn Bộ phận)'}`) : t}</option>`).join('')}</select>`);
   const mgCell = (u, dis) => {
-    if (val(u, 'role') !== 'truongbp') return '';
+    if (baseOfChoice(val(u, 'role')) !== 'truongbp') return '';
     const cur = val(u, 'manages') ? String(val(u, 'manages')).split(',').filter(Boolean) : [];
     const txt = cur.length ? 'Xem thêm: ' + cur.join(', ') : 'Xem thêm phòng khác…';
     return dis ? (cur.length ? `<small class="muted">${esc(txt)}</small>` : '') : `<button type="button" class="link mg" data-act="manages" data-u="${esc(u.u)}">${esc(txt)}</button>`;
   };
-  $('#tbl-users').innerHTML = `<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th title="Bấm 'Các vai trò được làm gì' ở trên để xem chi tiết">Vai trò (quyền)</th>${own ? '<th>Hạn mức đ/chu kỳ</th>' : ''}<th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th title="Người được tích: Phân tích kỹ luôn dùng mô hình mạnh, câu không tra mạng thì không tính lượt. Người không tích: Phân tích kỹ tính mỗi lần vào lượt trong ngày.">Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>` +
+  $('#tbl-users').innerHTML = `<tr><th><input type="checkbox" id="u-all" title="Chọn tất cả"></th><th>Tên đăng nhập</th><th>Họ tên</th><th>Bộ phận</th><th title="Bấm 'Các vai trò được làm gì' ở trên để xem chi tiết">Vai trò (quyền)</th>${own ? '<th>Hạn mức đ/chu kỳ</th>' : ''}<th>Chu kỳ (giờ)</th><th>Ảnh/ngày</th><th title="Theo nhóm: theo vai trò và bộ phận (Bộ phận & vai trò). Bật hay tắt riêng thì thắng. Có quyền: Phân tích kỹ luôn dùng mô hình mạnh.">Phân tích kỹ</th><th>Trạng thái</th><th></th></tr>` +
     usersCache.map((u) => {
       const dis = canEditUser(u) ? '' : ' disabled';
       return `<tr data-u="${esc(u.u)}"><td><input type="checkbox" class="u-sel"${dis}></td><td>${esc(u.u)}</td>` +
@@ -1328,7 +1334,7 @@ function renderUsers() {
       (own ? `<td${chg(u, 'dailyVnd')}><input data-k="dailyVnd" inputmode="numeric" value="${esc(val(u, 'dailyVnd'))}" placeholder="mặc định"></td>` : '') +
       `<td${chg(u, 'limitHours')}><input data-k="limitHours" inputmode="numeric" value="${esc(val(u, 'limitHours'))}" placeholder="mặc định"${dis}></td>` +
       `<td${chg(u, 'imagesPerDay')}><input data-k="imagesPerDay" inputmode="numeric" value="${esc(val(u, 'imagesPerDay'))}" placeholder="mặc định"${dis}></td>` +
-      `<td${chg(u, 'allowDeep')}><input type="checkbox" data-k="allowDeep"${val(u, 'allowDeep') ? ' checked' : ''}${dis}></td>` +
+      `<td${chg(u, 'pdeep')}>${['owner', 'admin'].includes(u.role) ? '<span class="muted">Có (quản trị)</span>' : `<select data-k="pdeep"${dis}>${[['', `Theo nhóm (${u.eff?.deep?.base ? 'có' : 'không'})`], ['1', 'Bật riêng'], ['0', 'Tắt riêng']].map(([v, t]) => `<option value="${v}"${val(u, 'pdeep') === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`}</td>` +
       `<td>${u.active ? 'Đang dùng' : '<span class="tag off">Đã khóa</span>'}</td>` +
       `<td>${dis ? '' : `<button class="link" data-act="edit" data-u="${esc(u.u)}">Sửa / đổi mật khẩu</button>`}${own && u.u !== me.u ? `<button class="link" data-act="convs" data-u="${esc(u.u)}">Xem trò chuyện</button>` : ''}` +
       `${!dis && u.role !== 'owner' && u.u !== me.u ? `<button class="link" data-act="toggle" data-u="${esc(u.u)}">${u.active ? 'Khóa' : 'Mở khóa'}</button>` : ''}${own && u.role !== 'owner' && u.u !== me.u ? `<button class="link danger" data-act="delete" data-u="${esc(u.u)}">Xóa</button>` : ''}</td></tr>`;
@@ -1336,7 +1342,7 @@ function renderUsers() {
   updateUsersBar();
 }
 function setDraft(u, k, v) {
-  const norm = k === 'allowDeep' ? !!v : String(v ?? '').trim();
+  const norm = String(v ?? '').trim();
   uDraft[u] ||= {};
   if (norm === uOrig(u, k)) delete uDraft[u][k]; else uDraft[u][k] = norm;
   if (!Object.keys(uDraft[u]).length) delete uDraft[u];
@@ -1359,7 +1365,7 @@ $('#tbl-users').addEventListener('input', (e) => {
   if (inp.dataset.k === 'dept') { const o = inp.closest('tr').querySelector('select[data-k="role"] option[value="truongbp"]'); if (o) o.textContent = `Trưởng phòng ${inp.value || '(chọn Bộ phận)'}`; }
   // chọn Nhân viên bán hàng khi chưa có bộ phận → tự chọn Bán hàng
   if (inp.dataset.k === 'role' && inp.value === 'banhang') { const ds = inp.closest('tr').querySelector('select[data-k="dept"]'); if (ds && !ds.value && [...ds.options].some((o) => o.value === 'Bán hàng')) { ds.value = 'Bán hàng'; ds.dispatchEvent(new Event('input', { bubbles: true })); } }
-  if (inp.dataset.k === 'role') { const w = inp.closest('td').querySelector('.mg-wrap'); const x = usersCache.find((y) => y.u === u); if (w && x) w.innerHTML = inp.value === 'truongbp' ? `<button type="button" class="link mg" data-act="manages" data-u="${esc(u)}">${esc((uDraft[u]?.manages ?? (x.manages || []).join(',')) ? 'Xem thêm: ' + (uDraft[u]?.manages ?? (x.manages || []).join(',')).split(',').join(', ') : 'Xem thêm phòng khác…')}</button>` : ''; }
+  if (inp.dataset.k === 'role') { const w = inp.closest('td').querySelector('.mg-wrap'); const x = usersCache.find((y) => y.u === u); if (w && x) w.innerHTML = baseOfChoice(inp.value) === 'truongbp' ? `<button type="button" class="link mg" data-act="manages" data-u="${esc(u)}">${esc((uDraft[u]?.manages ?? (x.manages || []).join(',')) ? 'Xem thêm: ' + (uDraft[u]?.manages ?? (x.manages || []).join(',')).split(',').join(', ') : 'Xem thêm phòng khác…')}</button>` : ''; }
   updateUsersBar();
 });
 $('#tbl-users').addEventListener('change', (e) => {
@@ -1378,7 +1384,7 @@ $('#bk-apply').onclick = () => {
     if (vnd !== undefined) setDraft(u, 'dailyVnd', vnd);
     if (hrs !== undefined) setDraft(u, 'limitHours', hrs);
     if (img !== undefined) setDraft(u, 'imagesPerDay', img);
-    if (deep) setDraft(u, 'allowDeep', deep === '1');
+    if (deep) setDraft(u, 'pdeep', deep === 'g' ? '' : deep);
   }
   const checked = new Set(rows);
   renderUsers();
@@ -1390,7 +1396,7 @@ $('#btn-users-undo').onclick = () => { for (const k of Object.keys(uDraft)) dele
 $('#btn-users-save').onclick = async () => {
   const items = Object.entries(uDraft).map(([u, d]) => {
     const it = { u };
-    for (const [k, v] of Object.entries(d)) it[k] = k === 'allowDeep' ? v : (k === 'dailyVnd' || k === 'imagesPerDay' || k === 'limitHours') ? (v === '' ? null : +v) : v;
+    for (const [k, v] of Object.entries(d)) { if (k === 'pdeep') it.perms = { deep: v === '' ? null : v === '1' }; else it[k] = (k === 'dailyVnd' || k === 'imagesPerDay' || k === 'limitHours') ? (v === '' ? null : +v) : v; }
     return it;
   });
   const bad = items.find((it) => ['dailyVnd', 'imagesPerDay', 'limitHours'].some((k) => it[k] !== undefined && it[k] !== null && !(it[k] >= 0)));
@@ -1425,10 +1431,10 @@ $('#tbl-users').addEventListener('click', async (e) => {
   const u = usersCache.find((x) => x.u === b.dataset.u);
   if (b.dataset.act === 'edit') {
     const f = $('#f-user').elements;
-    f.u.value = u.u; f.name.value = u.name; f.dept.innerHTML = deptOptions(u.dept || ''); f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.allowDeep.checked = u.allowDeep; f.email.value = u.email || '';
+    f.u.value = u.u; f.name.value = u.name; f.dept.innerHTML = deptOptions(u.dept || ''); f.dept.value = u.dept || ''; f.pw.value = ''; f.dailyVnd.value = u.dailyVnd ?? ''; f.limitHours.value = u.limitHours ?? ''; f.imagesPerDay.value = u.imagesPerDay ?? ''; f.pdeep.value = pdeepOf(u); f.email.value = u.email || '';
     const lockRole = u.role === 'owner' || u.u === me.u || (!isOwnerMe() && u.role === 'admin');
     if (lockRole && ![...f.role.options].some((o) => o.value === u.role)) f.role.insertAdjacentHTML('beforeend', `<option value="${u.role}">${ROLE_VI[u.role]}</option>`);
-    f.role.value = u.role; f.role.disabled = lockRole;
+    f.role.value = u.roleId || u.role; f.role.disabled = lockRole;
     f.pw.scrollIntoView({ behavior: 'smooth', block: 'center' }); f.pw.focus();
   } else if (b.dataset.act === 'toggle') {
     const r = await api('/api/admin/users', { body: { u: u.u, active: !u.active } }).catch((err) => toast(err.message));
@@ -1454,7 +1460,7 @@ $('#tbl-users').addEventListener('click', async (e) => {
 $('#f-user').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, allowDeep: f.allowDeep.checked, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value, email: f.email.value };
+  const body = { u: f.u.value, name: f.name.value, dept: f.dept.value, perms: { deep: f.pdeep.value === '' ? null : f.pdeep.value === '1' }, limitHours: f.limitHours.value === '' ? null : +f.limitHours.value, imagesPerDay: f.imagesPerDay.value === '' ? null : +f.imagesPerDay.value, email: f.email.value };
   if (isOwnerMe()) body.dailyVnd = f.dailyVnd.value === '' ? null : +f.dailyVnd.value;
   if (!f.role.disabled) body.role = f.role.value;
   if (f.pw.value) body.pw = f.pw.value;
@@ -2816,3 +2822,124 @@ $$('[data-close]').forEach((b) => (b.onclick = () => b.closest('dialog').close()
 
 bindChips();
 boot();
+
+// ---------- Bộ phận & vai trò (0.33.0) ----------
+// Quyền = vai trò + bộ phận; bật/tắt riêng ở từng người thì thắng; quản trị luôn có mọi quyền.
+let OG = null, ogPane = 'og-dept', ogOpen = '', ogDeptOpen = '';
+const ogSel = new Set();
+const OG_SHORT = { price: 'Xem giá', market: 'Giá đối thủ', deep: 'Phân tích kỹ', image: 'Tạo ảnh', research: 'Tìm hiểu sâu' };
+async function loadOrg() {
+  try { OG = await api('/api/admin/org'); } catch (e) { return toast(e.message); }
+  renderOrg();
+}
+async function ogDo(body, ok = 'Đã lưu') {
+  try { const r = await api('/api/admin/org', { body }); OG = r.org; renderOrg(); if (ok) toast(ok); return r; }
+  catch (e) { toast(e.message); renderOrg(); return null; }
+}
+const ogPermHead = () => OG.perms.map((p) => `<th class="og-p" title="${esc(p.hint)}${p.ownerOnly ? ' · chỉ quản trị cao nhất đổi' : ''}">${esc(OG_SHORT[p.k] || p.name)}</th>`).join('');
+const ogCells = (perms, kind, id, lockAll) => OG.perms.map((p) => {
+  const lock = lockAll || (p.ownerOnly && !OG.canPrice);
+  return `<td class="og-p"><label class="og-tick" title="${esc(p.name)}${lock && !lockAll ? ' · chỉ quản trị cao nhất đổi' : ''}"><input type="checkbox" data-kind="${kind}" data-id="${esc(id)}" data-p="${p.k}"${perms[p.k] ? ' checked' : ''}${lock ? ' disabled' : ''}><span></span></label></td>`;
+}).join('');
+function renderOrg() {
+  if (!OG) return;
+  $$('.org-seg button').forEach((b) => b.classList.toggle('on', b.dataset.og === ogPane));
+  $$('.og-pane').forEach((s) => (s.hidden = s.id !== ogPane));
+  $('#og-n-dept').textContent = OG.depts.length; $('#og-n-role').textContent = OG.roles.length; $('#og-n-people').textContent = OG.users.length;
+  // Bộ phận
+  const people = (d) => OG.users.filter((x) => looseJs(x.dept).trim() === looseJs(d).trim());
+  $('#og-dept-tbl').innerHTML = `<thead><tr><th class="og-name">Bộ phận</th>${ogPermHead()}<th class="og-act"></th></tr></thead><tbody>` +
+    OG.depts.map((d) => `<tr><td class="og-name"><button type="button" class="link og-open" data-dept="${esc(d.name)}"><b>${esc(d.name)}</b></button><small>${d.n} người${d.heads.length ? ' · Trưởng phòng: ' + esc(d.heads.join(', ')) : ''}</small></td>${ogCells(d.perms, 'dept', d.name)}` +
+      `<td class="og-act"><button type="button" class="link" data-og-act="dept-rename" data-id="${esc(d.name)}" title="Đổi tên">Đổi tên</button><button type="button" class="link danger" data-og-act="dept-del" data-id="${esc(d.name)}" title="Xóa">Xóa</button></td></tr>` +
+      (ogDeptOpen === d.name ? `<tr class="og-sub"><td colspan="${OG.perms.length + 2}">${people(d.name).length ? people(d.name).map((x) => `<span class="og-who">${esc(x.name)} <small>${esc(x.roleName)}</small></span>`).join('') : '<span class="muted">Chưa có ai. Chuyển người vào ở mục Từng người.</span>'}</td></tr>` : '')).join('') +
+    (OG.noDept ? `<tr class="og-dim"><td class="og-name" colspan="${OG.perms.length + 2}"><small>${OG.noDept} người chưa có bộ phận (chỉ có quyền theo vai trò)</small></td></tr>` : '') + '</tbody>';
+  // Vai trò
+  const baseName = (k) => OG.bases.find((b) => b.k === k)?.name.split(':')[0] || 'Nhân viên';
+  $('#og-role-base').innerHTML = OG.bases.map((b) => `<option value="${b.k}">Quyền nền: ${esc(b.name.split(':')[0])}</option>`).join('');
+  $('#og-role-tbl').innerHTML = `<thead><tr><th class="og-name">Vai trò</th>${ogPermHead()}<th class="og-act"></th></tr></thead><tbody>` +
+    `<tr class="og-dim"><td class="og-name"><b>Quản trị, Quản trị cao nhất</b><small>Luôn có mọi quyền</small></td>${ogCells(Object.fromEntries(OG.perms.map((p) => [p.k, true])), 'none', '', true)}<td></td></tr>` +
+    OG.roles.map((r) => `<tr><td class="og-name"><b>${esc(r.name)}</b><small>${r.builtin ? 'có sẵn' : `quyền nền <select class="og-base" data-id="${esc(r.id)}">${OG.bases.map((b) => `<option value="${b.k}"${b.k === r.base ? ' selected' : ''}>${esc(b.name.split(':')[0])}</option>`).join('')}</select>`} · ${r.n} người</small></td>${ogCells(r.perms, 'role', r.id)}` +
+      `<td class="og-act">${r.builtin ? '' : `<button type="button" class="link" data-og-act="role-rename" data-id="${esc(r.id)}">Đổi tên</button><button type="button" class="link danger" data-og-act="role-del" data-id="${esc(r.id)}">Xóa</button>`}</td></tr>`).join('') + '</tbody>';
+  // Từng người
+  const fd = $('#og-fdept'), keepD = fd.value;
+  fd.innerHTML = `<option value="">Mọi bộ phận</option>${OG.depts.map((d) => `<option>${esc(d.name)}</option>`).join('')}<option value="__none">Chưa có bộ phận</option>`; fd.value = keepD;
+  $('#og-bk-dept').innerHTML = `<option value="">Bộ phận: giữ nguyên</option>${OG.depts.map((d) => `<option>${esc(d.name)}</option>`).join('')}`;
+  $('#og-bk-role').innerHTML = `<option value="">Vai trò: giữ nguyên</option>${OG.roles.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}`;
+  renderOrgPeople();
+}
+function renderOrgPeople() {
+  const q = looseJs($('#og-q').value.trim()), fd = $('#og-fdept').value;
+  const list = OG.users.filter((x) => (!q || looseJs(x.name + ' ' + x.u).includes(q)) && (!fd || (fd === '__none' ? !x.dept : looseJs(x.dept) === looseJs(fd))));
+  const chips = (x) => OG.perms.map((p) => { const e = x.eff[p.k]; return `<i class="og-chip${e.on ? ' on' : ''}${e.own !== undefined ? ' own' : ''}" title="${esc(p.name)}: ${e.on ? 'có' : 'không'} · ${esc(e.from.join(', ') || 'vai trò và bộ phận không có')}">${esc(OG_SHORT[p.k])}</i>`; }).join('');
+  $('#og-list').innerHTML = list.map((x) => {
+    const lock = x.admin || x.u === OG.me;
+    const row = `<li class="og-person${ogOpen === x.u ? ' open' : ''}${x.active ? '' : ' off'}"><div class="og-top"><input type="checkbox" class="og-pick" data-u="${esc(x.u)}"${ogSel.has(x.u) ? ' checked' : ''}${lock ? ' disabled' : ''} aria-label="Chọn ${esc(x.name)}">` +
+      `<button type="button" class="og-who-btn" data-u="${esc(x.u)}"><b>${esc(x.name)}</b><small>${esc(x.u)} · ${esc(x.dept || 'chưa có bộ phận')} · ${esc(x.roleName)}${x.active ? '' : ' · đã khóa'}</small></button><span class="og-chips">${chips(x)}</span></div>`;
+    if (ogOpen !== x.u) return row + '</li>';
+    if (lock) return row + `<div class="og-detail"><p class="muted">${x.admin ? 'Quản trị luôn có mọi quyền. Đổi vai trò quản trị ở thẻ Tài khoản.' : 'Không tự đổi quyền của chính mình.'}</p></div></li>`;
+    const permRows = OG.perms.map((p) => {
+      const e = x.eff[p.k], ownV = e.own === true ? '1' : e.own === false ? '0' : '';
+      const baseTxt = e.own === undefined ? (e.on ? 'có, từ ' + e.from.join(' và ') : 'không, vai trò và bộ phận chưa có') : e.on ? 'có, bật riêng' : 'không, tắt riêng';
+      const lockP = p.ownerOnly && !OG.canPrice;
+      return `<div class="og-prow"><div><b>${esc(p.name)}</b><small class="${e.on ? 'og-yes' : ''}">${esc(baseTxt)}</small></div><select data-op="${p.k}"${lockP ? ' disabled title="Chỉ quản trị cao nhất đổi"' : ''}>${[['', 'Theo nhóm'], ['1', 'Bật riêng'], ['0', 'Tắt riêng']].map(([v, t]) => `<option value="${v}"${ownV === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`;
+    }).join('');
+    return row + `<div class="og-detail" data-u="${esc(x.u)}"><div class="og-two"><label>Bộ phận<select data-of="dept"><option value="">— chưa có —</option>${OG.depts.map((d) => `<option${d.name === x.dept ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>` +
+      `<label>Vai trò<select data-of="role">${OG.roles.map((r) => `<option value="${esc(r.id)}"${(x.roleId || x.role) === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label></div>` +
+      `<p class="og-h">Quyền của ${esc(x.name)}</p>${permRows}<div class="row"><button type="button" class="btn primary" data-og-save="${esc(x.u)}">Lưu</button><button type="button" class="btn" data-og-close>Đóng</button></div></div></li>`;
+  }).join('') || '<li class="muted og-empty">Không thấy ai khớp.</li>';
+  $('#og-sel').textContent = ogSel.size ? `Đã chọn ${ogSel.size} người` : 'Tick người để chuyển nhiều người một lần';
+}
+$$('.org-seg button').forEach((b) => (b.onclick = () => { ogPane = b.dataset.og; renderOrg(); }));
+$('#og-q').oninput = () => renderOrgPeople();
+$('#og-fdept').onchange = () => renderOrgPeople();
+$('#t-org').addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.matches('input[data-kind="dept"], input[data-kind="role"]')) {
+    const row = $$(`input[data-kind="${t.dataset.kind}"][data-id="${CSS.escape(t.dataset.id)}"]`, $('#t-org'));
+    const perms = Object.fromEntries(row.map((c) => [c.dataset.p, c.checked]));
+    await ogDo(t.dataset.kind === 'dept' ? { act: 'dept-perms', name: t.dataset.id, perms } : { act: 'role-edit', id: t.dataset.id, perms });
+  } else if (t.matches('select.og-base')) {
+    await ogDo({ act: 'role-edit', id: t.dataset.id, base: t.value }, 'Đã đổi quyền nền');
+  } else if (t.matches('.og-pick')) {
+    if (t.checked) ogSel.add(t.dataset.u); else ogSel.delete(t.dataset.u);
+    $('#og-sel').textContent = ogSel.size ? `Đã chọn ${ogSel.size} người` : 'Tick người để chuyển nhiều người một lần';
+  }
+});
+$('#t-org').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.classList.contains('og-open')) { ogDeptOpen = ogDeptOpen === b.dataset.dept ? '' : b.dataset.dept; return renderOrg(); }
+  if (b.classList.contains('og-who-btn')) { ogOpen = ogOpen === b.dataset.u ? '' : b.dataset.u; return renderOrgPeople(); }
+  if (b.hasAttribute('data-og-close')) { ogOpen = ''; return renderOrgPeople(); }
+  const a = b.dataset.ogAct, id = b.dataset.id;
+  if (a === 'dept-rename') {
+    const to = prompt(`Tên mới cho bộ phận "${id}" (người, phòng xem thêm, tài sản, kiến thức và ghi nhớ chung của bộ phận đi theo tên mới):`, id);
+    if (to && to.trim() && to.trim() !== id) await ogDo({ act: 'dept-rename', from: id, to: to.trim() }, 'Đã đổi tên bộ phận');
+  } else if (a === 'dept-del') {
+    if (confirm(`Xóa bộ phận "${id}"? Chỉ xóa được khi không còn ai trong bộ phận.`)) await ogDo({ act: 'dept-del', name: id }, 'Đã xóa bộ phận');
+  } else if (a === 'role-rename') {
+    const r = OG.roles.find((x) => x.id === id); const to = prompt('Tên mới cho vai trò:', r?.name || '');
+    if (to && to.trim() && to.trim() !== r?.name) await ogDo({ act: 'role-edit', id, name: to.trim() }, 'Đã đổi tên vai trò');
+  } else if (a === 'role-del') {
+    const r = OG.roles.find((x) => x.id === id);
+    if (confirm(`Xóa vai trò "${r?.name}"? Chỉ xóa được khi không còn ai giữ vai trò này.`)) await ogDo({ act: 'role-del', id }, 'Đã xóa vai trò');
+  } else if (b.dataset.ogSave) {
+    const box = b.closest('.og-detail'), u = b.dataset.ogSave, x = OG.users.find((y) => y.u === u);
+    const perms = Object.fromEntries($$('select[data-op]', box).filter((s) => !s.disabled).map((s) => [s.dataset.op, s.value === '' ? null : s.value === '1']));
+    const body = { u, perms };
+    const d = $('select[data-of="dept"]', box).value, r = $('select[data-of="role"]', box).value;
+    if (d !== x.dept) body.dept = d;
+    if (r !== (x.roleId || x.role)) body.role = r;
+    try { await api('/api/admin/users', { body }); toast('Đã lưu ' + x.name); ogOpen = ''; loadOrg(); } catch (err) { toast(err.message); }
+  }
+});
+$('#og-bk-go').onclick = async () => {
+  const dept = $('#og-bk-dept').value, role = $('#og-bk-role').value;
+  if (!ogSel.size) return toast('Tick chọn người trước');
+  if (!dept && !role) return toast('Chọn bộ phận hoặc vai trò cần chuyển sang');
+  const items = [...ogSel].map((u) => ({ u, ...(dept ? { dept } : {}), ...(role ? { role } : {}) }));
+  try { const r = await api('/api/admin/users/bulk', { body: { items } }); toast(`Đã chuyển ${r.saved} người`); ogSel.clear(); loadOrg(); } catch (err) { toast(err.message); }
+};
+$('#f-og-dept').addEventListener('submit', async (e) => { e.preventDefault(); const n = e.target.name.value.trim(); if (n && await ogDo({ act: 'dept-add', name: n }, 'Đã thêm bộ phận')) e.target.reset(); });
+$('#f-og-role').addEventListener('submit', async (e) => { e.preventDefault(); const n = e.target.name.value.trim(); if (n && await ogDo({ act: 'role-add', name: n, base: e.target.base.value }, 'Đã thêm vai trò')) e.target.reset(); });
+// Nút "Đổi ở Bộ phận & vai trò" ở thẻ Hàng tồn và Giá đối thủ
+document.addEventListener('click', (e) => { if (!e.target.closest('[data-org-open]')) return; const t = $('.tabs button[data-tab="t-org"]'); if (t && !t.hidden) { t.click(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });

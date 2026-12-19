@@ -282,6 +282,7 @@
         <button data-tab="t-dash" class="on">Tổng quan</button>
         <button data-tab="t-key">Khóa & cài đặt</button>
         <button data-tab="t-users">Tài khoản</button>
+        <button data-tab="t-org">Bộ phận &amp; vai trò</button>
         <button data-tab="t-usage">Chi phí</button>
         <button data-tab="t-sys">Hệ thống</button>
         <button data-tab="t-kb">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
@@ -358,7 +359,7 @@
           <label>Giá ước tính 1 ảnh Gemini (đ)<input name="imageVndGemini" type="number" min="0"></label>
           <label>Giá ước tính 1 ảnh OpenAI (đ)<input name="imageVndOpenai" type="number" min="0"></label>
           <label class="full">Số điều AI ghi nhớ tối đa mỗi người, theo bộ phận (mỗi dòng "Bộ phận = số"; "Khác" cho bộ phận còn lại; tối đa 10000)<textarea name="memoryLimits" rows="4"></textarea></label>
-          <label class="full">Danh sách bộ phận (mỗi dòng một bộ phận; hiện ở ô chọn Bộ phận trong Tài khoản)<textarea name="departments" rows="5"></textarea></label>
+          <p class="full muted">Danh sách bộ phận nay sửa ở thẻ <b>Bộ phận &amp; vai trò</b> (thêm, đổi tên, xóa, tích quyền).</p>
           <label class="full">Nhóm ghi nhớ theo bộ phận (mỗi dòng "Bộ phận: nhóm (gợi ý); nhóm; …" — dòng "Chung" áp cho mọi bộ phận). AI tự xếp mỗi điều vào đúng nhóm; không hợp nhóm nào thì để "Khác" và đề xuất nhóm mới.<textarea name="memoryGroups" rows="6"></textarea></label>
           <p class="full muted" id="mem-suggest"></p>
           <label class="full">Hướng dẫn thêm cho AI (vd mẫu báo cáo sếp hay dùng)<textarea name="extraPrompt" rows="5"></textarea></label>
@@ -375,7 +376,7 @@
           <tr><td>Kế toán (xem giá tài sản)</td><td>Quyền, không phải phòng ban: người của phòng Kế toán mà cần xem giá tài sản thì chọn quyền này. Xem toàn bộ tài sản kèm giá mua, xuất Excel; hạn mức ghi nhớ theo dòng "Kế toán".</td></tr>
           <tr><td>Nhân viên bán hàng</td><td>Như Nhân viên; chọn vai trò này thì Bộ phận tự là Bán hàng. Trưởng phòng Bán hàng xem được sổ số liệu và tài sản của các nhân viên này.</td></tr>
           <tr><td>Nhân viên</td><td>Dùng AI; chỉ thấy dữ liệu, máy và sổ của chính mình.</td></tr></table>
-          <p class="muted"><b>Bộ phận</b> là phòng ban (Bán hàng, Kho, Kế toán…), sửa danh sách ở Hệ thống → "Danh sách bộ phận". <b>Vai trò</b> là quyền trên cổng. "Phân tích kỹ", hạn mức, số ảnh mỗi ngày vẫn chỉnh riêng từng người.</p>
+          <p class="muted"><b>Bộ phận</b> là phòng ban (Bán hàng, Kho, Kế toán…). <b>Vai trò</b> là quyền trên cổng. Thêm bộ phận, vai trò và tích quyền cho cả nhóm ở thẻ <b>Bộ phận &amp; vai trò</b>. Cột "Phân tích kỹ" ở đây là quyền riêng của từng người: "Theo nhóm" là theo vai trò và bộ phận.</p>
         </details>
         <p class="muted">Sửa thẳng trong bảng (ô đã sửa tô vàng), rồi bấm <b>Lưu thay đổi</b> một lần cho tất cả. Muốn đặt cùng một giá trị cho nhiều người: tick các dòng → điền ở thanh dưới → <b>Áp cho dòng đã chọn</b>.</p>
         <div class="bulk-bar">
@@ -384,7 +385,7 @@
           <input id="bk-vnd" placeholder="Hạn mức đ/chu kỳ (md = mặc định)">
           <input id="bk-hours" placeholder="Chu kỳ giờ (md = mặc định)">
           <input id="bk-img" placeholder="Ảnh/ngày (md = mặc định)">
-          <select id="bk-deep"><option value="">Phân tích kỹ: giữ nguyên</option><option value="1">Phân tích kỹ: Có</option><option value="0">Phân tích kỹ: Không</option></select>
+          <select id="bk-deep"><option value="">Phân tích kỹ: giữ nguyên</option><option value="g">Phân tích kỹ: theo nhóm</option><option value="1">Phân tích kỹ: bật riêng</option><option value="0">Phân tích kỹ: tắt riêng</option></select>
           <button class="btn" type="button" id="bk-apply">Áp cho dòng đã chọn</button>
         </div>
         <div class="tblwrap"><table class="tbl utbl" id="tbl-users"></table></div>
@@ -413,7 +414,7 @@
           <label>Chu kỳ (giờ, trống = mặc định)<input name="limitHours" type="number" min="1" max="168"></label>
           <label>Ảnh/ngày (trống = mặc định, 0 = không cho tạo ảnh)<input name="imagesPerDay" type="number" min="0"></label>
           <label>Vai trò<select name="role"></select></label>
-          <label class="check"><input type="checkbox" name="allowDeep"> Mô hình mạnh khi "Phân tích kỹ" (câu không cần tra mạng thì không tính lượt)</label>
+          <label>Phân tích kỹ (mô hình mạnh)<select name="pdeep"><option value="">Theo vai trò và bộ phận</option><option value="1">Bật riêng người này</option><option value="0">Tắt riêng người này</option></select></label>
           <div class="full"><button class="btn primary">Lưu tài khoản</button> <span class="muted" id="user-out"></span></div>
         </form>
       </div>
@@ -506,7 +507,7 @@
           </form>
         </div>
         <h2>Bảng giá</h2>
-        <p class="muted">Tab <b>Bảng giá</b> của bảng tính bán hàng gửi lên cùng lượt với tab Hàng tồn. Chỉ các vai trò chọn dưới đây (và quản trị) hỏi giá được; câu trả lời có giá luôn kèm giờ cập nhật và nhắc nơi xem giá chốt. Người khác hỏi giá thì AI nói tài khoản chưa được xem giá.</p>
+        <p class="muted">Tab <b>Bảng giá</b> của bảng tính bán hàng gửi lên cùng lượt với tab Hàng tồn. Chỉ người có quyền <b>Xem bảng giá</b> (đặt ở thẻ Bộ phận &amp; vai trò) và quản trị hỏi giá được; câu trả lời có giá luôn kèm giờ cập nhật và nhắc nơi xem giá chốt. Người khác hỏi giá thì AI nói tài khoản chưa được xem giá.</p>
         <div id="pr-state" class="muted"></div>
         <form id="f-pr-cfg" class="owner-only">
           <div class="row" id="pr-roles"></div>
@@ -539,6 +540,30 @@
         </form>
         <h2>Lần thu gần nhất</h2>
         <div class="tblwrap"><table class="tbl" id="mk-pages"></table></div>
+      </div>
+      <div id="t-org" class="tab card hidden">
+        <h2>Bộ phận &amp; vai trò</h2>
+        <p class="org-rule">Quyền của một người = quyền của <b>vai trò</b> + quyền của <b>bộ phận</b>. Bật hoặc tắt riêng ở từng người thì <b>quyền riêng thắng</b>. Quản trị luôn có mọi quyền.</p>
+        <div class="org-seg" role="tablist">
+          <button type="button" role="tab" data-og="og-dept" class="on">Bộ phận <i id="og-n-dept"></i></button>
+          <button type="button" role="tab" data-og="og-role">Vai trò <i id="og-n-role"></i></button>
+          <button type="button" role="tab" data-og="og-people">Từng người <i id="og-n-people"></i></button>
+        </div>
+        <section id="og-dept" class="og-pane">
+          <p class="muted">Tích quyền cho cả bộ phận: ai ở bộ phận đó cũng được, dù vai trò không có. Bấm tên bộ phận để xem người trong đó.</p>
+          <div class="tblwrap"><table class="tbl org-mx" id="og-dept-tbl"></table></div>
+          <form id="f-og-dept" class="row org-add"><input name="name" placeholder="Tên bộ phận mới, vd Showroom Phúc Lợi" maxlength="60" required><button class="btn primary">Thêm bộ phận</button></form>
+        </section>
+        <section id="og-role" class="og-pane" hidden>
+          <p class="muted"><b>Quyền nền</b> quyết định xem dữ liệu của ai: Nhân viên chỉ của mình, Trưởng phòng xem tài sản và sổ số liệu của phòng, Kế toán xem mọi tài sản kèm giá mua. Vai trò có sẵn không xóa được.</p>
+          <div class="tblwrap"><table class="tbl org-mx" id="og-role-tbl"></table></div>
+          <form id="f-og-role" class="row org-add"><input name="name" placeholder="Tên vai trò mới, vd Thủ kho, PG, Kỹ thuật" maxlength="60" required><select name="base" id="og-role-base"></select><button class="btn primary">Thêm vai trò</button></form>
+        </section>
+        <section id="og-people" class="og-pane" hidden>
+          <div class="row org-find"><input id="og-q" placeholder="Tìm họ tên hoặc tên đăng nhập" autocomplete="off"><select id="og-fdept"></select></div>
+          <div class="row org-bulk"><span id="og-sel" class="muted">Tick người để chuyển nhiều người một lần</span><select id="og-bk-dept"></select><select id="og-bk-role"></select><button class="btn" type="button" id="og-bk-go">Chuyển người đã chọn</button></div>
+          <ul class="org-people" id="og-list"></ul>
+        </section>
       </div>
       <div id="t-zalo" class="tab card hidden">
         <h2>Bản trực Zalo AI</h2>

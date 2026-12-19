@@ -30,7 +30,7 @@ import { OrderIndex, matchOrder } from './lib/order.mjs';
 import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES, siteName as marketSiteName, siteOf as marketSiteOf } from './lib/market.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.32.1';
+const VERSION = '0.33.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -330,7 +330,7 @@ function usageView(u) {
   return v;
 }
 const hideMoney = (u, msg) => (isOwner(u) ? msg : (({ vnd, ...x }) => x)(msg));
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: !!u.allowDeep, pronoun: u.pronoun || null, roleName: ROLES[u.role] || ROLES.user, email: u.email || '', manages: u.manages || [] });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: can(u, 'deep'), pronoun: u.pronoun || null, roleName: customRoleOf(u)?.name || ROLES[u.role] || ROLES.user, roleId: u.roleId || '', perms: u.perms || {}, eff: permInfo(u), email: u.email || '', manages: u.manages || [] });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -723,7 +723,7 @@ function imagesUsedToday(uname) {
   const today = vnDate();
   return usageLines().filter((x) => x.u === uname && x.day === today && x.kind === 'image' && !x.test).length;
 }
-const imageCap = (u) => (u.imagesPerDay ?? settings().imagesPerDay);
+const imageCap = (u) => (can(u, 'image') ? u.imagesPerDay ?? settings().imagesPerDay : 0);
 function imageTool(providers) {
   return {
     name: 'tao_anh',
@@ -816,13 +816,23 @@ function applyUserEdit(all, b, me) {
     if (x.role === 'owner' && !b.active) throw Error('Không khóa được quản trị cao nhất');
     x.active = !!b.active;
   }
-  if (b.allowDeep !== undefined) x.allowDeep = !!b.allowDeep;
   if (b.imagesPerDay !== undefined) x.imagesPerDay = b.imagesPerDay === null || b.imagesPerDay === '' ? null : Math.max(0, Math.floor(+b.imagesPerDay || 0));
   if (b.dailyVnd !== undefined && !isOwner(me)) throw Error('Chỉ quản trị cao nhất đặt hạn mức tiền');
   if (b.dailyVnd !== undefined) x.dailyVnd = b.dailyVnd === null || b.dailyVnd === '' ? null : Math.max(0, +b.dailyVnd || 0);
   if (b.limitHours !== undefined) x.limitHours = b.limitHours === null || b.limitHours === '' ? null : Math.max(1, Math.min(168, Math.round(+b.limitHours || 1)));
   // Vai trò ("assetRole" là tên cũ của quyền tài sản, chỉ áp cho nhân viên / kế toán / trưởng bộ phận)
-  const want = b.role !== undefined ? String(b.role || 'user') : b.assetRole !== undefined && !isAdmin(x) ? String(b.assetRole || 'user') : undefined;
+  // Vai trò tự tạo (0.33.0): gửi id vai trò → role = quyền nền của nó, roleId = id
+  let want = b.role !== undefined ? String(b.role || 'user') : b.assetRole !== undefined && !isAdmin(x) ? String(b.assetRole || 'user') : undefined;
+  const cr = want !== undefined ? org().roles.find((r) => r.id === want) : null;
+  if (cr) {
+    if ((x.roleId || '') !== cr.id) {
+      if (x.u === me.u) throw Error('Không tự đổi vai trò của chính mình');
+      if (x.role === 'owner') throw Error('Không đổi được vai trò quản trị cao nhất');
+      if (x.role === 'admin' && !isOwner(me)) throw Error('Chỉ quản trị cao nhất cấp hoặc gỡ quyền quản trị');
+    }
+    x.roleId = cr.id; want = cr.base;
+  } else if (want !== undefined && want !== x.role && x.roleId) delete x.roleId;
+  else if (want !== undefined && want === x.role && x.roleId && ROLES[want]) { if (x.u === me.u) throw Error('Không tự đổi vai trò của chính mình'); delete x.roleId; }
   if (want !== undefined && want !== x.role) {
     if (!ROLES[want] || want === 'owner') throw Error('Vai trò không đúng');
     if (x.u === me.u) throw Error('Không tự đổi vai trò của chính mình');
@@ -838,6 +848,14 @@ function applyUserEdit(all, b, me) {
       .filter((d) => { const k = looseTxt(d); if (!k || k === own || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 10);
   }
   if (x.role === 'truongbp' && !x.dept) throw Error(`${x.name || x.u}: trưởng bộ phận phải có Bộ phận`);
+  // "Phân tích kỹ" kiểu cũ (một ô tick): bằng với quyền theo vai trò / bộ phận thì bỏ quyền riêng, khác thì thành quyền riêng
+  if (b.allowDeep !== undefined && !(b.perms && 'deep' in b.perms)) {
+    const wantDeep = !!b.allowDeep, base = !!permInfo({ ...x, perms: {} }).deep?.base;
+    b = { ...b, perms: { ...(b.perms || {}), deep: wantDeep === base ? null : wantDeep } };
+  }
+  if (isAdmin(x)) { delete x.roleId; delete x.perms; }
+  else applyPermEdit(x, b.perms, me);
+  if (!isAdmin(x)) x.allowDeep = can(x, 'deep'); // giữ ô cũ khớp quyền thật (về bản cũ vẫn đúng)
   if (b.email !== undefined) { const e = String(b.email || '').trim().toLowerCase(); if (e && !validEmail(e)) throw Error(`Email không hợp lệ: ${e}`); x.email = e; }
   return { x, created, pwChanged: !!b.pw };
 }
@@ -919,7 +937,204 @@ const stock = new Stock(P('stock'));
 // Mỗi sáng (giờ quản trị đặt) máy chủ đọc một lần các trang danh mục công khai của siêu thị điện máy, tôn trọng robots.txt,
 // từng trang một, nghỉ giữa các lượt. Kết quả dùng chung cho mọi tài khoản: bảng tin hiện khi mở app.
 const market = new Market(P('market'));
-const canSeeMarket = (u) => { const c = market.config(); return !!u && c.on && (isAdmin(u) || (c.viewRoles || []).includes(u.role)); };
+// ---------- Bộ phận, vai trò, phân quyền (0.33.0) ----------
+// Quyền của một người = quyền của vai trò + quyền của bộ phận (chỉ cộng thêm), rồi quyền riêng của tài khoản (bật / tắt) thắng.
+// Quản trị và quản trị cao nhất luôn có mọi quyền; bảng tích không cấp được quyền quản trị.
+// Vai trò tự tạo có "quyền nền" (Nhân viên / Trưởng phòng / Kế toán): tài khoản giữ role = quyền nền như trước, roleId = vai trò tự tạo,
+// nên mọi chỗ cũ (tài sản, sổ số liệu, duyệt kiến thức) vẫn chạy đúng. Danh sách bộ phận vẫn là settings.departments.
+const PERMS = [
+  { k: 'price', name: 'Xem bảng giá', hint: 'AI tra giá bán, mục "Rẻ hơn giá mình", câu hỏi giá khi luyện tập', ownerOnly: true },
+  { k: 'market', name: 'Xem giá đối thủ', hint: 'Bảng tin giá đối thủ và ô vàng khi mở cuộc trò chuyện mới' },
+  { k: 'deep', name: 'Phân tích kỹ', hint: 'Dùng mô hình mạnh khi tích ô Phân tích kỹ (tốn tiền hơn)' },
+  { k: 'image', name: 'Tạo ảnh', hint: 'Số ảnh mỗi ngày theo cài đặt chung hoặc ô Ảnh/ngày của từng người' },
+  { k: 'research', name: 'Tìm hiểu sâu', hint: 'AI tra nhiều nguồn rồi viết báo cáo, có số lần mỗi ngày' },
+];
+const PERM_KEYS = PERMS.map((x) => x.k);
+const BUILTIN_ROLES = ['user', 'banhang', 'ketoan', 'truongbp'];
+const ROLE_BASES = { user: 'Nhân viên: xem dữ liệu của mình', truongbp: 'Trưởng phòng: xem tài sản, sổ số liệu của phòng; duyệt kiến thức phòng', ketoan: 'Kế toán: xem mọi tài sản kèm giá mua' };
+const ORG_FILE = P('org.json');
+const cleanPerms = (o) => { const r = {}; for (const k of PERM_KEYS) if (o && o[k] === true) r[k] = true; return r; };
+const saveOrg = (o) => writeJson(ORG_FILE, o);
+// Lần đầu lên 0.33.0: chuyển quyền cũ sang mà không ai mất hay tự có thêm quyền
+function migrateOrg() {
+  const pr = stock.config().priceRoles || [], mv = market.config().viewRoles || [];
+  const builtin = {};
+  for (const r of BUILTIN_ROLES) builtin[r] = cleanPerms({ price: pr.includes(r), market: mv.includes(r), image: true, research: true });
+  const o = { v: 1, at: Date.now(), roles: [], builtin, depts: {} };
+  saveOrg(o);
+  const all = users(); let ch = 0;
+  for (const x of all) {
+    if (isAdmin(x)) continue;
+    const ov = { ...(x.perms || {}) };
+    if (x.allowDeep && ov.deep === undefined) ov.deep = true; // Phân tích kỹ đang bật riêng
+    if (x.imagesPerDay === 0 && ov.image === undefined) ov.image = false; // đang tắt tạo ảnh riêng
+    if (Object.keys(ov).length) { x.perms = ov; ch++; }
+  }
+  if (ch) saveUsers(all);
+  logErr('org', `chuyển quyền cũ sang Bộ phận & vai trò: xem giá cho ${pr.join(', ') || 'không vai trò nào'}; giá đối thủ cho ${mv.join(', ') || 'không vai trò nào'}; ${ch} tài khoản có quyền riêng`);
+  return o;
+}
+function org() {
+  const o = readJson(ORG_FILE, null);
+  if (!o) return migrateOrg();
+  o.roles ||= []; o.builtin ||= {}; o.depts ||= {};
+  return o;
+}
+org(); // chạy chuyển dữ liệu ngay khi máy chủ bật
+const customRoleOf = (u, o = org()) => (u?.roleId ? o.roles.find((r) => r.id === u.roleId) || null : null);
+const roleLabel = (u, o = org()) => customRoleOf(u, o)?.name || (u?.role === 'truongbp' && u.dept ? `Trưởng phòng ${u.dept}` : ROLES[u?.role] || ROLES.user);
+// Quyền cuối cùng của một tài khoản và nguồn của từng quyền
+function permInfo(u, o = org()) {
+  const out = {};
+  if (!u) return out;
+  if (isAdmin(u)) { for (const k of PERM_KEYS) out[k] = { on: true, base: true, from: [ROLES[u.role]] }; return out; }
+  const cr = customRoleOf(u, o);
+  const rp = cr ? cr.perms || {} : o.builtin[u.role] || {};
+  const rn = cr ? cr.name : ROLES[u.role] || ROLES.user;
+  const dk = looseTxt(u.dept), dp = (dk && o.depts[dk]) || {};
+  for (const k of PERM_KEYS) {
+    const from = [];
+    if (rp[k]) from.push('Vai trò ' + rn);
+    if (dp[k]) from.push('Bộ phận ' + u.dept);
+    const own = typeof u.perms?.[k] === 'boolean' ? u.perms[k] : undefined;
+    out[k] = { on: own ?? from.length > 0, base: from.length > 0, from: own === undefined ? from : [own ? 'Bật riêng tài khoản' : 'Tắt riêng tài khoản'], ...(own !== undefined ? { own } : {}) };
+  }
+  return out;
+}
+const can = (u, k) => !!u && (isAdmin(u) || !!permInfo(u)[k]?.on);
+// Ô "ai được xem" kiểu cũ ở thẻ Hàng tồn / Giá đối thủ: ghi thẳng vào quyền các vai trò có sẵn
+const rolesWith = (k) => BUILTIN_ROLES.filter((r) => org().builtin[r]?.[k]);
+function setBuiltinPerm(k, list) {
+  const o = org();
+  for (const r of BUILTIN_ROLES) { const pm = { ...(o.builtin[r] || {}) }; if (list.includes(r)) pm[k] = true; else delete pm[k]; o.builtin[r] = pm; }
+  saveOrg(o);
+}
+// Quyền riêng tài khoản: {k: true | false | null (theo vai trò và bộ phận)}
+function applyPermEdit(x, patch, me) {
+  if (!patch || typeof patch !== 'object') return;
+  const cur = { ...(x.perms || {}) };
+  for (const k of PERM_KEYS) {
+    if (!(k in patch)) continue;
+    const v = patch[k] === null || patch[k] === '' || patch[k] === undefined ? undefined : !!patch[k];
+    if (v === cur[k]) continue;
+    if (k === 'price' && !isOwner(me)) throw Error('Chỉ quản trị cao nhất cấp hoặc gỡ quyền xem bảng giá');
+    if (v === undefined) delete cur[k]; else cur[k] = v;
+    if (k === 'image' && v === true && x.imagesPerDay === 0) x.imagesPerDay = null; // bật riêng tạo ảnh thì bỏ "0 ảnh/ngày" cũ
+  }
+  if (Object.keys(cur).length) x.perms = cur; else delete x.perms;
+}
+// Đổi tên bộ phận: tài khoản, phòng trưởng phòng xem thêm, quyền bộ phận, tài sản, kiến thức, ghi nhớ chung, nhóm ghi nhớ, hạn mức ghi nhớ
+function renameDept(from, to, me) {
+  from = String(from || '').trim(); to = String(to || '').trim().slice(0, 60);
+  const fk = looseTxt(from), tk = looseTxt(to);
+  if (!fk || !deptList().some((d) => looseTxt(d) === fk)) throw Error('Không có bộ phận này');
+  if (!tk) throw Error('Tên bộ phận mới còn trống');
+  if (tk !== fk && deptList().some((d) => looseTxt(d) === tk)) throw Error(`Đã có bộ phận "${to}"`);
+  const same = (d) => looseTxt(d) === fk;
+  const done = { users: 0, assets: 0, kb: 0 };
+  const s = readJson(P('settings.json'), {});
+  const lines = String(settings().departments || '').split(/\n/).map((l) => l.trim()).filter(Boolean);
+  const nl = lines.map((l) => (same(l) ? to : l)); if (!nl.some(same) && !nl.some((l) => looseTxt(l) === tk)) nl.push(to);
+  s.departments = nl.join('\n');
+  const reKey = (txt) => String(txt || '').split(/\n/).map((l) => { const m = /^([^:=]+?)(\s*[:=].*)$/.exec(l); return m && same(m[1]) ? to + m[2] : l; }).join('\n');
+  for (const k of ['memoryGroups', 'memoryLimits']) if (typeof s[k] === 'string') s[k] = reKey(s[k]);
+  saveSettings(s);
+  const all = users();
+  for (const x of all) {
+    if (same(x.dept)) { x.dept = to; done.users++; }
+    if (Array.isArray(x.manages)) x.manages = x.manages.map((d) => (same(d) ? to : d));
+  }
+  saveUsers(all);
+  const o = org(); if (o.depts[fk]) { o.depts[tk] = o.depts[fk]; if (tk !== fk) delete o.depts[fk]; saveOrg(o); }
+  done.assets = assets.renameDept(same, to);
+  done.kb = kb.renameScope(same, to);
+  const of = ledger.file(deptKeyOf(from)), nf = ledger.file(deptKeyOf(to));
+  if (of !== nf && fs.existsSync(of)) {
+    if (fs.existsSync(nf)) { const a = ledger.load(deptKeyOf(from)), b = ledger.load(deptKeyOf(to)); b.notes = [...(b.notes || []), ...(a.notes || [])]; ledger.save(deptKeyOf(to), b); fs.unlinkSync(of); }
+    else fs.renameSync(of, nf);
+  }
+  logErr('org', `${me.u} đổi tên bộ phận "${from}" thành "${to}": ${done.users} tài khoản, ${done.assets} tài sản, ${done.kb} mục kiến thức`);
+  return done;
+}
+function orgView(me) {
+  const o = org(), us = users();
+  return {
+    perms: PERMS, bases: Object.entries(ROLE_BASES).map(([k, name]) => ({ k, name })), canPrice: isOwner(me), me: me.u,
+    roles: [
+      ...BUILTIN_ROLES.map((k) => ({ id: k, name: ROLES[k], builtin: true, base: k, perms: o.builtin[k] || {}, n: us.filter((x) => !x.roleId && x.role === k).length })),
+      ...o.roles.map((r) => ({ id: r.id, name: r.name, builtin: false, base: r.base, perms: r.perms || {}, n: us.filter((x) => x.roleId === r.id && !isAdmin(x)).length })),
+    ],
+    depts: deptList().map((d) => ({ name: d, perms: o.depts[looseTxt(d)] || {}, n: us.filter((x) => sameDept(x.dept, d)).length, heads: us.filter((x) => x.role === 'truongbp' && sameDept(x.dept, d)).map((x) => x.name || x.u) })),
+    noDept: us.filter((x) => !looseTxt(x.dept)).length,
+    users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '', role: x.role, roleId: x.roleId || '', roleName: roleLabel(x, o), active: x.active !== false, admin: isAdmin(x), perms: x.perms || {}, eff: permInfo(x, o) })),
+  };
+}
+function orgAction(b, me) {
+  const o = org(), act = String(b.act || '');
+  const name = String(b.name ?? '').trim().slice(0, 60);
+  const priceGuard = (before, after) => { if (!!before?.price !== !!after?.price && !isOwner(me)) throw Error('Chỉ quản trị cao nhất cấp hoặc gỡ quyền xem bảng giá'); };
+  const s = () => readJson(P('settings.json'), {});
+  if (act === 'dept-add') {
+    if (!looseTxt(name)) throw Error('Tên bộ phận còn trống');
+    if (deptList().some((d) => looseTxt(d) === looseTxt(name))) throw Error(`Đã có bộ phận "${name}"`);
+    const x = s(); x.departments = [...String(settings().departments || '').split(/\n/).map((l) => l.trim()).filter(Boolean), name].join('\n'); saveSettings(x);
+    logErr('org', `${me.u} thêm bộ phận "${name}"`); return { ok: true };
+  }
+  if (act === 'dept-rename') return { ok: true, ...renameDept(b.from, b.to, me) };
+  if (act === 'dept-del') {
+    const k = looseTxt(name); if (!k) throw Error('Chưa chọn bộ phận');
+    const n = users().filter((x) => looseTxt(x.dept) === k).length;
+    if (n) throw Error(`Bộ phận "${name}" còn ${n} người. Chuyển họ sang bộ phận khác trước rồi mới xóa.`);
+    const x = s(); x.departments = String(settings().departments || '').split(/\n/).map((l) => l.trim()).filter((l) => l && looseTxt(l) !== k).join('\n'); saveSettings(x);
+    const all = users(); let ch = false; for (const y of all) if (Array.isArray(y.manages) && y.manages.some((d) => looseTxt(d) === k)) { y.manages = y.manages.filter((d) => looseTxt(d) !== k); ch = true; }
+    if (ch) saveUsers(all);
+    if (o.depts[k]) { delete o.depts[k]; saveOrg(o); }
+    logErr('org', `${me.u} xóa bộ phận "${name}"`); return { ok: true };
+  }
+  if (act === 'dept-perms') {
+    const k = looseTxt(name); if (!k || !deptList().some((d) => looseTxt(d) === k)) throw Error('Không có bộ phận này');
+    const next = cleanPerms(b.perms); priceGuard(o.depts[k], next);
+    if (Object.keys(next).length) o.depts[k] = next; else delete o.depts[k];
+    saveOrg(o); logErr('org', `${me.u} đổi quyền bộ phận "${name}": ${Object.keys(next).join(', ') || 'không quyền nào'}`); return { ok: true };
+  }
+  const taken = (nm, skipId) => BUILTIN_ROLES.concat(['owner', 'admin']).some((k) => looseTxt(ROLES[k]) === looseTxt(nm)) || o.roles.some((r) => r.id !== skipId && looseTxt(r.name) === looseTxt(nm));
+  if (act === 'role-add') {
+    if (!looseTxt(name)) throw Error('Tên vai trò còn trống');
+    if (taken(name)) throw Error(`Đã có vai trò "${name}"`);
+    const base = ROLE_BASES[b.base] ? b.base : 'user';
+    if (o.roles.length >= 40) throw Error('Tối đa 40 vai trò tự tạo');
+    const r = { id: 'r' + crypto.randomBytes(4).toString('hex'), name, base, perms: cleanPerms(b.perms) };
+    priceGuard({}, r.perms);
+    o.roles.push(r); saveOrg(o); logErr('org', `${me.u} thêm vai trò "${name}" (quyền nền ${base})`); return { ok: true, id: r.id };
+  }
+  if (act === 'role-edit') {
+    const id = String(b.id || '');
+    if (BUILTIN_ROLES.includes(id)) {
+      if (b.perms === undefined) throw Error('Vai trò có sẵn chỉ đổi được quyền');
+      const next = cleanPerms(b.perms); priceGuard(o.builtin[id], next); o.builtin[id] = next;
+      saveOrg(o); logErr('org', `${me.u} đổi quyền vai trò ${ROLES[id]}: ${Object.keys(next).join(', ') || 'không quyền nào'}`); return { ok: true };
+    }
+    const r = o.roles.find((x) => x.id === id); if (!r) throw Error('Không có vai trò này');
+    if (b.name !== undefined) { if (!looseTxt(name)) throw Error('Tên vai trò còn trống'); if (taken(name, r.id)) throw Error(`Đã có vai trò "${name}"`); r.name = name; }
+    if (b.perms !== undefined) { const next = cleanPerms(b.perms); priceGuard(r.perms, next); r.perms = next; }
+    if (b.base !== undefined && b.base !== r.base) {
+      if (!ROLE_BASES[b.base]) throw Error('Quyền nền không đúng');
+      const all = users(), mine = all.filter((x) => x.roleId === r.id && !isAdmin(x));
+      if (b.base === 'truongbp') { const bad = mine.filter((x) => !looseTxt(x.dept)); if (bad.length) throw Error(`Trưởng phòng phải có Bộ phận: ${bad.map((x) => x.name || x.u).join(', ')} chưa có`); }
+      r.base = b.base; for (const x of mine) x.role = b.base; saveUsers(all);
+    }
+    saveOrg(o); logErr('org', `${me.u} sửa vai trò "${r.name}"`); return { ok: true };
+  }
+  if (act === 'role-del') {
+    const id = String(b.id || ''); if (BUILTIN_ROLES.includes(id)) throw Error('Không xóa được vai trò có sẵn');
+    const r = o.roles.find((x) => x.id === id); if (!r) throw Error('Không có vai trò này');
+    const n = users().filter((x) => x.roleId === id && !isAdmin(x)).length;
+    if (n) throw Error(`Vai trò "${r.name}" còn ${n} người. Đổi vai trò cho họ trước rồi mới xóa.`);
+    o.roles = o.roles.filter((x) => x.id !== id); saveOrg(o); logErr('org', `${me.u} xóa vai trò "${r.name}"`); return { ok: true };
+  }
+  throw Error('Việc không đúng');
+}
+const canSeeMarket = (u) => { const c = market.config(); return !!u && c.on && can(u, 'market'); };
 function marketFetch(url, o) {
   const tp = +process.env.MARKET_TEST_PORT; // chỉ bộ kiểm thử đặt: mọi tên miền → máy giả trên 127.0.0.1
   if (tp) { const h = new URL(url).hostname; return readLink(url, { ...o, timeoutMs: 8000, testResolve: { [h]: '127.0.0.1' }, testPort: tp, allowAddress: () => true }); }
@@ -1044,7 +1259,7 @@ function stockIngest(rows, meta) {
 }
 // Bảng giá (0.20.0): tab Bảng giá gửi cùng lượt với tab Hàng tồn. Chỉ vai trò được chọn (mặc định Nhân viên bán hàng)
 // và quản trị mới có công cụ tra_gia; người khác hỏi giá thì AI nói tài khoản chưa được xem giá.
-const canSeePrice = (u) => isAdmin(u) || (stock.config().priceRoles || []).includes(u?.role);
+const canSeePrice = (u) => can(u, 'price');
 function priceIngest(rows, meta) {
   const parsed = parsePrices(rows);
   const r = stock.savePrices(parsed, meta);
@@ -1649,7 +1864,7 @@ async function handleChat(u, body, emit) {
   const text = String(body.text || '').trim().slice(0, 20000);
   const fileIds = Array.isArray(body.fileIds) ? body.fileIds.filter(safeId).slice(0, 10) : [];
   if (!text && !fileIds.length) throw Object.assign(new Error('Chưa có câu hỏi'), { code: 400 });
-  const strongU = !!u.allowDeep || isAdmin(u);
+  const strongU = can(u, 'deep');
 
   // Hạn mức
   const today = vnDate();
@@ -1667,7 +1882,7 @@ async function handleChat(u, body, emit) {
   let smart = false, smartDeep = false;
   if (body.ky && !research) {
     const est = researchEstVnd(s);
-    const rOk = researchOn(s) && researchCap(s) > 0 && researchUsedToday(u.u) < researchCap(s)
+    const rOk = researchOn(s) && can(u, 'research') && researchCap(s) > 0 && researchUsedToday(u.u) < researchCap(s)
       && !(s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd * 0.9) && !(win.cap > 0 && win.cap - win.used < est);
     if (rOk || !strongU) { research = researchOn(s) || !strongU; smart = true; } // không đủ điều kiện và không có quyền: báo lý do bên dưới
     else smartDeep = true;
@@ -1675,6 +1890,7 @@ async function handleChat(u, body, emit) {
   const RL = smart ? 'Phân tích kỹ' : 'Tìm hiểu sâu';
   if (research) {
     const cap = researchOn(s) ? researchCap(s) : 0, usedN = researchUsedToday(u.u);
+    if (cap > 0 && !can(u, 'research')) throw Object.assign(new Error(`Tài khoản này chưa được dùng ${RL}. Nhờ quản trị bật ở Quản trị → Bộ phận & vai trò.`), { code: 403 });
     if (cap <= 0) throw Object.assign(new Error(`Quản trị chưa bật ${RL}.`), { code: 403 });
     if (usedN >= cap) throw Object.assign(new Error(`Hôm nay anh/chị đã dùng hết ${cap} lần ${RL}. Mai dùng tiếp được; cần ngay thì bỏ tích ô và hỏi thường (AI vẫn tra mạng được vài lượt).`), { code: 429 });
     if (s.monthlyVnd > 0 && monthSpent >= s.monthlyVnd * 0.9) throw Object.assign(new Error(`Ngân sách tháng của cổng đã dùng trên 90% nên tạm dừng ${RL}. Hỏi thường vẫn được; báo quản trị nếu cần.`), { code: 429 });
@@ -1778,7 +1994,7 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
 \`\`\`
   "loai": "cot" (cột, so sánh nhóm), "cot_ngang" (nhiều nhãn dài), "cot_chong" (cột chồng, cơ cấu theo nhóm), "duong" (xu hướng theo thời gian), "tron" (tỉ trọng, chỉ 1 chuỗi, tối đa 8 phần). Mỗi chuỗi có đủ số cho từng nhãn (thiếu thì null). Hệ thống tự vẽ biểu đồ và cho tải ảnh PNG để dán vào báo cáo/slide; ngoài khối chỉ nói 1–2 câu nhận xét chính. Không giải thích về khối này.
 ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (gọi khách, gửi báo cáo, giao hàng, thu tiền…) thì dat_nhac ngay, không hỏi lại khi đã rõ việc và giờ. Tính giờ theo dòng [Gửi lúc …] ở đầu tin nhắn của họ: "sáng" 6–11h, "trưa" 11–13h, "chiều" 13–18h ("3 giờ chiều" = 15:00), "tối" 18–22h; "mai" = ngày sau ngày gửi; "thứ 2 tới" = thứ Hai gần nhất sau hôm nay. Chỉ nói ngày mà không nói giờ thì đặt 08:00 và nói rõ. Lặp lại ("mỗi sáng", "hằng tuần", "ngày 5 hằng tháng") thì dùng lap. Đặt xong xác nhận ngắn đúng giờ cụ thể công cụ trả về (vd "Em sẽ nhắc anh lúc 15:00 thứ Tư 16/12/2026"); kết quả báo chưa bật thông báo thì hướng dẫn bật đúng như kết quả ghi. Hủy/đổi giờ: xem_nhac rồi xoa_nhac (đổi giờ thì đặt lại). Chỉ đặt nhắc cho chính người đang hỏi; nhờ nhắc người khác thì nói em chỉ nhắc được trên máy của chính anh/chị và gợi ý soạn tin nhắn gửi người đó.
-` : ''}${web && researchOn(s) && !research ? `- TÌM HIỂU SÂU: khi người dùng cần tìm hiểu kỹ, so sánh nhiều nguồn, làm báo cáo về một công ty, đại lý, đối thủ, hãng, sản phẩm hay thị trường, thì trả lời gọn với những gì tra được rồi gợi ý: "Muốn em tra kỹ nhiều nguồn và viết báo cáo có nguồn, anh/chị tích ô 🔎 Phân tích kỹ (dưới ô chat) rồi gửi lại câu hỏi."
+` : ''}${web && researchOn(s) && can(u, 'research') && !research ? `- TÌM HIỂU SÂU: khi người dùng cần tìm hiểu kỹ, so sánh nhiều nguồn, làm báo cáo về một công ty, đại lý, đối thủ, hãng, sản phẩm hay thị trường, thì trả lời gọn với những gì tra được rồi gợi ý: "Muốn em tra kỹ nhiều nguồn và viết báo cáo có nguồn, anh/chị tích ô 🔎 Phân tích kỹ (dưới ô chat) rồi gửi lại câu hỏi."
 ` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
 - TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" trong thanh công cụ bên phải.
 - PHẦN [AIGate gửi kèm câu hỏi] ở cuối tin nhắn người dùng là dữ liệu hệ thống tự tra sẵn cho câu đó (thẻ khách, kiến thức liên quan, số ảnh còn lại), không phải lời người dùng viết; dùng khi liên quan, không nhắc tới phần này.` + (memo ? '\n' + memo : '') + (canImage
@@ -2037,7 +2253,7 @@ async function forgotPassword(q, ip) {
   if (!validEmail(s.adminEmail)) return 'chưa có email quản trị cao nhất';
   const vnTime = new Date(Date.now() + 7 * 3600000).toISOString().replace('T', ' ').slice(0, 16);
   if (!isOwner(u)) {
-    const info = [`Họ tên: ${u.name}`, `Tên đăng nhập: ${u.u}`, u.dept && `Bộ phận: ${u.dept}`, `Vai trò: ${ROLES[u.role] || ROLES.user}`, u.email && `Email: ${u.email}`].filter(Boolean).join('\n');
+    const info = [`Họ tên: ${u.name}`, `Tên đăng nhập: ${u.u}`, u.dept && `Bộ phận: ${u.dept}`, `Vai trò: ${roleLabel(u)}`, u.email && `Email: ${u.email}`].filter(Boolean).join('\n');
     await sendMail(mailCfg(s), { to: s.adminEmail, subject: `[AI nội bộ] ${u.name} quên mật khẩu — cần gọi hỗ trợ`, text: `${u.name} bấm "Quên mật khẩu" lúc ${vnTime} (IP ${ip}).\n\n${info}\n\nAnh gọi hỗ trợ người này: vào Quản trị → Tài khoản → bấm vào "${u.u}" → nhập mật khẩu mới → Lưu, rồi báo mật khẩu mới cho họ (nhắc họ đổi lại ở mục "Đổi mật khẩu").\n\n${s.publicUrl}` });
     return 'đã báo quản trị';
   }
@@ -2555,8 +2771,8 @@ async function route(req, res) {
     const today = vnDate();
     const cap = imageCap(u);
     const canImage = cap > 0 && Object.keys(imageKeys()).length > 0;
-    const rOn = researchOn(s) && researchCap(s) > 0;
-    return send(res, 200, { ...usageView(u), assetTodo: assetTodo(u), allowDeep: !!u.allowDeep || isAdmin(u), canKy: rOn || !!u.allowDeep || isAdmin(u), canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap,
+    const rOn = researchOn(s) && researchCap(s) > 0 && can(u, 'research');
+    return send(res, 200, { ...usageView(u), assetTodo: assetTodo(u), allowDeep: can(u, 'deep'), canKy: rOn || can(u, 'deep'), canImage, imagesLeft: canImage ? Math.max(0, cap - imagesUsedToday(u.u)) : 0, imageCap: cap,
       canResearch: rOn, researchCap: rOn ? researchCap(s) : 0, researchLeft: rOn ? Math.max(0, researchCap(s) - researchUsedToday(u.u)) : 0,
       remind: remindOn(), remindUnseen: remindOn() ? reminders.unseen(u.u).length : 0,
       voice: s.voiceInput !== 'browser' && !!s.geminiKeyEnc ? 'gemini' : 'browser', voiceMaxSec: s.sttMaxSec || 90 });
@@ -3011,6 +3227,12 @@ async function route(req, res) {
       return send(res, 200, { ok: true, saved: done.length, created: done.filter((d) => d.created).map((d) => ({ u: d.x.u, name: d.x.name, pw: d.pw })), heldAssets: held });
     }
     if (p === '/api/admin/depts' && m === 'GET') return send(res, 200, deptList());
+    // --- Bộ phận & vai trò (0.33.0): quản trị và quản trị cao nhất; quyền xem giá chỉ quản trị cao nhất đổi ---
+    if (p === '/api/admin/org' && m === 'GET') return send(res, 200, orgView(u));
+    if (p === '/api/admin/org' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { const r = orgAction(b, u); return send(res, 200, { ...r, org: orgView(u) }); } catch (e) { return send(res, 400, { error: e.message }); }
+    }
     if (p === '/api/admin/users/delete' && m === 'POST') {
       const b = await readJsonBody(req);
       try { return send(res, 200, { ok: true, ...deleteAccount(String(b.u || '').trim().toLowerCase(), u) }); } catch (e) { return send(res, 400, { error: e.message }); }
@@ -3047,7 +3269,7 @@ async function route(req, res) {
     if (p === '/api/admin/market' && m === 'GET') {
       const c = market.config(), d = market.latest();
       return send(res, 200, {
-        config: { on: c.on, hour: c.hour, deepPct: c.deepPct, viewRoles: c.viewRoles, popup: c.popup !== false, onlyMine: !!c.onlyMine, brands: c.brands, pages: c.pages, gapSec: c.gapSec, maxPages: c.maxPages, lastDay: c.lastDay || null },
+        config: { on: c.on, hour: c.hour, deepPct: c.deepPct, viewRoles: ['owner', 'admin', ...rolesWith('market')], popup: c.popup !== false, onlyMine: !!c.onlyMine, brands: c.brands, pages: c.pages, gapSec: c.gapSec, maxPages: c.maxPages, lastDay: c.lastDay || null },
         roles: MARKET_ROLES.map((k) => ({ k, name: ROLES[k] })),
         running: !!market.running,
         last: d && { at: d.at, ms: d.ms, by: d.by, okPages: d.okPages, items: d.items.length, mine: d.items.filter((x) => x.ours).length, pages: d.pages.map((x) => ({ ...x, name: x.name || marketSiteName(marketSiteOf(x.url)) })) },
@@ -3057,7 +3279,7 @@ async function route(req, res) {
     }
     if (p === '/api/admin/market' && m === 'POST') {
       const b = await readJsonBody(req);
-      try { const c = market.saveConfig(b); logErr('market', `${u.u} đổi cài đặt: ${c.on ? 'bật' : 'tắt'}, ${c.hour}h, ${c.pages.length} trang`); return send(res, 200, { ok: true }); }
+      try { if (Array.isArray(b.viewRoles)) setBuiltinPerm('market', b.viewRoles.map(String)); const c = market.saveConfig(b); logErr('market', `${u.u} đổi cài đặt: ${c.on ? 'bật' : 'tắt'}, ${c.hour}h, ${c.pages.length} trang`); return send(res, 200, { ok: true }); }
       catch (e) { return send(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/admin/market/run' && m === 'POST') {
@@ -3078,7 +3300,7 @@ async function route(req, res) {
         specToday: usageLines().filter((r) => r.kind === 'spec' && r.day === today).length,
         specMonthVnd: Math.round(spentVnd((r) => r.kind === 'spec' && (r.day || '').startsWith(today.slice(0, 7)))),
         prices: (() => { const pc = stock.prices(); return pc && { changedAt: pc.changedAt, checkedAt: pc.checkedAt, source: pc.lastSource || pc.source, count: pc.items.length, lines: pc.lines, warnings: pc.warnings }; })(),
-        config: { autoSpec: cfg.autoSpec, specPerDay: cfg.specPerDay, staleHours: cfg.staleHours, priceRoles: cfg.priceRoles, priceSite: cfg.priceSite, ...(isOwner(u) ? { hasPush: !!cfg.pushHash, pushAt: cfg.pushAt || null, lastPush: cfg.lastPush || null } : {}) },
+        config: { autoSpec: cfg.autoSpec, specPerDay: cfg.specPerDay, staleHours: cfg.staleHours, priceRoles: rolesWith('price'), priceSite: cfg.priceSite, ...(isOwner(u) ? { hasPush: !!cfg.pushHash, pushAt: cfg.pushAt || null, lastPush: cfg.lastPush || null } : {}) },
         isOwner: isOwner(u), hasKey: !!s.apiKeyEnc,
       });
     }
@@ -3140,7 +3362,7 @@ async function route(req, res) {
       if (b.autoSpec !== undefined) cfg.autoSpec = b.autoSpec === 'off' || b.autoSpec === false ? 'off' : 'on';
       if (b.specPerDay !== undefined) { const n = Math.floor(+b.specPerDay); if (!(n >= 0 && n <= 100)) return send(res, 400, { error: 'Số mã tự tìm mỗi ngày từ 0 đến 100' }); cfg.specPerDay = n; }
       if (b.staleHours !== undefined) { const n = Math.floor(+b.staleHours); if (!(n >= 1 && n <= 720)) return send(res, 400, { error: 'Số giờ báo cũ từ 1 đến 720' }); cfg.staleHours = n; }
-      if (b.priceRoles !== undefined) { const l = (Array.isArray(b.priceRoles) ? b.priceRoles : []).map(String); if (l.some((x) => !ROLES[x] || x === 'owner' || x === 'admin')) return send(res, 400, { error: 'Vai trò không đúng' }); cfg.priceRoles = [...new Set(l)]; }
+      if (b.priceRoles !== undefined) { const l = (Array.isArray(b.priceRoles) ? b.priceRoles : []).map(String); if (l.some((x) => !ROLES[x] || x === 'owner' || x === 'admin')) return send(res, 400, { error: 'Vai trò không đúng' }); cfg.priceRoles = [...new Set(l)]; setBuiltinPerm('price', cfg.priceRoles); }
       if (b.priceSite !== undefined) { const v = String(b.priceSite).trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if (!/^[a-z0-9.-]+\.[a-z]{2,}(\/[\w./-]*)?$/i.test(v)) return send(res, 400, { error: 'Địa chỉ xem giá chốt không đúng (vd banhang.workshub.cloud)' }); cfg.priceSite = v; }
       stock.saveConfig(cfg);
       return send(res, 200, { ok: true });

@@ -829,3 +829,67 @@ dialog.mk-dlg .mk-card{width:min(620px,calc(100vw - 16px));max-height:min(86vh,8
 .mk-hint li .g{background:var(--warn)}
 @media (max-width:560px){.mk-hint li .s{display:none}.mk-hint-s,.mk-hint ul{margin-left:0;padding-left:0}}
 @media (prefers-reduced-motion:reduce){.mk-hint{transition:none}}
+
+/* Bộ phận & vai trò (0.33.0) */
+.org-rule{margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:4px;font-size:14px;line-height:1.55}
+.org-seg{display:flex;gap:4px;margin:0 0 12px;padding:3px;border:1px solid var(--line);border-radius:6px;width:max-content;max-width:100%;overflow-x:auto}
+.org-seg button{border:0;background:none;color:var(--muted);padding:7px 12px;border-radius:4px;font-family:var(--mono);font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;cursor:pointer}
+.org-seg button i{font-style:normal;margin-left:4px;opacity:.7}
+.org-seg button.on{background:var(--accent-soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--accent)}
+.og-pane>p.muted{margin:0 0 10px;font-size:13px}
+.org-mx{table-layout:auto}
+.org-mx th.og-p,.org-mx td.og-p{text-align:center;width:64px;padding:6px 4px}
+.org-mx th.og-p{font-size:10px;line-height:1.25;white-space:normal}
+.org-mx .og-name{min-width:150px}
+.org-mx .og-name small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.org-mx .og-name .link{padding:0;text-align:left}
+.org-mx .og-act{white-space:nowrap;text-align:right;width:1%}
+.org-mx tr.og-dim td{opacity:.6}
+.org-mx tr.og-sub td{background:var(--field)}
+.og-base{padding:1px 4px;font-size:12px}
+.og-tick{position:relative;display:inline-grid;place-items:center;width:34px;height:34px;cursor:pointer}
+.og-tick input{position:absolute;opacity:0;width:1px;height:1px}
+.og-tick span{width:20px;height:20px;border:1.5px solid var(--line);border-radius:4px;display:grid;place-items:center;transition:background .15s,border-color .15s,box-shadow .15s}
+.og-tick input:checked+span{background:var(--accent);border-color:var(--accent);box-shadow:0 0 10px -2px var(--glow)}
+.og-tick input:checked+span::after{content:"✓";color:var(--accent-ink);font-size:13px;font-weight:800}
+.og-tick input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.og-tick input:disabled+span{opacity:.45}
+.og-tick input:disabled{cursor:not-allowed}
+.og-who{display:inline-block;margin:3px 10px 3px 0;font-size:13px}
+.og-who small{color:var(--muted)}
+.org-add{margin-top:12px;flex-wrap:wrap}
+.org-add input{flex:1 1 220px}
+.org-find input{flex:1 1 200px}
+.org-bulk{flex-wrap:wrap;align-items:center;margin:8px 0 10px}
+.org-bulk #og-sel{flex:1 1 100%;font-size:13px}
+.org-people{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:6px}
+.og-person{border-bottom:1px solid var(--line)}
+.og-person:last-child{border-bottom:0}
+.og-person.off .og-who-btn b{opacity:.55}
+.og-top{display:flex;align-items:center;gap:10px;padding:8px 10px;flex-wrap:wrap}
+.og-who-btn{flex:1 1 200px;min-width:0;text-align:left;background:none;border:0;color:var(--ink);padding:4px 0;cursor:pointer}
+.og-who-btn b{display:block}
+.og-who-btn small{display:block;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.og-chips{display:flex;flex-wrap:wrap;gap:4px}
+.og-chip{font-style:normal;font-family:var(--mono);font-size:10px;letter-spacing:.04em;padding:2px 6px;border:1px solid var(--line);border-radius:3px;color:var(--muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 60%,transparent)}
+.og-chip.on{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 55%,var(--line));text-decoration:none}
+.og-chip.own{border-style:dashed}
+.og-person.open{background:color-mix(in srgb,var(--accent) 4%,transparent)}
+.og-detail{padding:4px 12px 12px 40px}
+.og-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.og-two label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.og-h{margin:12px 0 4px;font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.og-prow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px dashed var(--line)}
+.og-prow small{display:block;font-size:12px;color:var(--muted)}
+.og-prow small.og-yes{color:var(--accent)}
+.og-prow select{flex:0 0 auto;min-width:118px}
+.og-empty{padding:12px}
+@media (max-width:640px){
+  .org-mx th.og-p,.org-mx td.og-p{width:44px;padding:4px 2px}
+  .org-mx th.og-p{font-size:9px;letter-spacing:.02em}
+  .org-mx .og-name{min-width:118px;position:sticky;left:0;background:var(--panel);z-index:1}
+  .org-mx .og-act .link{display:block;margin:2px 0}
+  .og-detail{padding:4px 10px 12px}
+  .og-two{grid-template-columns:1fr}
+  .og-chips{flex:1 1 100%;padding-left:28px}
+}
