@@ -340,9 +340,10 @@ function welcomeHtml() {
   const h = new Date().getHours();
   const hello = h < 11 ? 'Chào buổi sáng' : h < 14 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
   return `<div class="welcome" id="welcome"><h2>${hello}${first ? ', ' + esc(first) : ''}.</h2><p>Gửi file Excel, Word, PDF, ảnh chụp phiếu — hoặc cứ hỏi thẳng. Em tính số bằng máy, nhớ số liệu từng ngày và điền thẳng vào mẫu của sếp.</p>
+    <div id="mk-hint"></div>
     <div class="chips">${SUGGEST[key].map(([t, q]) => `<button class="chip" data-q="${esc(q)}"><b>${esc(t)}</b><span>${esc(q)}</span></button>`).join('')}</div></div>`;
 }
-function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); }
+function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); }
 
 async function openConv(id, owner, archKey) {
   const c = await api(archKey ? `/api/admin/archived/${encodeURIComponent(archKey)}/convs/${id}` : owner ? `/api/admin/convs/${encodeURIComponent(owner)}/${id}` : '/api/convs/' + id);
@@ -743,7 +744,23 @@ async function loadMarket(auto) {
   const unseen = !!b && localStorage.getItem(MK_SEEN()) !== b.id;
   $('#mk-badge').hidden = !(unseen && b.newCount); $('#mk-badge').textContent = b?.newCount || '';
   updateDot();
+  renderMkHint();
   if (auto && unseen && MK.popup && b && (b.deep.length || b.cheaper.length || b.fresh.length)) setTimeout(() => { if (!document.querySelector('dialog[open]')) openMarket(); }, 700);
+}
+// Ô giá đối thủ ngay trên các gợi ý trước khi hỏi (0.32.1): nhân viên không cần biết nút ở thanh phải
+function renderMkHint() {
+  const el = $('#mk-hint'); if (!el) return;
+  const b = MK?.bulletin;
+  const top = b ? (b.cheaper.length ? b.cheaper : b.deep).slice(0, 3) : [];
+  if (!b || !top.length) { el.innerHTML = ''; return; }
+  const unseen = localStorage.getItem(MK_SEEN()) !== b.id;
+  const line = [`${b.deep.length} mã giảm từ ${b.deepPct}%`, b.showOurPrice && b.cheaper.length ? `${b.cheaper.length} mã rẻ hơn giá mình` : '', b.fresh.length ? `${b.fresh.length} mã mới giảm thêm` : ''].filter(Boolean).join(' · ');
+  el.innerHTML = `<button type="button" class="mk-hint${unseen ? ' unseen' : ''}" id="mk-hint-btn" aria-label="Mở bảng tin giá đối thủ">
+    <div class="mk-hint-h"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg><b>Giá đối thủ ${esc(mkWhen(b.at))}</b><span class="mk-hint-more">Xem tất cả ›</span></div>
+    <div class="mk-hint-s">${esc(line)}</div>
+    <ul>${top.map((x) => `<li><span class="n">${esc(x.name)}</span><span class="s">${esc(x.site)}</span><span class="p">${esc(mkMoney(x.price))}</span>${x.gap != null ? `<span class="g">rẻ hơn ${esc(mkShort(x.gap))}</span>` : x.pct ? `<span class="d">-${x.pct}%</span>` : ''}</li>`).join('')}</ul>
+  </button>`;
+  $('#mk-hint-btn').onclick = () => { openMarket(); renderMkHint(); };
 }
 function mkRow(x) {
   const mine = x.mine ? `<span class="mk-mine" title="Khớp mã của mình">mã mình ${esc(x.mine.code)}</span>` : '';

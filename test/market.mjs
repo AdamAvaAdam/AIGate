@@ -163,5 +163,7 @@ try {
   assert.equal((await call('/api/admin/market', { pages: 'javascript:alert(1)' })).status, 400);
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   assert.match(html, /id="dlg-market"/); assert.match(html, /id="btn-market"/); assert.match(html, /data-tab="t-market"/);
+  const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  assert.match(app, /<div id="mk-hint"><\/div>/, 'ô giá đối thủ nằm trên các gợi ý trước khi hỏi'); assert.match(app, /function renderMkHint/);
   console.log('market: OK');
 } finally { srv.kill(); shop.close(); }

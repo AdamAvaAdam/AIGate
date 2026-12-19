@@ -811,3 +811,21 @@ dialog.mk-dlg .mk-card{width:min(620px,calc(100vw - 16px));max-height:min(86vh,8
 @media (prefers-reduced-motion:reduce){dialog.mk-dlg .mk-card{animation:none}}
 .mk-form{display:flex;flex-direction:column;gap:10px}
 .mk-form .row{flex-wrap:wrap;gap:12px;align-items:flex-end}
+/* Ô giá đối thủ trên các gợi ý (0.32.1) */
+#mk-hint:empty{display:none}
+.mk-hint{display:block;width:100%;text-align:left;margin:0 0 12px;border:1px solid color-mix(in srgb,var(--gold) 55%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--gold-soft) 85%,var(--panel)),var(--panel) 70%);border-radius:14px;padding:12px 14px;color:var(--ink);font:inherit;transition:border-color .15s,transform .15s,box-shadow .15s}
+.mk-hint:hover{transform:translateY(-1px);box-shadow:var(--shadow);border-color:var(--gold)}
+.mk-hint-h{display:flex;align-items:center;gap:8px;font-size:14.5px}
+.mk-hint-h .ic{width:18px;height:18px;color:#b8860b;flex:none}
+.mk-hint.unseen .mk-hint-h b::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--warn);margin-left:6px;vertical-align:2px}
+.mk-hint-more{margin-left:auto;font-size:13px;color:var(--accent);font-weight:600;white-space:nowrap}
+.mk-hint-s{font-size:12.5px;color:var(--muted);margin:2px 0 6px 26px}
+.mk-hint ul{list-style:none;margin:0;padding:0 0 0 26px;display:flex;flex-direction:column;gap:4px}
+.mk-hint li{display:flex;align-items:baseline;gap:8px;font-size:13px}
+.mk-hint li .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mk-hint li .s{color:var(--muted);font-size:12px;white-space:nowrap}
+.mk-hint li .p{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mk-hint li .d,.mk-hint li .g{font-size:11.5px;font-weight:700;color:#fff;background:#d9534f;border-radius:5px;padding:0 6px;white-space:nowrap}
+.mk-hint li .g{background:var(--warn)}
+@media (max-width:560px){.mk-hint li .s{display:none}.mk-hint-s,.mk-hint ul{margin-left:0;padding-left:0}}
+@media (prefers-reduced-motion:reduce){.mk-hint{transition:none}}
