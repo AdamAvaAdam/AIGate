@@ -27,9 +27,10 @@ import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mj
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { OrderIndex, matchOrder } from './lib/order.mjs';
+import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES, siteName as marketSiteName, siteOf as marketSiteOf } from './lib/market.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.31.0';
+const VERSION = '0.32.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -914,6 +915,30 @@ const kb = new Knowledge(P('kb'));
 // Bảng tồn đến từ bảng tính bán hàng (Apps Script tự gửi lên /api/stock/push) hoặc tệp Bravo/Warehouse quản trị tải lên.
 // Máy chủ công ty có tường lửa nên AIGate không gọi thẳng Warehouse.
 const stock = new Stock(P('stock'));
+// ---------- Giá đối thủ (0.32.0) ----------
+// Mỗi sáng (giờ quản trị đặt) máy chủ đọc một lần các trang danh mục công khai của siêu thị điện máy, tôn trọng robots.txt,
+// từng trang một, nghỉ giữa các lượt. Kết quả dùng chung cho mọi tài khoản: bảng tin hiện khi mở app.
+const market = new Market(P('market'));
+const canSeeMarket = (u) => { const c = market.config(); return !!u && c.on && (isAdmin(u) || (c.viewRoles || []).includes(u.role)); };
+function marketFetch(url, o) {
+  const tp = +process.env.MARKET_TEST_PORT; // chỉ bộ kiểm thử đặt: mọi tên miền → máy giả trên 127.0.0.1
+  if (tp) { const h = new URL(url).hostname; return readLink(url, { ...o, timeoutMs: 8000, testResolve: { [h]: '127.0.0.1' }, testPort: tp, allowAddress: () => true }); }
+  return readLink(url, { ...o, timeoutMs: 20000 });
+}
+function marketRun(by) {
+  const ours = ourIndex(stock.current()?.items || [], stock.prices()?.items || []);
+  return market.run({ fetchPage: marketFetch, ours, by, log: (t) => logErr('market', t), ...(process.env.MARKET_TEST_PORT ? { wait: () => Promise.resolve() } : {}) });
+}
+let marketFailAt = 0;
+function marketTick() {
+  const c = market.config();
+  if (!c.on || market.running || (c.lastDay === vnDate())) return;
+  if (new Date(Date.now() + 7 * 3600000).getUTCHours() < c.hour) return;
+  if (Date.now() - marketFailAt < 3600000) return;
+  const cfg = market.read(market.cfgFile, {}); cfg.lastDay = vnDate(); market.write(market.cfgFile, cfg);
+  marketRun('tự động').catch((e) => { marketFailAt = Date.now(); logErr('market', e.message); });
+}
+setInterval(marketTick, +process.env.MARKET_TICK_MS || 10 * 60000).unref(); // lượt đầu sau khi máy chủ chạy được 10 phút
 // ---------- Nhắc việc + thông báo đẩy (0.22.0) ----------
 const reminders = new Reminders(DATA);
 const PUSH_DIR = P('push');
@@ -2518,6 +2543,13 @@ async function route(req, res) {
     return send(res, 200, { ok: true });
   }
 
+  // Bảng tin giá đối thủ: chung cho mọi tài khoản được xem; giá của mình chỉ hiện cho người được xem bảng giá
+  if (p === '/api/market' && m === 'GET') {
+    if (!canSeeMarket(u)) return send(res, 200, { on: false });
+    const c = market.config();
+    const b = marketBulletin(market.latest(), { showOurPrice: canSeePrice(u), deepPct: c.deepPct, limit: 30 });
+    return send(res, 200, { on: true, popup: c.popup !== false, bulletin: b, running: !!market.running });
+  }
   if (p === '/api/me/usage' && m === 'GET') {
     const s = settings();
     const today = vnDate();
@@ -3010,6 +3042,28 @@ async function route(req, res) {
       sessions.set(t, { u: x.u, exp: Date.now() + 2 * 3600000 }); saveSessions();
       logErr('as', `${u.u} dùng thử với tư cách ${x.u}`);
       return send(res, 200, { token: t, user: publicUser(x) });
+    }
+    // --- Giá đối thủ (0.32.0): bật/tắt, giờ thu, ai được xem, danh sách trang, thu ngay ---
+    if (p === '/api/admin/market' && m === 'GET') {
+      const c = market.config(), d = market.latest();
+      return send(res, 200, {
+        config: { on: c.on, hour: c.hour, deepPct: c.deepPct, viewRoles: c.viewRoles, popup: c.popup !== false, onlyMine: !!c.onlyMine, brands: c.brands, pages: c.pages, gapSec: c.gapSec, maxPages: c.maxPages, lastDay: c.lastDay || null },
+        roles: MARKET_ROLES.map((k) => ({ k, name: ROLES[k] })),
+        running: !!market.running,
+        last: d && { at: d.at, ms: d.ms, by: d.by, okPages: d.okPages, items: d.items.length, mine: d.items.filter((x) => x.ours).length, pages: d.pages.map((x) => ({ ...x, name: x.name || marketSiteName(marketSiteOf(x.url)) })) },
+        history: market.history(10),
+        ours: { stock: stock.current()?.items?.length || 0, prices: stock.prices()?.items?.length || 0 },
+      });
+    }
+    if (p === '/api/admin/market' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { const c = market.saveConfig(b); logErr('market', `${u.u} đổi cài đặt: ${c.on ? 'bật' : 'tắt'}, ${c.hour}h, ${c.pages.length} trang`); return send(res, 200, { ok: true }); }
+      catch (e) { return send(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/market/run' && m === 'POST') {
+      if (market.running) return send(res, 200, { started: false, running: true });
+      marketRun(`${u.name || u.u} bấm thu ngay`).catch((e) => logErr('market', e.message));
+      return send(res, 200, { started: true });
     }
     // --- Hàng tồn và thông số mã mới (quản trị; mã gửi bảng tồn và cài đặt chỉ quản trị cao nhất) ---
     if (p === '/api/admin/stock' && m === 'GET') {

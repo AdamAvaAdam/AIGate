@@ -1,0 +1,167 @@
+// Kiểm thử giá đối thủ (0.32.0): đọc robots.txt, tách giá từ trang danh mục, khớp mã mình, so lần trước,
+// bảng tin theo quyền (giá của mình chỉ người được xem bảng giá thấy), quản trị bật/tắt, chọn người xem, thu ngay.
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { parseRobots, robotsAllows, extractCards, ourIndex, matchOurs, Market, bulletin, isModel } from '../lib/market.mjs';
+import { htmlToText } from '../lib/link.mjs';
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+
+// ---------- 1) robots.txt ----------
+{
+  const dmcl = parseRobots('User-agent: *\nDisallow: /public/js/*\nDisallow: /product/*\nDisallow: /api/*\n\nUser-agent: *\nAllow: /\nSitemap: https://x/sitemap.xml');
+  assert.ok(robotsAllows(dmcl, 'https://dienmaycholon.com/tu-lanh-toshiba'));
+  assert.ok(!robotsAllows(dmcl, 'https://dienmaycholon.com/product/123'));
+  assert.ok(!robotsAllows(dmcl, 'https://dienmaycholon.com/api/product/1'));
+  assert.ok(!robotsAllows(parseRobots('User-agent: *\nDisallow: /'), 'https://a.vn/x'));
+  assert.ok(robotsAllows(parseRobots('User-agent: *\nDisallow:'), 'https://a.vn/x'), 'Disallow trống = cho phép');
+  assert.ok(!robotsAllows(parseRobots('User-agent: AIGate\nDisallow: /\n\nUser-agent: *\nAllow: /'), 'https://a.vn/x'), 'nhóm riêng cho AIGate thắng nhóm *');
+  assert.ok(!robotsAllows(parseRobots('User-agent: *\nDisallow: /*t=\n'), 'https://fpt.vn/may-giat?sort=1'));
+  assert.ok(robotsAllows(parseRobots('User-agent: *\nDisallow: /*t=\n'), 'https://fpt.vn/may-giat/may-giat-sharp'));
+  assert.ok(robotsAllows(parseRobots('User-agent: *\nDisallow: /tu-lanh\nAllow: /tu-lanh-toshiba'), 'https://a.vn/tu-lanh-toshiba'), 'luật dài hơn thắng');
+  assert.ok(!robotsAllows(parseRobots('User-agent: *\nDisallow: /*.pdf$'), 'https://a.vn/a.pdf'));
+  assert.ok(robotsAllows(parseRobots('User-agent: *\nDisallow: /*.pdf$'), 'https://a.vn/a.pdf?x=1'));
+  assert.equal(parseRobots('User-agent: *\nCrawl-delay: 12\nDisallow: /cart').delay, 12);
+  assert.ok(robotsAllows(parseRobots('User-agent: Googlebot\nDisallow: /'), 'https://a.vn/x'), 'luật cho bot khác không áp cho mình');
+}
+
+// ---------- 2) tách giá ----------
+const PAGE_A = `<html><body><main><div class="list">
+<div class="card"><span>Trả Chậm 0%</span> | <span>Trả trước 0Đ</span> <h3>Tủ Lạnh Toshiba Inverter 515 Lít GR-RF677WI-PGV(22)-XK</h3><div><b>15.660.000₫</b> <span>-13%</span> <s>17.990.000 ₫</s></div><div>Quà 13,500,000đ</div><div>5 • Đã bán 6.7k</div></div>
+<div class="card"><h3>Tủ Lạnh Toshiba Inverter 271 Lít GR-RT349WE-PMV(68)</h3><div>X.XXX.000 ₫</div><div>Gọi 19002628 để nhận giá sốc</div><div>Quà 12,400,000đ</div></div>
+<div class="card"><h3>Tủ đông Sanaky 270L Inverter VH-3699A3</h3><div><b>7.990.000 ₫</b> <s>9.500.000 ₫</s> <i>-15%</i></div><div>Tặng quà đến 499.000đ</div></div>
+<div class="card"><h3>Tủ đông Kangaroo 252 lít KGFZ400NC2</h3><div><b>7.490.000 ₫</b> <s>11.990.000 ₫</s> <i>-37%</i></div></div>
+<div class="card"><h3>Máy giặt Panasonic 10 kg NA-F100A9DRV</h3><div>5.590.000đ</div><div>-30%</div><div>7.990.000đ</div><div>Trả góp 0% chỉ 465.000đ/tháng</div></div>
+${'<p>Mô tả danh mục dài cho đủ chữ. </p>'.repeat(30)}
+<table><tr><td>GR-RF677WI-PGV(22)-XK</td><td>515L</td><td>17.990.000đ</td></tr></table>
+</div></main></body></html>`;
+{
+  const cards = extractCards(htmlToText(PAGE_A).text);
+  const by = Object.fromEntries(cards.map((c) => [c.model, c]));
+  assert.equal(cards.length, 4, JSON.stringify(cards));
+  assert.deepEqual([by['GR-RF677WI-PGV(22)-XK'].price, by['GR-RF677WI-PGV(22)-XK'].old, by['GR-RF677WI-PGV(22)-XK'].pct], [15660000, 17990000, 13], 'quà tặng và bảng giá cuối trang không lẫn vào');
+  assert.match(by['GR-RF677WI-PGV(22)-XK'].name, /^Tủ Lạnh Toshiba Inverter 515 Lít/);
+  assert.ok(!by['GR-RT349WE-PMV(68)'], 'mã ẩn giá (gọi để nhận giá) thì bỏ');
+  assert.equal(by['VH-3699A3'].pct, 15); assert.equal(by.KGFZ400NC2.pct, 37, 'ưu tiên % trang ghi');
+  assert.deepEqual([by['NA-F100A9DRV'].price, by['NA-F100A9DRV'].old], [5590000, 7990000], 'giá gạch đứng trước giá bán vẫn đúng; tiền góp tháng không lẫn');
+  for (const t of ['10KG', '515L', '12000BTU', '2026', 'R32', '19002628']) assert.ok(!isModel(t), t);
+  for (const t of ['VH-3699A3', 'GR-RT416WE-PMV(58)-MM', 'EWF9023P5WC', 'NA-V10FA1LVT']) assert.ok(isModel(t), t);
+}
+
+// ---------- 3) khớp mã mình ----------
+{
+  const idx = ourIndex([{ code: 'TOSTLRF677WI', name: 'Tủ lạnh Toshiba GR-RF677WI-PGV(22)-XK' }],
+    [{ code: 'SANVH3699A3', name: 'Tủ đông Sanaky VH-3699A3', model: 'VH-3699A3', lines: [{ gia: '9.500.000', gia_sau_giam: '9.000.000' }] }]);
+  assert.equal(matchOurs(idx, 'VH-3699A3').price, 9000000);
+  assert.equal(matchOurs(idx, 'GR-RF677WI-PGV(22)-XK').code, 'TOSTLRF677WI');
+  assert.equal(matchOurs(idx, 'GR-RF677WI-PGV(22)').code, 'TOSTLRF677WI', 'khác phần màu trong ngoặc vẫn khớp');
+  assert.equal(matchOurs(idx, 'VH-3699A4K'), null);
+  // tên trong bảng tồn viết lệch (thật trong danh mục Việt Tuấn)
+  const i2 = ourIndex([{ code: 'TDSAN3699A3', name: 'Tủ đông Sanaky VH - 3699A3' }, { code: 'TOSMGM1000FV', name: 'Máy giặt Toshiba AW-M1000FV ( MK )' }, { code: 'TOSTLRF895WIA', name: 'Tủ lạnh Toshiba GR-RF895WIA-PGV(22)- XK' }, { code: 'TOSTLR677WIMG', name: 'Tủ lạnh Toshiba GR-RF677WI-PMV(06)-MG' }]);
+  assert.equal(matchOurs(i2, 'VH-3699A3')?.code, 'TDSAN3699A3'); assert.equal(matchOurs(i2, 'AW-M1000FV(MK)')?.code, 'TOSMGM1000FV');
+  assert.equal(matchOurs(i2, 'GR-RF895WIA-PGV(22)-XK')?.code, 'TOSTLRF895WIA');
+  assert.equal(matchOurs(i2, 'GR-RF677WI-PGV(22)-XK'), null, 'PGV khác PMV: hai mã khác nhau'); assert.equal(matchOurs(i2, 'VH-3699A3K'), null);
+}
+
+// ---------- 4) một lượt thu với trang giả (không mạng) ----------
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-mk-'));
+  const mk = new Market(dir);
+  mk.saveConfig({ pages: 'https://a.vn/tu-dong https://b.vn/cam https://b.vn/mo https://c.vn/x', deepPct: 20 });
+  let t = 1_800_000_000_000; const hits = [];
+  const pages = { 'https://a.vn/robots.txt': { ok: true, text: 'User-agent: *\nAllow: /' }, 'https://a.vn/tu-dong': { ok: true, text: htmlToText(PAGE_A).text },
+    'https://b.vn/robots.txt': { ok: true, text: 'User-agent: *\nDisallow: /cam\nCrawl-delay: 9' }, 'https://b.vn/mo': { ok: true, text: 'Không có giá' },
+    'https://c.vn/robots.txt': { ok: false, status: 500, error: 'Trang báo lỗi 500.' } };
+  const fetchPage = async (u) => { hits.push(u); return pages[u] || { ok: false, status: 404, error: 'Trang không tồn tại (404).' }; };
+  const waits = [];
+  const ours = ourIndex([], [{ code: 'SANVH3699A3', name: 'Tủ đông Sanaky VH-3699A3', lines: [{ gia: '9.000.000' }] }]);
+  const doc = await mk.run({ fetchPage, ours, now: () => t, wait: async (ms) => { waits.push(ms); t += ms; } });
+  assert.ok(!hits.includes('https://b.vn/cam'), 'robots chặn thì không tải'); assert.ok(!hits.includes('https://c.vn/x'), 'không đọc được robots thì không tải');
+  assert.ok(waits.some((w) => w >= 9000), 'theo Crawl-delay của trang');
+  const rep = Object.fromEntries(doc.pages.map((p) => [p.url, p]));
+  assert.equal(rep['https://b.vn/cam'].skip, 'robots'); assert.equal(rep['https://c.vn/x'].skip, 'robots'); assert.ok(rep['https://a.vn/tu-dong'].ok);
+  assert.match(rep['https://b.vn/mo'].note, /không thấy giá/);
+  // chỉ lấy hãng mình bán (Toshiba, Sanaky, Panasonic…) + mã khớp: Kangaroo bị bỏ
+  assert.deepEqual(doc.items.map((x) => x.model).sort(), ['GR-RF677WI-PGV(22)-XK', 'NA-F100A9DRV', 'VH-3699A3']);
+  assert.ok(doc.items.every((x) => !x.isNew), 'lần thu đầu chưa có gì để so nên không gắn "Mới"');
+  let b = bulletin(mk.latest(), { showOurPrice: true, deepPct: 20 });
+  assert.deepEqual(b.deep.map((x) => x.model), ['NA-F100A9DRV']);
+  assert.equal(b.cheaper.length, 1); assert.equal(b.cheaper[0].gap, 1010000);
+  const bn = bulletin(mk.latest(), { showOurPrice: false, deepPct: 20 });
+  assert.equal(bn.cheaper.length, 0); assert.ok(!JSON.stringify(bn).includes('9000000'), 'không lộ giá mình');
+  // lần sau: Sanaky giảm thêm → "Mới giảm thêm"
+  pages['https://a.vn/tu-dong'] = { ok: true, text: htmlToText(PAGE_A.replace('<b>7.990.000 ₫</b>', '<b>7.490.000 ₫</b>')).text };
+  t += 86400000;
+  await mk.run({ fetchPage, ours, now: () => t, wait: async (ms) => { t += ms; } });
+  b = bulletin(mk.latest(), { showOurPrice: true, deepPct: 20 });
+  assert.deepEqual(b.fresh.map((x) => [x.model, x.drop, x.price]), [['VH-3699A3', 7990000, 7490000]]);
+  assert.equal(b.newCount, 1);
+  assert.throws(() => mk.saveConfig({ pages: 'ftp://x.vn/a' }), /không hợp lệ/);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ---------- 5) máy chủ: quản trị, thu ngay, bảng tin theo quyền ----------
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-mks-'));
+fs.mkdirSync(path.join(tmp, 'stock'), { recursive: true });
+fs.writeFileSync(path.join(tmp, 'stock', 'prices.json'), JSON.stringify({ hash: 'x', changedAt: Date.now(), checkedAt: Date.now(), source: 'thử', lines: 1, items: [{ code: 'SANVH3699A3', name: 'Tủ đông Sanaky VH-3699A3', model: 'VH-3699A3', lines: [{ gia: '9.000.000' }] }] }));
+let shopHits = [];
+const shop = http.createServer((req, res) => {
+  const host = String(req.headers.host || '').split(':')[0]; shopHits.push(host + req.url);
+  if (!/AIGate-GiaDoiThu/.test(req.headers['user-agent'] || '')) { res.writeHead(400); return res.end('ua'); }
+  if (req.url === '/robots.txt') { if (host === 'shop-c.vn') { res.writeHead(503); return res.end('x'); } res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(host === 'shop-b.vn' ? 'User-agent: *\nDisallow: /cam' : 'User-agent: *\nAllow: /'); }
+  if (host === 'shop-a.vn' && req.url === '/tu-dong') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(PAGE_A); }
+  res.writeHead(404); res.end('no');
+}).listen(0);
+await new Promise((r) => shop.once('listening', r));
+const srv = spawn(process.execPath, ['server.mjs'], { cwd: ROOT, env: { ...process.env, PORT: '5698', DATA_DIR: tmp, MARKET_TEST_PORT: String(shop.address().port), MARKET_TICK_MS: '600000' }, stdio: ['ignore', 'pipe', 'inherit'] });
+await new Promise((r) => srv.stdout.once('data', r));
+let cookie = '';
+async function call(p, body, tok) {
+  const r = await fetch('http://127.0.0.1:5698' + p, { method: body !== undefined ? 'POST' : 'GET', headers: { 'x-aig': '1', 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : { cookie }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const sc = r.headers.get('set-cookie'); if (sc && !tok) cookie = sc.split(';')[0];
+  return { status: r.status, j: await r.json() };
+}
+const until = async (fn, ms = 8000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw Error('hết giờ chờ'); await new Promise((r) => setTimeout(r, 150)); } };
+try {
+  const code = fs.readFileSync(path.join(tmp, 'setup-code.txt'), 'utf8').trim();
+  await call('/api/setup', { code, u: 'dung', pw: 'matkhau123' });
+  await call('/api/login', { u: 'dung', pw: 'matkhau123' });
+  await call('/api/admin/users/bulk', { items: [{ u: 'nv1', name: 'Trần Văn Nam', createIfMissing: true }, { u: 'bh1', name: 'Lê Thị Hoa', role: 'banhang', createIfMissing: true }] });
+  const nv = (await call('/api/admin/as', { u: 'nv1' })).j.token, bh = (await call('/api/admin/as', { u: 'bh1' })).j.token;
+  let r = await call('/api/admin/market');
+  assert.equal(r.status, 200); assert.equal(r.j.config.on, true); assert.ok(r.j.config.pages.length > 10, 'có sẵn danh sách trang'); assert.equal(r.j.last, null);
+  assert.equal((await call('/api/admin/market', undefined, nv)).status, 403, 'nhân viên không vào được quản trị');
+  r = await call('/api/market', undefined, nv);
+  assert.equal(r.j.on, true); assert.equal(r.j.bulletin, null, 'chưa thu lần nào');
+  r = await call('/api/admin/market', { pages: 'http://shop-a.vn/tu-dong\nhttp://shop-b.vn/cam\nhttp://shop-c.vn/x\nhttp://shop-a.vn/khong-co', hour: 7, deepPct: 20 });
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  assert.equal((await call('/api/admin/market/run', {})).j.started, true);
+  const last = await until(async () => { const x = (await call('/api/admin/market')).j; return !x.running && x.last ? x.last : null; });
+  assert.equal(last.okPages, 1); assert.equal(last.items, 3); assert.equal(last.mine, 1);
+  const st = Object.fromEntries(last.pages.map((p) => [p.url, p]));
+  assert.match(st['http://shop-b.vn/cam'].error, /robots/); assert.match(st['http://shop-c.vn/x'].error, /robots/); assert.match(st['http://shop-a.vn/khong-co'].error, /404/);
+  assert.ok(!shopHits.includes('shop-b.vn/cam') && !shopHits.includes('shop-c.vn/x'), 'trang bị chặn không bị tải');
+  assert.equal(shopHits.filter((h) => h === 'shop-a.vn/robots.txt').length, 1, 'robots đọc một lần mỗi trang mỗi lượt');
+  // nhân viên bán hàng (được xem giá): thấy mục rẻ hơn giá mình
+  r = await call('/api/market', undefined, bh);
+  assert.equal(r.j.bulletin.showOurPrice, true); assert.equal(r.j.bulletin.cheaper[0].model, 'VH-3699A3'); assert.equal(r.j.bulletin.cheaper[0].mine.price, 9000000);
+  assert.deepEqual(r.j.bulletin.deep.map((x) => x.model), ['NA-F100A9DRV']);
+  // nhân viên thường: không thấy giá mình
+  r = await call('/api/market', undefined, nv);
+  assert.equal(r.j.bulletin.showOurPrice, false); assert.equal(r.j.bulletin.cheaper.length, 0); assert.ok(!JSON.stringify(r.j).includes('9000000'));
+  // chỉ cho bán hàng xem → nhân viên thường không còn bảng tin
+  await call('/api/admin/market', { viewRoles: ['banhang'] });
+  assert.equal((await call('/api/market', undefined, nv)).j.on, false);
+  assert.equal((await call('/api/market', undefined, bh)).j.on, true);
+  assert.equal((await call('/api/market')).j.on, true, 'quản trị luôn xem được');
+  // tắt hẳn
+  await call('/api/admin/market', { on: false });
+  assert.equal((await call('/api/market', undefined, bh)).j.on, false);
+  assert.equal((await call('/api/admin/market', { pages: 'javascript:alert(1)' })).status, 400);
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  assert.match(html, /id="dlg-market"/); assert.match(html, /id="btn-market"/); assert.match(html, /data-tab="t-market"/);
+  console.log('market: OK');
+} finally { srv.kill(); shop.close(); }

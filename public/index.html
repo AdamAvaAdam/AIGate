@@ -107,6 +107,7 @@
         <div id="me-usage" class="usage rp-card"></div>
         <div class="rp-sec">
           <div class="rp-label">Công cụ</div>
+          <button class="rp-item" id="btn-market" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Giá đối thủ</span><span id="mk-badge" class="badge" hidden></span></button>
           <button class="rp-item" id="btn-remind" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg><span>Nhắc việc</span><span id="rm-badge" class="badge" hidden></span></button>
           <button class="rp-item" id="btn-cust"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><circle cx="12" cy="8.5" r="2"/></svg><span>Sổ tay khách</span></button>
           <button class="rp-item" id="btn-ledger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg><span>Sổ số liệu</span></button>
@@ -285,6 +286,7 @@
         <button data-tab="t-sys">Hệ thống</button>
         <button data-tab="t-kb">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
         <button data-tab="t-stock">Hàng tồn <span id="st-badge" class="badge" hidden></span></button>
+        <button data-tab="t-market">Giá đối thủ</button>
         <button data-tab="t-zalo">Zalo trực</button>
       </div>
     </header>
@@ -520,6 +522,24 @@
         <div class="row"><input id="st-q" placeholder="Gõ mã hoặc tên hàng…"></div>
         <div class="tblwrap"><table class="tbl" id="st-items"></table></div>
       </div>
+      <div id="t-market" class="tab card hidden">
+        <h2>Giá đối thủ</h2>
+        <p class="muted">Mỗi sáng máy chủ đọc một lần các trang danh mục công khai của siêu thị điện máy (không đăng nhập), làm theo robots.txt của từng trang, đọc từng trang một và nghỉ vài giây giữa các lượt. Mã nào trùng model với bảng giá hoặc bảng tồn của mình thì ghép vào. Kết quả hiện thành bảng tin khi nhân viên mở AIGate.</p>
+        <div id="mk-state" class="muted"></div>
+        <form id="f-mk" class="mk-form">
+          <div class="row"><label>Thu giá <select name="on"><option value="1">Bật</option><option value="0">Tắt</option></select></label>
+            <label>Thu lúc <input name="hour" type="number" min="0" max="23" style="width:70px"> giờ sáng (giờ Việt Nam)</label>
+            <label>Giảm sâu từ <input name="deepPct" type="number" min="1" max="90" style="width:70px"> %</label></div>
+          <div class="row"><label>Tự hiện khi mở app <select name="popup"><option value="1">Có, khi có bản thu mới</option><option value="0">Không, chỉ mở ở nút Giá đối thủ</option></select></label>
+            <label>Lấy mã <select name="onlyMine"><option value="0">Cùng hãng mình bán + mã khớp</option><option value="1">Chỉ mã khớp với mã mình</option></select></label></div>
+          <div class="row" id="mk-roles"></div>
+          <label>Hãng mình bán (cách nhau dấu phẩy)<input name="brands"></label>
+          <label>Các trang thu giá (mỗi dòng một địa chỉ)<textarea name="pages" rows="7" style="font-family:var(--mono,monospace);font-size:12px"></textarea></label>
+          <div class="row"><button class="btn primary">Lưu</button><button class="btn" type="button" id="mk-run">Thu ngay</button><button class="btn" type="button" id="mk-open">Xem bảng tin</button><span class="muted" id="mk-out"></span></div>
+        </form>
+        <h2>Lần thu gần nhất</h2>
+        <div class="tblwrap"><table class="tbl" id="mk-pages"></table></div>
+      </div>
       <div id="t-zalo" class="tab card hidden">
         <h2>Bản trực Zalo AI</h2>
         <p class="muted">Máy chủ trả lời khách Zalo khi máy anh tắt. Các lệnh dưới đây chạy trên máy chủ bằng danh sách lệnh cố định, mỗi lệnh mất vài giây đến vài phút.</p>
@@ -596,6 +616,18 @@
     <ul id="rm-active" class="rm-list"></ul>
     <h3>Đã nhắc (7 ngày)</h3>
     <ul id="rm-fired" class="rm-list"></ul>
+  </div>
+</dialog>
+<dialog id="dlg-market" class="mk-dlg">
+  <div class="card mk-card">
+    <div class="mk-head">
+      <div><h2>Bảng tin giá đối thủ</h2><div class="mk-when" id="mk-when"></div></div>
+      <button class="icon-btn" type="button" id="mk-close" aria-label="Đóng">✕</button>
+    </div>
+    <div class="mk-sum" id="mk-sum"></div>
+    <div class="mk-tabs" role="tablist" id="mk-tabs"></div>
+    <div class="mk-list" id="mk-list"></div>
+    <p class="mk-foot">Giá đọc từ trang công khai của từng siêu thị lúc thu, chưa gồm quà tặng, trả góp hay mã giảm thêm. Bấm một dòng để mở trang đó kiểm tra lại trước khi báo khách.</p>
   </div>
 </dialog>
 <dialog id="dlg-install">

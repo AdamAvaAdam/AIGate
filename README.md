@@ -86,6 +86,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Bảng tin giá đối thủ (0.32.0)
+- Mỗi sáng (mặc định 7 giờ, giờ Việt Nam) máy chủ đọc **một lần** các trang danh mục công khai của siêu thị điện máy, không đăng nhập. Mỗi trang: đọc `robots.txt` trước (không đọc được hoặc trang cấm thì bỏ, không lách), tải từng trang một, nghỉ ít nhất 6 giây giữa hai lượt cùng trang (hoặc theo `Crawl-delay`), tối đa 40 trang mỗi lượt, nhận diện là `AIGate-GiaDoiThu/1.0`.
+- Danh sách mặc định (đã thử đọc được giá ngày 19/12/2026): Điện Máy Chợ Lớn, MediaMart, Pico, FPT Shop, Phong Vũ, CellphoneS; thêm Điện Máy Xanh (chưa thử được từ ngoài Việt Nam, máy chủ tự kiểm). HC hiện giá bằng JavaScript nên không đọc được; Nguyễn Kim chưa đọc được `robots.txt`. Sửa danh sách ở Quản trị → **Giá đối thủ**.
+- Từ chữ của trang tách tên, model, giá bán, giá gạch, % giảm (bỏ tiền quà tặng, trả góp mỗi tháng, mã ẩn giá). Giữ mã cùng hãng mình bán (danh sách hãng sửa được) hoặc mã khớp model với bảng giá / bảng tồn của mình (ghép cả tên viết lệch như "VH - 3699A3"). So với lần thu trước: mã giảm thêm ghi "Mới giảm thêm".
+- **Bảng tin**: có bản thu mới thì tự hiện một lần khi mở app (máy nhớ đã xem), sau đó mở ở thanh phải → **Giá đối thủ** (chấm đỏ khi có mã mới). Ba mục: Giảm sâu (từ ngưỡng %, mặc định 20%), **Rẻ hơn giá mình** (chỉ người được xem bảng giá thấy, kèm số chênh), Mới giảm thêm. Bấm một dòng mở trang siêu thị để kiểm tra lại.
+- Quản trị (quản trị và quản trị cao nhất): bật/tắt, giờ thu, ngưỡng %, tự hiện hay không, chỉ lấy mã khớp, hãng, danh sách trang, **ai được xem** theo vai trò, **Thu ngay**, bảng kết quả từng trang (đọc được bao nhiêu mã, trang nào bị robots.txt chặn, lỗi gì).
+- Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
+- Kiểm thử: `node test/market.mjs`.
+
 ## Trang Quản trị kiểu bảng điều khiển nền tối (0.31.0)
 
 - Trang Quản trị (chỉ trang này; khung chat của nhân viên giữ nguyên) đổi sang nền tối, ô viền mảnh, tiêu đề nhỏ chữ hoa đơn cách, một màu nhấn phát sáng.

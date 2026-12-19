@@ -182,6 +182,7 @@ function enterMain() {
   newChat();
   loadConvs();
   loadUsage();
+  loadMarket(true);
   const ts = takeDeepLink(); // quét tem QR trên máy → mở thẳng máy đó
   if (ts) openAssets(ts);
   else if (new URLSearchParams(location.search).has('taisan')) { history.replaceState(null, '', '/'); openAssets(); } // bấm thông báo kiểm kê / biên bản
@@ -291,7 +292,7 @@ function panelToggle(open) {
   else { m.classList.toggle('r-closed', !open); localStorage.setItem('aig-rp', open ? '1' : '0'); }
   panelSync();
 }
-function updateDot() { const n = !$('#rm-badge').hidden || !$('#as-badge').hidden; $('#panel-dot').hidden = !n || panelOpen(); }
+function updateDot() { const n = !$('#rm-badge').hidden || !$('#as-badge').hidden || !$('#mk-badge').hidden; $('#panel-dot').hidden = !n || panelOpen(); }
 $('#btn-panel').onclick = () => panelToggle();
 $('#btn-panel-close').onclick = () => panelToggle(false);
 $('#rp-shade').onclick = () => panelToggle(false);
@@ -720,9 +721,99 @@ $('#f-pw').addEventListener('submit', async (e) => {
   } catch (err) { $('#pw-err').textContent = err.message; }
 });
 
+// ---------- Bảng tin giá đối thủ (0.32.0) ----------
+// Máy chủ thu giá một lần mỗi sáng; mở app có bản thu mới thì bảng tin tự hiện một lần (nhớ trong máy), sau đó mở ở nút "Giá đối thủ".
+let MK = null, mkTab = 'deep';
+const mkMoney = (n) => (n == null ? '' : Math.round(n).toLocaleString('vi-VN') + 'đ');
+const mkShort = (n) => (n >= 1e6 ? (Math.round(n / 1e5) / 10).toLocaleString('vi-VN') + ' tr' : Math.round(n / 1000).toLocaleString('vi-VN') + 'k');
+const MK_SEEN = () => 'aig-mk-' + (me?.u || '');
+function mkWhen(t) {
+  const d = new Date(t), now = new Date();
+  const day = (x) => x.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const hm = d.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
+  const y = new Date(now.getTime() - 86400000);
+  return day(d) === day(now) ? `hôm nay ${hm}` : day(d) === day(y) ? `hôm qua ${hm}` : `${hm} ngày ${day(d)}`;
+}
+async function loadMarket(auto) {
+  let r;
+  try { r = await api('/api/market'); } catch { return; }
+  MK = r.on ? r : null;
+  $('#btn-market').hidden = !MK;
+  const b = MK?.bulletin;
+  const unseen = !!b && localStorage.getItem(MK_SEEN()) !== b.id;
+  $('#mk-badge').hidden = !(unseen && b.newCount); $('#mk-badge').textContent = b?.newCount || '';
+  updateDot();
+  if (auto && unseen && MK.popup && b && (b.deep.length || b.cheaper.length || b.fresh.length)) setTimeout(() => { if (!document.querySelector('dialog[open]')) openMarket(); }, 700);
+}
+function mkRow(x) {
+  const mine = x.mine ? `<span class="mk-mine" title="Khớp mã của mình">mã mình ${esc(x.mine.code)}</span>` : '';
+  const gap = x.gap != null ? `<div class="mk-gap">Rẻ hơn giá mình <b>${esc(mkShort(x.gap))}</b> (giá mình ${esc(mkMoney(x.mine.price))})</div>` : '';
+  const drop = x.drop ? `<div class="mk-drop">Lần trước ${esc(mkMoney(x.drop))}, nay giảm thêm ${esc(mkShort(x.drop - x.price))}</div>` : '';
+  return `<a class="mk-row" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">
+    <div class="mk-l"><div class="mk-name">${x.isNew ? '<span class="mk-new">Mới</span>' : ''}${esc(x.name)}</div>
+      <div class="mk-meta"><span class="mk-site">${esc(x.site)}</span><span class="mk-model">${esc(x.model)}</span>${mine}</div>${gap}${drop}</div>
+    <div class="mk-r"><div class="mk-price">${esc(mkMoney(x.price))}</div>${x.old ? `<div class="mk-old">${esc(mkMoney(x.old))}</div>` : ''}${x.pct ? `<div class="mk-pct${x.pct >= 30 ? ' hot' : ''}">-${x.pct}%</div>` : ''}</div>
+  </a>`;
+}
+function renderMarket() {
+  const b = MK?.bulletin;
+  if (!b) { $('#mk-when').textContent = ''; $('#mk-sum').innerHTML = ''; $('#mk-tabs').innerHTML = ''; $('#mk-list').innerHTML = `<p class="mk-empty">${MK?.running ? 'Đang thu giá lần đầu, mở lại sau ít phút.' : 'Chưa có bản thu giá nào. Máy chủ thu mỗi sáng.'}</p>`; return; }
+  $('#mk-when').textContent = `Thu ${mkWhen(b.at)}${b.sites.length ? ' · ' + b.sites.join(', ') : ''}`;
+  const tabs = [['deep', `Giảm sâu từ ${b.deepPct}%`, b.deep.length], ...(b.showOurPrice ? [['cheaper', 'Rẻ hơn giá mình', b.cheaper.length]] : []), ['fresh', 'Mới giảm thêm', b.fresh.length]];
+  if (!tabs.some((t) => t[0] === mkTab)) mkTab = 'deep';
+  if (!tabs.find((t) => t[0] === mkTab)[2]) { const f = tabs.find((t) => t[2]); if (f) mkTab = f[0]; }
+  $('#mk-sum').innerHTML = `<div><b>${b.total}</b><span>mã đã thu</span></div><div><b>${b.deep.length}</b><span>giảm từ ${b.deepPct}%</span></div>` +
+    (b.showOurPrice ? `<div class="${b.cheaper.length ? 'warn' : ''}"><b>${b.cheaper.length}</b><span>rẻ hơn mình</span></div>` : `<div><b>${b.mineCount}</b><span>khớp mã mình</span></div>`);
+  $('#mk-tabs').innerHTML = tabs.map(([k, t, n]) => `<button type="button" role="tab" data-k="${k}" aria-selected="${k === mkTab}" class="${k === mkTab ? 'on' : ''}">${esc(t)} <i>${n}</i></button>`).join('');
+  $$('#mk-tabs button').forEach((x) => (x.onclick = () => { mkTab = x.dataset.k; renderMarket(); }));
+  const list = b[mkTab] || [];
+  const empty = { deep: `Lần thu này chưa thấy mã nào giảm từ ${b.deepPct}% ở các trang đã thu.`, cheaper: 'Không có mã nào đối thủ đang bán rẻ hơn bảng giá của mình.', fresh: 'Chưa có mã nào giảm thêm so với lần thu trước.' }[mkTab];
+  $('#mk-list').innerHTML = list.length ? list.map(mkRow).join('') : `<p class="mk-empty">${esc(empty)}</p>`;
+}
+function openMarket() {
+  renderMarket();
+  if (!$('#dlg-market').open) $('#dlg-market').showModal();
+  const b = MK?.bulletin; if (b) { localStorage.setItem(MK_SEEN(), b.id); $('#mk-badge').hidden = true; updateDot(); }
+}
+$('#btn-market').onclick = async () => { if (floatPanel()) panelToggle(false); await loadMarket(false); openMarket(); };
+$('#mk-close').onclick = () => $('#dlg-market').close();
+$('#dlg-market').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+// Quản trị: bật/tắt, giờ thu, ai được xem, danh sách trang, thu ngay
+let mkPoll = null;
+async function loadMarketAdmin() {
+  let r;
+  try { r = await api('/api/admin/market'); } catch (e) { return toast(e.message); }
+  const c = r.config, f = $('#f-mk');
+  f.on.value = c.on ? '1' : '0'; f.hour.value = c.hour; f.deepPct.value = c.deepPct; f.popup.value = c.popup ? '1' : '0'; f.onlyMine.value = c.onlyMine ? '1' : '0';
+  f.brands.value = (c.brands || []).join(', '); f.pages.value = (c.pages || []).join('\n');
+  const pick = new Set(c.viewRoles || []);
+  $('#mk-roles').innerHTML = 'Ai được xem bảng tin: ' + r.roles.filter((x) => !['owner', 'admin'].includes(x.k)).map((x) => `<label class="chk"><input type="checkbox" value="${x.k}"${pick.has(x.k) ? ' checked' : ''}> ${esc(x.name)}</label>`).join('') + ' <span class="muted">(quản trị luôn xem được; mục "Rẻ hơn giá mình" chỉ hiện cho người được xem bảng giá)</span>';
+  const L = r.last;
+  $('#mk-state').innerHTML = (r.running ? '<b>Đang thu giá…</b> ' : '') + (L ? `Lần thu gần nhất: <b>${esc(stTime(L.at))}</b> (${esc(L.by)}), đọc được ${L.okPages}/${L.pages.length} trang, ${L.items} mã, ${L.mine} mã khớp với mã mình, mất ${Math.round(L.ms / 1000)} giây.` : 'Chưa thu lần nào.') +
+    ` Mã của mình để ghép: ${r.ours.prices.toLocaleString('vi-VN')} mã trong bảng giá, ${r.ours.stock.toLocaleString('vi-VN')} mã trong bảng tồn.`;
+  $('#mk-pages').innerHTML = L ? '<tr><th>Trang</th><th>Kết quả</th></tr>' + L.pages.map((x) => `<tr><td><b>${esc(x.name)}</b><br><span class="muted">${esc(x.url)}</span></td><td>${x.ok ? `✓ ${x.n} mã lấy${x.cards != null ? ` / ${x.cards} mã trên trang` : ''}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}` : `<span class="w-bad">✗</span> ${esc(x.error || '')}`}</td></tr>`).join('') : '';
+  clearTimeout(mkPoll);
+  if (r.running) mkPoll = setTimeout(() => { if (!$('#t-market').classList.contains('hidden')) loadMarketAdmin(); }, 5000);
+}
+$('#f-mk').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api('/api/admin/market', { body: { on: f.on.value === '1', hour: f.hour.value, deepPct: f.deepPct.value, popup: f.popup.value === '1', onlyMine: f.onlyMine.value === '1', brands: f.brands.value, pages: f.pages.value, viewRoles: $$('#mk-roles input:checked').map((x) => x.value) } });
+    $('#mk-out').textContent = 'Đã lưu'; setTimeout(() => ($('#mk-out').textContent = ''), 2500);
+    loadMarketAdmin(); loadMarket(false);
+  } catch (err) { $('#mk-out').textContent = err.message; }
+});
+$('#mk-run').onclick = async () => {
+  try { const r = await api('/api/admin/market/run', { body: {} }); toast(r.started ? 'Đã bắt đầu thu giá, mất vài phút' : 'Đang thu giá rồi'); loadMarketAdmin(); }
+  catch (e) { toast(e.message); }
+};
+$('#mk-open').onclick = async () => { await loadMarket(false); if (!MK) return toast('Bảng tin đang tắt'); openMarket(); };
+
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-usage', 't-sys', 't-kb', 't-stock', 't-zalo'], admin: ['t-dash', 't-users', 't-kb', 't-stock'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-zalo'], admin: ['t-dash', 't-users', 't-kb', 't-stock', 't-market'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -805,6 +896,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); loadBackup(); loadUpd(); }
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
+  if (b.dataset.tab === 't-market') loadMarketAdmin();
 }));
 
 // ---------- Tổng quan quản trị (0.31.0): bảng điều khiển nền tối ----------
