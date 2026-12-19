@@ -270,10 +270,16 @@
 
   <section id="v-admin" class="admin hidden">
     <header class="admin-head">
-      <button class="btn" id="btn-back">← Về trò chuyện</button>
-      <h1>Quản trị AI nội bộ</h1>
+      <div class="ad-strip" id="ad-strip" aria-label="Tình trạng nhanh"><span class="ad-chip live">Trực tuyến</span></div>
+      <div class="ad-top">
+        <button class="btn" id="btn-back">← Về trò chuyện</button>
+        <img class="logo ad-logo" src="/logo.png?v=2" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40">
+        <h1><span class="ad-h">Quản trị</span><span class="ad-sub">AI nội bộ · Việt Tuấn</span></h1>
+        <div class="ad-acc" role="group" aria-label="Màu nhấn trang quản trị"><span>Màu nhấn</span><button type="button" data-acc="brand" title="Xanh Hương Anh" aria-label="Màu nhấn xanh Hương Anh"></button><button type="button" data-acc="hong" title="Hồng đỏ" aria-label="Màu nhấn hồng đỏ"></button></div>
+      </div>
       <div class="tabs">
-        <button data-tab="t-key" class="on">Khóa & cài đặt</button>
+        <button data-tab="t-dash" class="on">Tổng quan</button>
+        <button data-tab="t-key">Khóa & cài đặt</button>
         <button data-tab="t-users">Tài khoản</button>
         <button data-tab="t-usage">Chi phí</button>
         <button data-tab="t-sys">Hệ thống</button>
@@ -283,7 +289,11 @@
       </div>
     </header>
     <div class="admin-body">
-      <div id="t-key" class="tab card">
+      <div id="t-dash" class="tab dash">
+        <div class="dash-grid" id="dash-grid"><p class="muted dash-wait">Đang lấy số liệu…</p></div>
+        <div class="row dash-foot"><button class="btn" type="button" id="dash-refresh">Làm mới</button><span class="muted" id="dash-at"></span></div>
+      </div>
+      <div id="t-key" class="tab card hidden">
         <h2>Khóa API Claude Console</h2>
         <p class="muted" id="key-state"></p>
         <form id="f-key" class="row">

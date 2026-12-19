@@ -722,7 +722,7 @@ $('#f-pw').addEventListener('submit', async (e) => {
 
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-key', 't-users', 't-usage', 't-sys', 't-kb', 't-stock', 't-zalo'], admin: ['t-users', 't-kb', 't-stock'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-usage', 't-sys', 't-kb', 't-stock', 't-zalo'], admin: ['t-dash', 't-users', 't-kb', 't-stock'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -799,12 +799,147 @@ $('#btn-back').onclick = () => { show('#v-main'); loadUsage(); };
 $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
+  if (b.dataset.tab === 't-dash') loadDash();
   if (b.dataset.tab === 't-users') loadUsers();
   if (b.dataset.tab === 't-usage') loadUsageAdmin();
   if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); loadBackup(); loadUpd(); }
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
 }));
+
+// ---------- Tổng quan quản trị (0.31.0): bảng điều khiển nền tối ----------
+const ADM_ACC = 'aig-adm-acc';
+function admAccent(v) {
+  v = v === 'hong' ? 'hong' : 'brand';
+  $('#v-admin').dataset.acc = v;
+  $$('.ad-acc button').forEach((b) => { const on = b.dataset.acc === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  try { localStorage.setItem(ADM_ACC, v); } catch {}
+}
+try { admAccent(localStorage.getItem(ADM_ACC)); } catch { admAccent('brand'); }
+$$('.ad-acc button').forEach((b) => (b.onclick = () => admAccent(b.dataset.acc)));
+
+const dNum = (n) => Math.round(n || 0).toLocaleString('vi-VN');
+const dVn = (t) => new Date(+new Date(t) + 7 * 3600000), d2 = (n) => String(n).padStart(2, '0'); // giờ Việt Nam, không phụ thuộc máy
+const dTime = (t) => { const d = dVn(t); return `${d2(d.getUTCHours())}:${d2(d.getUTCMinutes())}`; };
+const dDay = (t) => { const d = dVn(t); return `${d2(d.getUTCDate())}/${d2(d.getUTCMonth() + 1)}`; };
+const dLvl = (p) => (p >= 90 ? ' high' : p >= 70 ? ' mid' : '');
+// thanh tiến độ chia vạch như mẫu
+const segBar = (pct, n = 24) => {
+  const p = Math.max(0, Math.min(100, pct || 0)), on = Math.round((p / 100) * n);
+  return `<div class="seg${dLvl(p)}" role="img" aria-label="${Math.round(p)}%">${'<i class="on"></i>'.repeat(on)}${'<i></i>'.repeat(n - on)}</div>`;
+};
+const dTile = (cls, title, aside, body, go) => `<section class="dt ${cls}"><header><h3>${title}</h3>${aside ? `<span class="dt-aside">${aside}</span>` : ''}${go ? `<button type="button" class="link dt-go" data-go="${go}">Mở ›</button>` : ''}</header>${body}</section>`;
+const dKpi = (label, val, sub) => `<div class="kpi"><span>${label}</span><b>${val}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+const shortModel = (m) => String(m || '').replace(/^claude-/, '').replace(/-\d{8}$/, '');
+
+let dashBusy = false;
+async function loadDash() {
+  if (dashBusy) return;
+  dashBusy = true;
+  const own = isOwnerMe(), get = (u) => api(u).catch(() => null);
+  const [users, kb, stock, usage, set, diag, bk] = await Promise.all([
+    get('/api/admin/users'), get('/api/admin/kb'), get('/api/admin/stock'),
+    own ? get('/api/admin/usage') : null, own ? get('/api/admin/settings') : null, own ? get('/api/admin/diag') : null, own ? get('/api/admin/backup') : null,
+  ]);
+  dashBusy = false;
+  const names = Object.fromEntries((users || []).map((u) => [u.u, u.name || u.u]));
+  const tiles = [], chips = ['<span class="ad-chip live">Trực tuyến</span>'];
+  if (diag) chips.push(`<span class="ad-chip">Bản <b>${esc(diag.version)}</b></span>`);
+
+  // Ngân sách tháng + câu hỏi tháng
+  if (usage) {
+    const now = new Date(Date.now() + 7 * 3600000), day = now.getUTCDate(), dim = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+    const cap = +(set?.monthlyVnd || 0), used = usage.monthTotal || 0, pct = cap > 0 ? (used / cap) * 100 : null;
+    const proj = day ? (used / day) * dim : used;
+    tiles.push(dTile('w4 hero', 'Ngân sách tháng', `tháng ${now.getUTCMonth() + 1}`,
+      `<div class="big${pct != null ? dLvl(pct) : ''}">${pct != null ? Math.round(pct) + '<em>%</em>' : fmtVnd(used)}</div>` +
+      (pct != null ? segBar(pct) : '') +
+      `<p class="dt-note">Đã dùng <b>${fmtVnd(used)}</b>${cap > 0 ? ` / ${fmtVnd(cap)}` : ' · chưa đặt ngân sách'}. Theo đà này cả tháng khoảng <b>${fmtVnd(proj)}</b>${cap > 0 && proj > cap ? ', vượt ngân sách' : ''}.</p>`, own ? 't-usage' : ''));
+    const by = usage.byUser || [];
+    const asks = by.reduce((a, x) => a + (x.monthAsks || 0), 0), deep = by.reduce((a, x) => a + (x.monthDeep || 0), 0), imgs = by.reduce((a, x) => a + (x.monthImages || 0), 0), today = by.reduce((a, x) => a + (x.today || 0), 0);
+    chips.push(`<span class="ad-chip">Câu hỏi tháng <b>${dNum(asks)}</b></span>`);
+    tiles.push(dTile('w4', 'Lượt AI tháng này', 'mọi người',
+      `<div class="kpis">${dKpi('Câu hỏi', dNum(asks))}${dKpi('Câu khó', dNum(deep), asks ? Math.round((deep / asks) * 100) + '%' : '')}${dKpi('Ảnh', dNum(imgs))}${dKpi('Tiền hôm nay', fmtVnd(today))}</div>`, 't-usage'));
+    const days = [];
+    for (let i = 29; i >= 0; i--) { const d = new Date(Date.now() + 7 * 3600000 - i * 86400000).toISOString().slice(0, 10); days.push([d, usage.days?.[d] || 0]); }
+    const max = Math.max(1, ...days.map((d) => d[1]));
+    tiles.push(dTile('w4', 'Chi phí 30 ngày', `cao nhất ${fmtVnd(max)}`,
+      `<div class="bars dash-bars">${days.map(([d, v]) => `<div style="height:${Math.max(2, (v / max) * 100)}%" data-t="${d.slice(8)}/${d.slice(5, 7)}: ${fmtVnd(v)}"></div>`).join('')}</div><div class="dt-axis"><span>${days[0][0].slice(8)}/${days[0][0].slice(5, 7)}</span><span>hôm nay</span></div>`, 't-usage'));
+    const top = [...by].sort((a, b) => b.month - a.month).slice(0, 6);
+    tiles.push(dTile('w6', 'Dùng nhiều nhất tháng', 'thanh = % hạn mức chu kỳ hiện tại',
+      top.length ? `<ol class="dt-rank">${top.map((x, i) => `<li><span class="rk">${String(i + 1).padStart(2, '0')}</span><span class="nm">${esc(names[x.u] || x.u)}</span><b>${fmtVnd(x.month)}</b>${x.todayPct == null ? '<small class="muted">không giới hạn</small>' : `<span class="mini${dLvl(x.todayPct)}"><i style="width:${Math.min(100, x.todayPct)}%"></i></span><small>${x.todayPct}%</small>`}</li>`).join('')}</ol>` : '<p class="muted">Chưa có ai dùng tháng này.</p>', 't-usage'));
+  }
+
+  // Người dùng
+  if (users) {
+    const act = users.filter((u) => u.active), byDept = {};
+    for (const u of act) { const d = u.dept || 'Chưa ghi bộ phận'; byDept[d] = (byDept[d] || 0) + 1; }
+    const depts = Object.entries(byDept).sort((a, b) => b[1] - a[1]).slice(0, 6), dmax = Math.max(1, ...depts.map((d) => d[1]));
+    chips.push(`<span class="ad-chip">Người dùng <b>${act.length}</b></span>`);
+    tiles.push(dTile(usage ? 'w6' : 'w4', 'Tài khoản', `${users.length - act.length} đang khóa`,
+      `<div class="big">${act.length}<em>/${users.length}</em></div><ul class="dt-depts">${depts.map(([d, n]) => `<li><span>${esc(d)}</span><span class="mini"><i style="width:${(n / dmax) * 100}%"></i></span><b>${n}</b></li>`).join('')}</ul>`, 't-users'));
+  }
+
+  // Kiến thức
+  if (kb) {
+    const pend = kb.items.filter((x) => x.status === 'cho_duyet').length, ok = kb.items.filter((x) => x.status === 'da_duyet').length;
+    if (pend) chips.push(`<span class="ad-chip hot">Chờ duyệt <b>${pend}</b></span>`);
+    tiles.push(dTile('w4', kb.deptOnly ? `Kiến thức ${esc(kb.scopes[0])}` : 'Kho kiến thức', '30 ngày qua',
+      `<div class="big${pend ? ' hot' : ''}">${pend}<em> chờ duyệt</em></div><div class="kpis">${dKpi('Đã duyệt', dNum(ok))}${kb.docs ? dKpi('Tài liệu', dNum(kb.docs.length)) : ''}${dKpi('👍 / 👎', `${kb.feedback?.up || 0} / ${kb.feedback?.down || 0}`)}</div>`, 't-kb'));
+  }
+
+  // Hàng tồn
+  if (stock) {
+    const c = stock.current, pc = stock.prices;
+    const staleH = +(stock.config?.staleHours || 0), age = c ? (Date.now() - (c.checkedAt || c.changedAt)) / 3600000 : 0, stale = c && staleH && age > staleH;
+    if (c) chips.push(`<span class="ad-chip${stale ? ' hot' : ''}">Tồn kho <b>${dNum(c.count)}</b> mã</span>`);
+    tiles.push(dTile('w4', 'Hàng tồn & bảng giá', c ? (stale ? 'số đã cũ' : 'đang cập nhật') : '',
+      c ? `<div class="big${stale ? ' hot' : ''}">${dNum(c.count)}<em> mã</em></div><p class="dt-note">Nhận lần cuối <b>${esc(dTime(c.checkedAt || c.changedAt))} ${esc(dDay(c.checkedAt || c.changedAt))}</b>, số đổi lần cuối ${esc(dTime(c.changedAt))} ${esc(dDay(c.changedAt))}.${pc ? ` Bảng giá ${dNum(pc.count)} mã.` : ' Chưa có bảng giá.'}</p>`
+        : '<p class="dt-note">Chưa có bảng tồn. Tải tệp hoặc cài bảng tính tự gửi.</p>', 't-stock'));
+  }
+
+  // Các bước cài đặt: vòng tròn nối nhau
+  if (set) {
+    const steps = [
+      ['Khóa Claude', !!set.keyTail, 't-key'], ['Gửi thư', !!(set.smtpUser && set.smtpPassSet), 't-key'], ['Khóa ảnh', !!(set.geminiTail || set.openaiTail), 't-key'],
+      ['Sao lưu', !!(bk?.on && bk.last?.ok), 't-sys'], ['Bảng tồn', !!stock?.current, 't-stock'], ['Bảng giá', !!stock?.prices, 't-stock'],
+    ];
+    const done = steps.filter((s) => s[1]).length;
+    tiles.push(dTile('w8', 'Các bước cài đặt', `${done}/${steps.length} xong`,
+      `<ol class="dt-steps">${steps.map(([t, ok, go], i) => `<li class="${ok ? 'ok' : ''}"><button type="button" data-go="${go}" aria-label="${esc(t)}: ${ok ? 'xong' : 'chưa xong'}"><span>${ok ? '✓' : String(i + 1).padStart(2, '0')}</span></button><b>${esc(t)}</b><small>${ok ? 'xong' : 'chưa'}</small></li>`).join('')}</ol>`, ''));
+  }
+
+  // Máy chủ
+  if (diag) {
+    const up = diag.uptimeSec || 0, upTxt = up >= 86400 ? `${Math.floor(up / 86400)} ngày ${Math.floor((up % 86400) / 3600)} giờ` : `${Math.floor(up / 3600)} giờ ${Math.floor((up % 3600) / 60)} phút`;
+    const bkTxt = !bk ? '' : bk.last ? (bk.last.ok ? `sao lưu ${dTime(bk.last.at)} ${dDay(bk.last.at)}` : 'sao lưu gần nhất lỗi') : bk.on ? 'chưa sao lưu lần nào' : 'sao lưu đang tắt';
+    tiles.push(dTile('w4', 'Máy chủ', esc(diag.node || ''),
+      `<div class="big mono">${esc(diag.version)}</div><div class="kpis">${dKpi('Chạy liên tục', upTxt)}${dKpi('RAM cổng AI', diag.rssMB + ' MB')}${bk?.freeMB != null ? dKpi('Ổ còn trống', (bk.freeMB / 1024).toFixed(1) + ' GB') : ''}</div>${bkTxt ? `<p class="dt-note${bk?.last && !bk.last.ok ? ' bad' : ''}">${esc(bkTxt)}</p>` : ''}`, 't-sys'));
+  }
+
+  // Nhật ký hoạt động (chữ đơn cách)
+  if (usage?.recent) {
+    const tag = (x) => (x.test ? 'thử khóa' : x.kind === 'image' ? 'ảnh' : x.kind === 'route' ? 'chấm độ khó' : x.kind === 'spec' ? 'thông số' : x.kind === 'coach' ? 'luyện tập' : x.order ? 'đơn khách' : (x.tier || 1) >= 2 ? 'câu khó' : 'hỏi');
+    const rows = usage.recent.slice(0, 14);
+    tiles.push(dTile('w12 term', 'Nhật ký hoạt động', 'mới nhất trên cùng',
+      rows.length ? `<ol class="dt-log">${rows.map((x) => `<li><span class="t">${esc(dTime(x.at))}</span><span class="w">${esc(names[x.u] || x.u)}</span><span class="m">${esc(shortModel(x.model))}</span><span class="k">${esc(tag(x))}</span><span class="v">${fmtVnd(x.vnd)}</span></li>`).join('')}</ol>` : '<p class="muted">Chưa có lượt nào.</p>', 't-usage'));
+  }
+  if (diag) {
+    const errs = String(diag.log || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-6).reverse();
+    tiles.push(dTile('w4 term', 'Lỗi gần đây', errs.length ? `${errs.length} dòng cuối` : '',
+      errs.length ? `<ol class="dt-log err">${errs.map((l) => `<li>${esc(l.slice(0, 160))}</li>`).join('')}</ol>` : '<p class="dt-note">Không có lỗi nào được ghi.</p>', 't-sys'));
+  }
+
+  $('#ad-strip').innerHTML = chips.join('');
+  $('#dash-grid').innerHTML = tiles.length ? tiles.join('') : '<p class="muted">Chưa lấy được số liệu. Bấm Làm mới để thử lại.</p>';
+  $('#dash-at').textContent = 'Số liệu lúc ' + dTime(Date.now());
+}
+$('#dash-grid').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-go]'); if (!b) return;
+  const t = $(`.tabs button[data-tab="${b.dataset.go}"]`);
+  if (t && !t.hidden) { t.click(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+});
+$('#dash-refresh').onclick = loadDash;
 
 // ---------- Hàng tồn + thông số mã mới (quản trị) ----------
 const ST_STATUS = { cho_duyet: 'Chờ anh duyệt', cho_tim: 'Chờ tìm', dang_tim: 'Đang tìm', tam_dung: 'Tạm dừng', khong_thay: 'Không tìm thấy', loi: 'Lỗi', da_duyet: 'Đã duyệt', bo: 'Đã bỏ' };

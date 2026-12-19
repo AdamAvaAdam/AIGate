@@ -86,6 +86,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Sổ chi phí ghi mô hình, bậc và lý do chọn từng câu; trang Chi phí có dòng "Theo mô hình" và số câu khó mỗi người.
 - Kiểm thử: `node test/route.mjs`.
 
+## Trang Quản trị kiểu bảng điều khiển nền tối (0.31.0)
+
+- Trang Quản trị (chỉ trang này; khung chat của nhân viên giữ nguyên) đổi sang nền tối, ô viền mảnh, tiêu đề nhỏ chữ hoa đơn cách, một màu nhấn phát sáng.
+- Thẻ mới **Tổng quan** mở đầu tiên: ngân sách tháng (số % lớn, thanh chia vạch, ước cả tháng theo đà dùng), lượt AI tháng (câu hỏi, câu khó, ảnh, tiền hôm nay), chi phí 30 ngày, người dùng nhiều nhất kèm % hạn mức, tài khoản theo bộ phận, kho kiến thức (chờ duyệt, 👍/👎), hàng tồn và bảng giá (báo khi số đã cũ), các bước cài đặt dạng vòng tròn nối nhau (khóa Claude, gửi thư, khóa ảnh, sao lưu, bảng tồn, bảng giá), máy chủ (bản, thời gian chạy, RAM, ổ trống, sao lưu gần nhất), nhật ký hoạt động và lỗi gần đây dạng chữ đơn cách. Mỗi ô có nút "Mở ›" sang thẻ chi tiết.
+- Dải trạng thái trên cùng: Trực tuyến, số bản, người dùng, câu hỏi tháng, số chờ duyệt, số mã tồn kho.
+- Quản trị (không phải quản trị cao nhất) chỉ thấy ô tài khoản, kiến thức, hàng tồn; trưởng phòng vẫn chỉ có thẻ Kiến thức như cũ.
+- Góc phải có nút chọn **Màu nhấn**: xanh Hương Anh (mặc định) hoặc hồng đỏ; máy nhớ lựa chọn (localStorage `aig-adm-acc`).
+- Không thêm đường dẫn máy chủ mới: Tổng quan đọc các đường dẫn quản trị sẵn có, đường nào lỗi thì bỏ ô đó.
+
 ## Thanh trái kiểu "tab nối liền", thu gọn thành cột biểu tượng (0.30.0)
 - Thanh trái nền xanh đậm theo logo, các mục bo tròn dạng viên thuốc. Cuộc trò chuyện đang mở hiện thành một tab sáng nối liền vào khung chat (hai góc khoét lõm), có chấm vàng.
 - Cuộc trò chuyện chia nhóm Hôm nay, 7 ngày qua, 30 ngày qua, Cũ hơn; bấm tên nhóm để gập/mở (trượt mượt, nhớ trong máy, nhóm có cuộc đang mở luôn mở). Tìm kiếm tự mở nhóm có kết quả.
