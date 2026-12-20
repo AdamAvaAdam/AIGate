@@ -196,6 +196,7 @@ function enterMain() {
   loadConvs();
   loadUsage();
   loadMarket(true);
+  loadPromo();
   loadWeather();
   loadSeason();
   const ts = takeDeepLink(); // quét tem QR trên máy → mở thẳng máy đó
@@ -307,7 +308,7 @@ function panelToggle(open) {
   else { m.classList.toggle('r-closed', !open); localStorage.setItem('aig-rp', open ? '1' : '0'); }
   panelSync();
 }
-function updateDot() { const n = !$('#rm-badge').hidden || !$('#as-badge').hidden || !$('#mk-badge').hidden; $('#panel-dot').hidden = !n || panelOpen(); }
+function updateDot() { const n = !$('#rm-badge').hidden || !$('#as-badge').hidden || !$('#mk-badge').hidden || !$('#km-badge').hidden; $('#panel-dot').hidden = !n || panelOpen(); }
 $('#btn-panel').onclick = () => panelToggle();
 $('#btn-panel-close').onclick = () => panelToggle(false);
 $('#rp-shade').onclick = () => panelToggle(false);
@@ -358,9 +359,10 @@ function welcomeHtml() {
     <div id="wx-hint"></div>
     <div id="mv-hint"></div>
     <div id="mk-hint"></div>
+    <div id="km-hint"></div>
     <div class="chips">${SUGGEST[key].map(([t, q]) => `<button class="chip" data-q="${esc(q)}"><b>${esc(t)}</b><span>${esc(q)}</span></button>`).join('')}</div></div>`;
 }
-function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); renderWxHint(); renderMvHint(); }
+function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); renderKmHint(); renderWxHint(); renderMvHint(); }
 
 async function openConv(id, owner, archKey) {
   const c = await api(archKey ? `/api/admin/archived/${encodeURIComponent(archKey)}/convs/${id}` : owner ? `/api/admin/convs/${encodeURIComponent(owner)}/${id}` : '/api/convs/' + id);
@@ -849,6 +851,112 @@ $('#mk-run').onclick = async () => {
 };
 $('#mk-open').onclick = async () => { await loadMarket(false); if (!MK) return toast('Bảng tin đang tắt'); openMarket(); };
 
+// ---------- Khuyến mãi hãng (0.41.0): chương trình đang chạy trên web chính hãng của các hãng mình bán ----------
+let KM = null, kmTab = '';
+const KM_SEEN = () => 'aig-km-' + (me?.u || '');
+const kmDay = (d) => (d ? d.split('-').reverse().join('/') : '');
+const kmShortDay = (d) => (d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '');
+const KM_IC = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12v8H4v-8M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z"/></svg>';
+function kmSeen() { return +localStorage.getItem(KM_SEEN()) || 0; }
+function kmUnseen(b) { const s = kmSeen(); return (b?.list || []).filter((x) => (x.isNew || x.changed) && x.t > s); }
+async function loadPromo() {
+  let r;
+  try { r = await api('/api/promo'); } catch { return; }
+  KM = r.on ? r : null;
+  $('#btn-promo').hidden = !KM;
+  const n = kmUnseen(KM?.bulletin).length;
+  $('#km-badge').hidden = !n; $('#km-badge').textContent = n || ''; updateDot();
+  renderKmHint();
+}
+function kmWhenTxt(x) {
+  if (x.upcoming) return `Từ ${kmDay(x.tu)}`;
+  if (x.den) return `${x.tu ? kmShortDay(x.tu) + ' – ' : 'Đến '}${kmDay(x.den)}`;
+  return 'Hãng chưa ghi hạn';
+}
+function kmTags(x) {
+  return [x.isNew ? '<span class="km-tag new">Mới</span>' : '', x.changed ? '<span class="km-tag chg">Vừa đổi</span>' : '', x.ending ? '<span class="km-tag end">Sắp hết hạn</span>' : '', x.upcoming ? '<span class="km-tag up">Sắp bắt đầu</span>' : ''].join('');
+}
+// Ô ngay trên các gợi ý trước khi hỏi, cạnh ô giá đối thủ
+function renderKmHint() {
+  const el = $('#km-hint'); if (!el) return;
+  const b = KM?.bulletin;
+  if (!b || !b.total) { el.innerHTML = ''; return; }
+  const unseen = kmUnseen(b).length;
+  const top = b.list.slice(0, 3);
+  const line = [`${b.total} chương trình đang chạy`, b.mineCount ? `${b.mineCount} có mã mình bán` : '', b.endingCount ? `${b.endingCount} sắp hết hạn` : ''].filter(Boolean).join(' · ');
+  el.innerHTML = `<button type="button" class="mk-hint km-hint${unseen ? ' unseen' : ''}" id="km-hint-btn" aria-label="Mở khuyến mãi hãng">
+    <div class="mk-hint-h">${KM_IC}<b>Khuyến mãi hãng</b>${b.at ? `<span class="wx-at">${esc(mkWhen(b.at))}</span>` : ''}<span class="mk-hint-more">Xem tất cả ›</span></div>
+    <div class="mk-hint-s">${esc(line)}</div>
+    <ul>${top.map((x) => `<li><span class="km-b">${esc(x.brand)}</span><span class="n">${x.isNew || x.changed ? `<i class="km-dot" title="${x.isNew ? 'Mới' : 'Vừa đổi'}"></i>` : ''}${esc(x.ten)}</span>${x.mine.length ? '<span class="km-mine">mình bán</span>' : ''}<span class="s">${esc(x.ending ? 'còn đến ' + kmShortDay(x.den) : x.den ? 'đến ' + kmShortDay(x.den) : '')}</span></li>`).join('')}</ul>
+  </button>`;
+  $('#km-hint-btn').onclick = () => openPromo();
+}
+function kmRow(x) {
+  const mine = x.mine.length ? `<div class="km-mines"><b>Mình đang bán ${x.mine.length} mã:</b> ${x.mine.slice(0, 6).map((m) => `<span title="${esc(m.name)}">${esc(m.code)}</span>`).join('')}${x.mine.length > 6 ? `<span class="more">+${x.mine.length - 6}</span>` : ''}</div>` : '';
+  const facts = [x.apDung ? `<div><span>Áp dụng</span>${esc(x.apDung)}</div>` : '', x.khuVuc ? `<div><span>Khu vực</span>${esc(x.khuVuc)}</div>` : '', x.kenh ? `<div><span>Nơi áp dụng</span>${esc(x.kenh)}</div>` : ''].join('');
+  return `<div class="km-row${x.mine.length ? ' mine' : ''}">
+    <div class="km-top"><span class="km-b">${esc(x.brand)}</span>${kmTags(x)}<span class="km-when${x.ending ? ' end' : ''}">${esc(kmWhenTxt(x))}</span></div>
+    <a class="km-name" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.ten)}</a>
+    ${x.uuDai ? `<div class="km-uu">${esc(x.uuDai)}</div>` : x.tom ? `<div class="km-uu">${esc(x.tom)}</div>` : ''}
+    ${facts ? `<div class="km-facts">${facts}</div>` : ''}${mine}
+  </div>`;
+}
+function renderPromo() {
+  const b = KM?.bulletin;
+  if (!b || !b.total) { $('#km-when').textContent = b?.at ? `Thu ${mkWhen(b.at)}` : ''; $('#km-sum').innerHTML = ''; $('#km-tabs').innerHTML = ''; $('#km-list').innerHTML = `<p class="mk-empty">${KM?.running ? 'Đang thu khuyến mãi, mở lại sau ít phút.' : b?.at ? 'Các hãng đang theo dõi chưa có chương trình nào còn hạn.' : 'Chưa thu lần nào. Máy chủ thu mỗi sáng.'}</p>`; return; }
+  $('#km-when').textContent = `Thu ${mkWhen(b.at)} · ${b.brands.join(', ')}`;
+  $('#km-sum').innerHTML = `<div><b>${b.total}</b><span>đang chạy</span></div><div class="${b.mineCount ? 'good' : ''}"><b>${b.mineCount}</b><span>có mã mình bán</span></div><div class="${b.endingCount ? 'warn' : ''}"><b>${b.endingCount}</b><span>sắp hết hạn</span></div>`;
+  const tabs = [['', 'Tất cả', b.total], ['mine', 'Mình đang bán', b.mineCount], ...b.brands.map((k) => [k, k, b.list.filter((x) => x.brand === k).length])];
+  if (!tabs.some((t) => t[0] === kmTab)) kmTab = '';
+  $('#km-tabs').innerHTML = tabs.map(([k, t, n]) => `<button type="button" role="tab" data-k="${esc(k)}" aria-selected="${k === kmTab}" class="${k === kmTab ? 'on' : ''}">${esc(t)} <i>${n}</i></button>`).join('');
+  $$('#km-tabs button').forEach((x) => (x.onclick = () => { kmTab = x.dataset.k; renderPromo(); }));
+  const list = b.list.filter((x) => !kmTab || (kmTab === 'mine' ? x.mine.length : x.brand === kmTab));
+  $('#km-list').innerHTML = list.length ? list.map(kmRow).join('') : '<p class="mk-empty">Không có chương trình nào trong mục này.</p>';
+}
+function openPromo() {
+  renderPromo();
+  if (!$('#dlg-promo').open) $('#dlg-promo').showModal();
+  const b = KM?.bulletin;
+  if (b) { localStorage.setItem(KM_SEEN(), String(Math.max(kmSeen(), ...b.list.map((x) => x.t || 0)))); $('#km-badge').hidden = true; renderKmHint(); }
+}
+$('#btn-promo').onclick = async () => { if (floatPanel()) panelToggle(false); await loadPromo(); openPromo(); };
+$('#km-close').onclick = () => $('#dlg-promo').close();
+$('#dlg-promo').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+// Quản trị: bật/tắt, giờ thu, trang của hãng, ẩn chương trình, thu ngay
+let kmPoll = null;
+const KM_ST = { km: 'Khuyến mãi', tin: 'Tin thường, không hiện', loi: 'Chưa đọc được' };
+async function loadPromoAdmin() {
+  let r;
+  try { r = await api('/api/admin/promo'); } catch (e) { return toast(e.message); }
+  const c = r.config, f = $('#f-km');
+  f.on.value = c.on ? '1' : '0'; f.hour.value = c.hour; f.soonDays.value = c.soonDays;
+  f.sources.value = c.sources.map((s) => [s.brand, s.url, s.prefix, s.all ? 'tất cả' : ''].filter(Boolean).join(' | ')).join('\n');
+  const pick = new Set(c.viewRoles || []);
+  $('#km-roles').innerHTML = `<span>Vai trò được xem: <b>${esc(r.roles.filter((x) => pick.has(x.k)).map((x) => x.name).join(', ') || 'chưa có')}</b>, cộng bộ phận và người được tích riêng (quyền "Xem khuyến mãi hãng"). Quản trị luôn xem được.</span> <button type="button" class="link" data-org-open>Đổi ở Bộ phận &amp; vai trò ›</button>`;
+  const L = r.last;
+  $('#km-state').innerHTML = (r.running ? '<b>Đang thu khuyến mãi…</b> ' : '') + (L ? `Lần thu gần nhất: <b>${esc(stTime(L.at))}</b> (${esc(L.by)}), AI tóm ${L.ai} bài, hết ${fmtVnd(L.vnd || 0)}, mất ${Math.round(L.ms / 1000)} giây.${L.aiStop ? ` <span class="w-bad">Dừng tóm: ${esc(L.aiStop)}.</span>` : ''} Nhân viên đang thấy <b>${r.shown}</b> chương trình.` : 'Chưa thu lần nào.');
+  $('#km-srcs').innerHTML = L ? '<tr><th>Hãng</th><th>Kết quả</th></tr>' + L.sources.map((x) => `<tr><td><b>${esc(x.brand)}</b><br><span class="muted">${esc(x.url)}</span></td><td>${x.error ? `<span class="w-bad">✗</span> ${esc(x.error)}` : `✓ ${x.links} bài trên trang · ${x.fresh} chương trình mới · ${x.changed} chương trình đổi · AI tóm ${x.ai} bài`}</td></tr>`).join('') : '';
+  $('#km-progs').innerHTML = r.programs.length ? '<tr><th>Bài</th><th>Thời gian</th><th>Trạng thái</th><th></th></tr>' + r.programs.map((x) => `<tr class="${x.hidden || x.expired || x.status !== 'km' ? 'muted' : ''}"><td><b>${esc(x.brand)}</b> · <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title || x.url)}</a>${x.mine ? ` <span class="km-mine">${x.mine} mã mình bán</span>` : ''}</td><td>${x.den ? (x.tu ? esc(kmDay(x.tu)) + ' – ' : 'đến ') + esc(kmDay(x.den)) : x.status === 'km' ? 'chưa ghi hạn' : ''}</td><td>${esc(x.hidden ? 'Đã ẩn' : x.expired ? 'Đã hết hạn' : KM_ST[x.status] || x.status)}${x.err ? `<br><span class="muted">${esc(x.err)}</span>` : ''}</td><td>${x.status === 'km' ? `<button type="button" class="link" data-km-hide="${esc(x.id)}" data-h="${x.hidden ? '0' : '1'}">${x.hidden ? 'Hiện lại' : 'Ẩn'}</button>` : ''}</td></tr>`).join('') : '<tr><td class="muted">Chưa đọc bài nào.</td></tr>';
+  $$('[data-km-hide]').forEach((b) => (b.onclick = async () => { try { await api('/api/admin/promo/hide', { body: { id: b.dataset.kmHide, hidden: b.dataset.h === '1' } }); loadPromoAdmin(); loadPromo(); } catch (e) { toast(e.message); } }));
+  clearTimeout(kmPoll);
+  if (r.running) kmPoll = setTimeout(() => { if (!$('#t-promo').classList.contains('hidden')) loadPromoAdmin(); }, 5000);
+}
+$('#f-km').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api('/api/admin/promo', { body: { on: f.on.value === '1', hour: f.hour.value, soonDays: f.soonDays.value, sources: f.sources.value } });
+    $('#km-out').textContent = 'Đã lưu'; setTimeout(() => ($('#km-out').textContent = ''), 2500);
+    loadPromoAdmin(); loadPromo();
+  } catch (err) { $('#km-out').textContent = err.message; }
+});
+$('#km-run').onclick = async () => {
+  try { const r = await api('/api/admin/promo/run', { body: {} }); toast(r.started ? 'Đã bắt đầu thu khuyến mãi, mất vài phút' : 'Đang thu rồi'); loadPromoAdmin(); }
+  catch (e) { toast(e.message); }
+};
+$('#km-open').onclick = async () => { await loadPromo(); if (!KM) return toast('Khuyến mãi hãng đang tắt'); openPromo(); };
+
 // ---------- Vùng phụ trách + thời tiết theo tỉnh (0.35.0) ----------
 let WX = null; // {list, hints, at, today, credit}
 const WX_NAME = { nang: 'Nắng', may: 'Nhiều mây', suong: 'Sương mù', mua: 'Mưa', muato: 'Mưa to', dong: 'Dông' };
@@ -1164,7 +1272,7 @@ $('#ar-save').onclick = async () => {
 
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-wx', 't-zalo'], admin: ['t-dash', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-wx'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-zalo'], admin: ['t-dash', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-promo', 't-wx'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -1249,6 +1357,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
   if (b.dataset.tab === 't-market') loadMarketAdmin();
+  if (b.dataset.tab === 't-promo') loadPromoAdmin();
   if (b.dataset.tab === 't-wx') { loadWxAdmin(); loadMvAdmin(); }
 }));
 
@@ -1373,7 +1482,7 @@ async function loadDash() {
 
   // Nhật ký hoạt động (chữ đơn cách)
   if (usage?.recent) {
-    const tag = (x) => (x.test ? 'thử khóa' : x.kind === 'image' ? 'ảnh' : x.kind === 'route' ? 'chấm độ khó' : x.kind === 'spec' ? 'thông số' : x.kind === 'coach' ? 'luyện tập' : x.order ? 'đơn khách' : (x.tier || 1) >= 2 ? 'câu khó' : 'hỏi');
+    const tag = (x) => (x.test ? 'thử khóa' : x.kind === 'image' ? 'ảnh' : x.kind === 'route' ? 'chấm độ khó' : x.kind === 'spec' ? 'thông số' : x.kind === 'promo' ? 'khuyến mãi hãng' : x.kind === 'coach' ? 'luyện tập' : x.order ? 'đơn khách' : (x.tier || 1) >= 2 ? 'câu khó' : 'hỏi');
     const rows = usage.recent.slice(0, 14);
     tiles.push(dTile('w12 term', 'Nhật ký hoạt động', 'mới nhất trên cùng',
       rows.length ? `<ol class="dt-log">${rows.map((x) => `<li><span class="t">${esc(dTime(x.at))}</span><span class="w">${esc(names[x.u] || x.u)}</span><span class="m">${esc(shortModel(x.model))}</span><span class="k">${esc(tag(x))}</span><span class="v">${fmtVnd(x.vnd)}</span></li>`).join('')}</ol>` : '<p class="muted">Chưa có lượt nào.</p>', 't-usage'));
@@ -1869,7 +1978,7 @@ async function loadUsageAdmin() {
   const max = Math.max(1, ...days.map((d) => d[1]));
   $('#usage-days').innerHTML = days.map(([d, v]) => `<div style="height:${(v / max) * 100}%" data-t="${d.slice(8)}/${d.slice(5, 7)}: ${fmtVnd(v)}"></div>`).join('');
   $('#tbl-recent').innerHTML = '<tr><th>Lúc</th><th>Người</th><th>Mô hình</th><th>Token vào/ra</th><th>Chi phí</th></tr>' +
-    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : x.kind === 'spec' ? ' <span class="tag">tìm thông số mã mới</span>' : x.kind === 'coach' ? ' <span class="tag">luyện tập</span>' : ''}${x.order ? ' <span class="tag">đọc đơn khách</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
+    r.recent.map((x) => `<tr><td>${new Date(x.at).toLocaleString('vi-VN')}</td><td>${esc(names[x.u] || x.u)}${x.test ? ' <span class="tag">thử khóa</span>' : ''}${x.kind === 'image' ? ' <span class="tag">ảnh</span>' : ''}${x.kind === 'route' ? ' <span class="tag">chấm độ khó</span>' : x.kind === 'spec' ? ' <span class="tag">tìm thông số mã mới</span>' : x.kind === 'promo' ? ' <span class="tag">tóm khuyến mãi hãng</span>' : x.kind === 'coach' ? ' <span class="tag">luyện tập</span>' : ''}${x.order ? ' <span class="tag">đọc đơn khách</span>' : ''}</td><td>${esc(x.model || '')}${x.why ? `<small class="muted"> · ${esc(x.why)}</small>` : ''}</td><td>${(x.input_tokens || 0).toLocaleString('vi-VN')} / ${(x.output_tokens || 0).toLocaleString('vi-VN')}</td><td>${fmtVnd(x.vnd)}</td></tr>`).join('');
 }
 
 $('#f-imgkey').addEventListener('submit', async (e) => {
@@ -3336,7 +3445,7 @@ boot();
 // Quyền = vai trò + bộ phận; bật/tắt riêng ở từng người thì thắng; quản trị luôn có mọi quyền.
 let OG = null, ogPane = 'og-dept', ogOpen = '', ogDeptOpen = '';
 const ogSel = new Set();
-const OG_SHORT = { price: 'Xem giá', market: 'Giá đối thủ', deep: 'Phân tích kỹ', image: 'Tạo ảnh', research: 'Tìm hiểu sâu' };
+const OG_SHORT = { price: 'Xem giá', market: 'Giá đối thủ', promo: 'KM hãng', deep: 'Phân tích kỹ', image: 'Tạo ảnh', research: 'Tìm hiểu sâu' };
 async function loadOrg() {
   try { OG = await api('/api/admin/org'); } catch (e) { return toast(e.message); }
   renderOrg();

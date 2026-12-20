@@ -108,6 +108,7 @@
         <div class="rp-sec">
           <div class="rp-label">Công cụ</div>
           <button class="rp-item" id="btn-market" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Giá đối thủ</span><span id="mk-badge" class="badge" hidden></span></button>
+          <button class="rp-item" id="btn-promo" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12v8H4v-8M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z"/></svg><span>Khuyến mãi hãng</span><span id="km-badge" class="badge" hidden></span></button>
           <button class="rp-item" id="btn-remind" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg><span>Nhắc việc</span><span id="rm-badge" class="badge" hidden></span></button>
           <button class="rp-item" id="btn-cust"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><circle cx="12" cy="8.5" r="2"/></svg><span>Sổ tay khách</span></button>
           <button class="rp-item" id="btn-ledger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg><span>Sổ số liệu</span></button>
@@ -289,6 +290,7 @@
         <button data-tab="t-kb">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
         <button data-tab="t-stock">Hàng tồn <span id="st-badge" class="badge" hidden></span></button>
         <button data-tab="t-market">Giá đối thủ</button>
+        <button data-tab="t-promo">Khuyến mãi hãng</button>
         <button data-tab="t-wx">Vùng &amp; thời tiết</button>
         <button data-tab="t-zalo">Zalo trực</button>
       </div>
@@ -547,6 +549,24 @@
         <h2>Lần thu gần nhất</h2>
         <div class="tblwrap"><table class="tbl" id="mk-pages"></table></div>
       </div>
+      <div id="t-promo" class="tab card hidden">
+        <h2>Khuyến mãi hãng</h2>
+        <p class="muted">Mỗi sáng máy chủ đọc trang khuyến mãi, tin tức công khai trên web chính hãng tại Việt Nam của các hãng mình bán (không đăng nhập, làm theo robots.txt, nghỉ vài giây giữa các lượt). Bài mới hoặc bài đổi nội dung thì AI loại rẻ tóm lại, chi phí tính vào ngân sách chung, không trừ hạn mức của nhân viên. Chương trình có mã trong danh mục, bảng giá hoặc bảng tồn của mình được đánh dấu "mình đang bán". Chính sách hãng gửi riêng cho đại lý qua Zalo, email không có ở đây.</p>
+        <div id="km-state" class="muted"></div>
+        <form id="f-km" class="mk-form">
+          <div class="row"><label>Thu khuyến mãi <select name="on"><option value="1">Bật</option><option value="0">Tắt</option></select></label>
+            <label>Thu lúc <input name="hour" type="number" min="0" max="23" style="width:70px"> giờ sáng (giờ Việt Nam)</label>
+            <label>Báo sắp hết hạn trước <input name="soonDays" type="number" min="1" max="30" style="width:70px"> ngày</label></div>
+          <div class="row" id="km-roles"></div>
+          <label>Trang của hãng, mỗi dòng: <b>Hãng | địa chỉ trang | phần đầu đường dẫn bài</b>, thêm <b>| tất cả</b> nếu trang chỉ đăng khuyến mãi (trang tin chung thì chỉ đọc bài có tên giống khuyến mãi)<textarea name="sources" rows="6" style="font-family:var(--mono,monospace);font-size:12px"></textarea></label>
+          <div class="row"><button class="btn primary">Lưu</button><button class="btn" type="button" id="km-run">Thu ngay</button><button class="btn" type="button" id="km-open">Xem như nhân viên</button><span class="muted" id="km-out"></span></div>
+        </form>
+        <h2>Lần thu gần nhất</h2>
+        <div class="tblwrap"><table class="tbl" id="km-srcs"></table></div>
+        <h2>Các bài đã đọc</h2>
+        <p class="muted">Chương trình đang hiện cho nhân viên ở trên cùng. Bài sai hoặc không muốn nhân viên thấy thì bấm Ẩn.</p>
+        <div class="tblwrap"><table class="tbl" id="km-progs"></table></div>
+      </div>
       <div id="t-wx" class="tab card hidden">
         <h2>Vùng &amp; thời tiết</h2>
         <p class="muted">Gán cho mỗi người một hay nhiều tỉnh (theo 63 tỉnh cũ). Tỉnh của một người = tỉnh gán riêng + tỉnh của bộ phận người đó. Khi mở cuộc trò chuyện mới, ai có tỉnh sẽ thấy ô thời tiết các tỉnh của mình ngay trên phần gợi ý. Máy chủ thu dự báo vài lần mỗi ngày cho đúng các tỉnh đang được gán, không tốn tiền AI.</p>
@@ -715,6 +735,18 @@
     <div class="mk-tabs" role="tablist" id="mk-tabs"></div>
     <div class="mk-list" id="mk-list"></div>
     <p class="mk-foot">Mỗi giá đã đọc lại ở chính trang sản phẩm lúc thu (giờ ghi trên cùng), chưa gồm quà tặng, trả góp hay ưu đãi theo thẻ. Giá sốc có hạn giờ có thể đã đổi sau đó. Bấm một dòng để mở đúng trang sản phẩm kiểm tra lại trước khi báo khách.</p>
+  </div>
+</dialog>
+<dialog id="dlg-promo" class="mk-dlg">
+  <div class="card mk-card">
+    <div class="mk-head">
+      <div><h2>Khuyến mãi hãng</h2><div class="mk-when" id="km-when"></div></div>
+      <button class="icon-btn" type="button" id="km-close" aria-label="Đóng">✕</button>
+    </div>
+    <div class="mk-sum" id="km-sum"></div>
+    <div class="mk-tabs km-filter" role="tablist" id="km-tabs"></div>
+    <div class="mk-list" id="km-list"></div>
+    <p class="mk-foot">AI tóm từ trang web chính hãng lúc thu (giờ ghi trên cùng). Bấm tên chương trình để mở trang của hãng, đọc thể lệ đầy đủ trước khi báo đại lý. "Mình đang bán" là mã trong chương trình trùng với danh mục, bảng giá hoặc bảng tồn của Việt Tuấn.</p>
   </div>
 </dialog>
 <dialog id="dlg-wx" class="mk-dlg">

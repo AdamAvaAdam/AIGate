@@ -58,11 +58,12 @@ try {
   await start();
   await as('dung', 'matkhau123');
   let o = await org();
-  assert.deepEqual(effOf(o, 'bh.an'), { price: true, market: true, deep: false, image: true, research: true });
-  assert.deepEqual(effOf(o, 'kt.lan'), { price: true, market: true, deep: false, image: true, research: true });
-  assert.deepEqual(effOf(o, 'kho.binh'), { price: false, market: false, deep: true, image: true, research: true });
-  assert.deepEqual(effOf(o, 'kho.cuong'), { price: false, market: false, deep: false, image: false, research: true });
-  assert.deepEqual(effOf(o, 'tp.kho'), { price: false, market: true, deep: false, image: true, research: true });
+  // 0.41.0: quyền "Xem khuyến mãi hãng" lần đầu lấy theo quyền "Xem giá đối thủ"
+  assert.deepEqual(effOf(o, 'bh.an'), { price: true, market: true, promo: true, deep: false, image: true, research: true });
+  assert.deepEqual(effOf(o, 'kt.lan'), { price: true, market: true, promo: true, deep: false, image: true, research: true });
+  assert.deepEqual(effOf(o, 'kho.binh'), { price: false, market: false, promo: false, deep: true, image: true, research: true });
+  assert.deepEqual(effOf(o, 'kho.cuong'), { price: false, market: false, promo: false, deep: false, image: false, research: true });
+  assert.deepEqual(effOf(o, 'tp.kho'), { price: false, market: true, promo: true, deep: false, image: true, research: true });
   assert.ok(Object.values(effOf(o, 'qt.phu')).every(Boolean), 'quản trị luôn có mọi quyền');
   assert.deepEqual(o.users.find((x) => x.u === 'kho.binh').eff.deep.from, ['Bật riêng tài khoản']);
   console.log('✓ chuyển từ 0.32: xem giá, giá đối thủ theo vai trò cũ; Phân tích kỹ và tắt ảnh thành quyền riêng — không ai mất quyền');

@@ -29,11 +29,12 @@ import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QU
 import { OrderIndex, matchOrder } from './lib/order.mjs';
 import { Weather, PROVINCES, PROVINCE, REGIONS, SOURCES as WX_SOURCES, cleanCodes as wxCodes, viewFor as weatherView } from './lib/weather.mjs';
 import { Season, viewFor as seasonView, rowStatus as seasonStatus, monthsLabel as seasonMonths, vnToday as seasonToday } from './lib/season.mjs';
+import { Promo, promoBulletin, catalogIndex, sumPrompt as promoPrompt, parseSummary as promoParse, SUM_SYSTEM as PROMO_SYSTEM } from './lib/promo.mjs';
 import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES, siteName as marketSiteName, siteOf as marketSiteOf } from './lib/market.mjs';
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.40.0';
+const VERSION = '0.41.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -941,6 +942,10 @@ const stock = new Stock(P('stock'));
 // Mỗi sáng (giờ quản trị đặt) máy chủ đọc một lần các trang danh mục công khai của siêu thị điện máy, tôn trọng robots.txt,
 // từng trang một, nghỉ giữa các lượt. Kết quả dùng chung cho mọi tài khoản: bảng tin hiện khi mở app.
 const market = new Market(P('market'));
+// ---------- Khuyến mãi hãng (0.41.0) ----------
+// Mỗi sáng máy chủ đọc trang khuyến mãi công khai trên web chính hãng của các hãng mình bán; AI loại rẻ chỉ tóm bài mới
+// hoặc bài đổi nội dung, chi phí tính vào ngân sách chung (ghi sổ "(tu-dong)"), không trừ hạn mức của nhân viên.
+const promo = new Promo(P('promo'));
 // ---------- Bộ phận, vai trò, phân quyền (0.33.0) ----------
 // Quyền của một người = quyền của vai trò + quyền của bộ phận (chỉ cộng thêm), rồi quyền riêng của tài khoản (bật / tắt) thắng.
 // Quản trị và quản trị cao nhất luôn có mọi quyền; bảng tích không cấp được quyền quản trị.
@@ -949,6 +954,7 @@ const market = new Market(P('market'));
 const PERMS = [
   { k: 'price', name: 'Xem bảng giá', hint: 'AI tra giá bán, mục "Rẻ hơn giá mình", câu hỏi giá khi luyện tập', ownerOnly: true },
   { k: 'market', name: 'Xem giá đối thủ', hint: 'Bảng tin giá đối thủ và ô vàng khi mở cuộc trò chuyện mới' },
+  { k: 'promo', name: 'Xem khuyến mãi hãng', hint: 'Ô Khuyến mãi hãng khi mở cuộc trò chuyện mới: chương trình đang chạy của hãng mình bán' },
   { k: 'deep', name: 'Phân tích kỹ', hint: 'Dùng mô hình mạnh khi tích ô Phân tích kỹ (tốn tiền hơn)' },
   { k: 'image', name: 'Tạo ảnh', hint: 'Số ảnh mỗi ngày theo cài đặt chung hoặc ô Ảnh/ngày của từng người' },
   { k: 'research', name: 'Tìm hiểu sâu', hint: 'AI tra nhiều nguồn rồi viết báo cáo, có số lần mỗi ngày' },
@@ -985,6 +991,19 @@ function org() {
   return o;
 }
 org(); // chạy chuyển dữ liệu ngay khi máy chủ bật
+// Lần đầu lên 0.41.0: quyền "Xem khuyến mãi hãng" mặc định giống quyền "Xem giá đối thủ" (vai trò, bộ phận, bật/tắt riêng)
+(function migratePromoPerm() {
+  const o = org();
+  if (o.promoInit) return;
+  const copy = (pm) => { if (pm && pm.market && pm.promo === undefined) pm.promo = true; };
+  for (const r of Object.values(o.builtin)) copy(r);
+  for (const r of o.roles) copy(r.perms);
+  for (const d of Object.values(o.depts)) copy(d);
+  o.promoInit = Date.now(); saveOrg(o);
+  const all = users(); let ch = 0;
+  for (const x of all) if (x.perms && typeof x.perms.market === 'boolean' && x.perms.promo === undefined) { x.perms.promo = x.perms.market; ch++; }
+  if (ch) saveUsers(all);
+})();
 const customRoleOf = (u, o = org()) => (u?.roleId ? o.roles.find((r) => r.id === u.roleId) || null : null);
 const roleLabel = (u, o = org()) => customRoleOf(u, o)?.name || (u?.role === 'truongbp' && u.dept ? `Trưởng phòng ${u.dept}` : ROLES[u?.role] || ROLES.user);
 // Quyền cuối cùng của một tài khoản và nguồn của từng quyền
@@ -1139,6 +1158,40 @@ function orgAction(b, me) {
     o.roles = o.roles.filter((x) => x.id !== id); saveOrg(o); logErr('org', `${me.u} xóa vai trò "${r.name}"`); return { ok: true };
   }
   throw Error('Việc không đúng');
+}
+const canSeePromo = (u) => !!u && promo.config().on && can(u, 'promo');
+// Mã của mình để đánh dấu chương trình: danh mục sản phẩm đã nạp + bảng giá + bảng tồn
+function promoOurs() {
+  const idx = ourIndex(stock.current()?.items || [], stock.prices()?.items || []);
+  const chunks = []; kb.eachDocChunk((c) => chunks.push(c));
+  return catalogIndex(chunks, idx);
+}
+async function promoSummarize({ brand, url, title, text, today }) {
+  const s = settings();
+  const j = await callClaude({ model: s.modelFast, system: PROMO_SYSTEM, messages: [{ role: 'user', content: promoPrompt({ brand, url, title, text, today }) }], maxTokens: 900, signal: AbortSignal.timeout(+process.env.PROMO_TIMEOUT_MS || 90000), extra: /haiku-5-5/.test(s.modelFast) ? { thinking: { type: 'disabled' } } : undefined });
+  const usd = costUsd(s.modelFast, j.usage || {}), vnd = Math.round(usd * s.usdVnd);
+  if (usd > 0) fs.appendFileSync(P('usage.jsonl'), JSON.stringify({ at: Date.now(), day: vnDate(), u: '(tu-dong)', kind: 'promo', model: s.modelFast, brand, input_tokens: j.usage?.input_tokens || 0, output_tokens: j.usage?.output_tokens || 0, usd: +usd.toFixed(6), vnd }) + '\n');
+  return { sum: promoParse(textOfMsg(j)), vnd };
+}
+const promoCanSpend = () => { const s = settings(); return !!s.apiKeyEnc && !(s.monthlyVnd > 0 && spentVnd((x) => (x.day || '').startsWith(vnDate().slice(0, 7))) >= s.monthlyVnd * 0.9); };
+function promoRun(by) {
+  return promo.run({ fetchPage: marketFetch, summarize: promoSummarize, canSpend: promoCanSpend, ours: promoOurs(), by, log: (t) => logErr('promo', t), ...(process.env.MARKET_TEST_PORT ? { wait: () => Promise.resolve() } : {}) });
+}
+let promoFailAt = 0;
+function promoTick() {
+  const c = promo.config();
+  if (!c.on || promo.running || market.running || c.lastDay === vnDate()) return; // chờ giá đối thủ thu xong rồi mới thu
+  if (new Date(Date.now() + 7 * 3600000).getUTCHours() < c.hour) return;
+  if (Date.now() - promoFailAt < 3600000) return;
+  const cfg = promo.read(promo.cfgFile, {}); cfg.lastDay = vnDate(); promo.write(promo.cfgFile, cfg);
+  promoRun('tự động').catch((e) => { promoFailAt = Date.now(); logErr('promo', e.message); });
+}
+setInterval(promoTick, +process.env.PROMO_TICK_MS || 10 * 60000).unref();
+function promoView() {
+  const c = promo.config(), L = promo.last();
+  const b = promoBulletin(promo.programs(), c);
+  b.at = L?.at || null;
+  return b;
 }
 const canSeeMarket = (u) => { const c = market.config(); return !!u && c.on && can(u, 'market'); };
 function marketFetch(url, o) {
@@ -2851,6 +2904,11 @@ async function route(req, res) {
     const b = marketBulletin(market.latest(), { showOurPrice: canSeePrice(u), deepPct: c.deepPct, limit: 30 });
     return send(res, 200, { on: true, popup: c.popup !== false, bulletin: b, running: !!market.running });
   }
+  // Khuyến mãi hãng (0.41.0): chung cho mọi tài khoản có quyền "Xem khuyến mãi hãng"
+  if (p === '/api/promo' && m === 'GET') {
+    if (!canSeePromo(u)) return send(res, 200, { on: false });
+    return send(res, 200, { on: true, bulletin: promoView(), running: !!promo.running });
+  }
   // Thời tiết các tỉnh của người đang đăng nhập (0.35.0): đọc bản máy chủ đã thu, không gọi nguồn thời tiết
   if (p === '/api/weather' && m === 'GET') {
     const c = weather.config();
@@ -3447,6 +3505,37 @@ async function route(req, res) {
       marketRun(`${u.name || u.u} bấm thu ngay`).catch((e) => logErr('market', e.message));
       return send(res, 200, { started: true });
     }
+    // --- Khuyến mãi hãng (0.41.0): bật/tắt, giờ thu, các trang của hãng, ẩn chương trình, thu ngay ---
+    if (p === '/api/admin/promo' && m === 'GET') {
+      const c = promo.config(), L = promo.last(), db = promo.programs(), today = vnDate();
+      const ST = { km: 0, tin: 2, bo: 3, cu: 4 };
+      const progs = Object.values(db).filter((x) => c.sources.some((s) => s.url === x.src) && (x.status === 'km' || !x.status || x.status === 'tin'))
+        .sort((a, b) => (ST[a.status] ?? 1) - (ST[b.status] ?? 1) || (b.foundAt || b.firstAt) - (a.foundAt || a.firstAt)).slice(0, 120)
+        .map((x) => ({ id: x.id, brand: x.brand, url: x.url, title: x.sum?.ten || x.title, status: x.status || 'loi', err: x.err || '', den: x.sum?.den || null, tu: x.sum?.tu || null, expired: !!(x.sum?.den && x.sum.den < today), hidden: !!x.hidden, mine: (x.mine || []).length, checkedAt: x.checkedAt || null }));
+      const counts = {}; for (const x of Object.values(db)) counts[x.status || 'loi'] = (counts[x.status || 'loi'] || 0) + 1;
+      return send(res, 200, {
+        config: { on: c.on, hour: c.hour, soonDays: c.soonDays, sources: c.sources, viewRoles: rolesWith('promo'), lastDay: c.lastDay || null },
+        roles: MARKET_ROLES.filter((k) => !['owner', 'admin'].includes(k)).map((k) => ({ k, name: ROLES[k] })),
+        running: !!promo.running, last: L, history: promo.history(10), programs: progs, counts,
+        shown: promoView().total,
+      });
+    }
+    if (p === '/api/admin/promo' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { if (Array.isArray(b.viewRoles)) setBuiltinPerm('promo', b.viewRoles.map(String)); const c = promo.saveConfig(b); logErr('promo', `${u.u} đổi cài đặt: ${c.on ? 'bật' : 'tắt'}, ${c.hour}h, ${c.sources.length} trang hãng`); return send(res, 200, { ok: true }); }
+      catch (e) { return send(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/promo/run' && m === 'POST') {
+      if (promo.running) return send(res, 200, { started: false, running: true });
+      promoRun(`${u.name || u.u} bấm thu ngay`).catch((e) => logErr('promo', e.message));
+      return send(res, 200, { started: true });
+    }
+    if (p === '/api/admin/promo/hide' && m === 'POST') {
+      const b = await readJsonBody(req);
+      if (!promo.hide(String(b.id || ''), b.hidden !== false)) return send(res, 404, { error: 'Không thấy chương trình này' });
+      logErr('promo', `${u.u} ${b.hidden !== false ? 'ẩn' : 'hiện lại'} chương trình ${b.id}`);
+      return send(res, 200, { ok: true });
+    }
     // --- Hàng tồn và thông số mã mới (quản trị; mã gửi bảng tồn và cài đặt chỉ quản trị cao nhất) ---
     if (p === '/api/admin/stock' && m === 'GET') {
       const c = stock.current(), cfg = stock.config(), today = vnDate();
@@ -3726,7 +3815,7 @@ async function route(req, res) {
         if (!x.test && !x.kind) r.asks++;
       }
       const byModel = {}; // tháng này theo mô hình (câu hỏi; chấm độ khó tính riêng)
-      for (const x of lines) if ((x.day || '').startsWith(month) && !x.test && x.kind !== 'image') { const k = x.kind === 'route' ? 'Chấm độ khó' : x.kind === 'spec' ? 'Tự tìm thông số mã mới' : x.model || '?'; const r = byModel[k] || (byModel[k] = { n: 0, vnd: 0 }); r.n++; r.vnd += x.vnd || 0; }
+      for (const x of lines) if ((x.day || '').startsWith(month) && !x.test && x.kind !== 'image') { const k = x.kind === 'route' ? 'Chấm độ khó' : x.kind === 'spec' ? 'Tự tìm thông số mã mới' : x.kind === 'promo' ? 'Tóm khuyến mãi hãng' : x.model || '?'; const r = byModel[k] || (byModel[k] = { n: 0, vnd: 0 }); r.n++; r.vnd += x.vnd || 0; }
       const orders = { n: 0, lines: 0, vnd: 0 }; // đọc đơn khách ra mã (0.27.0), đã nằm trong số theo mô hình, tách riêng để quản trị thấy
       for (const x of lines) if (x.order && (x.day || '').startsWith(month) && !x.test) { orders.n++; orders.lines += x.order; orders.vnd += x.vnd || 0; }
       const days = {};
