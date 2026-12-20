@@ -69,7 +69,14 @@ try {
   assert.doesNotMatch(seen(bodies.at(-1)), /24 tháng/);
   console.log('✓ duyệt rồi mới dùng; đúng phạm vi bộ phận');
   // 3) tài liệu gốc được đưa vào + tra_kien_thuc
+  // 0.36.0: câu quy trình (không về hàng hóa) không kèm cả tài liệu, chỉ đoạn liên quan đi kèm câu hỏi
   await call('/api/chat', { text: 'quy trình kiểm kê cuối tháng thế nào' }, undefined, bh);
+  assert.equal(typeof bodies.at(-1).system, 'string');
+  assert.match(lastRef(bodies.at(-1)), /Tài liệu "Quy trình kho\.txt"[\s\S]*sau 17h/);
+  // chọn "mọi câu" thì như 0.28.0: cả tài liệu gốc nằm đầu lời dặn
+  assert.equal((await call('/api/admin/settings', { catalogWhen: 'luon' })).status, 200);
+  await call('/api/chat', { text: 'quy trình kiểm kê cuối tháng thế nào' }, undefined, bh);
+  assert.equal((await call('/api/admin/settings', { catalogWhen: 'hang' })).status, 200);
   { const b = bodies.at(-1);
     // 0.28.0: cả tài liệu gốc nằm đầu lời dặn, giữ bộ nhớ đệm 1 giờ; đoạn tài liệu không lặp lại ở phần gửi kèm
     assert.ok(Array.isArray(b.system)); assert.equal(b.system.length, 2);

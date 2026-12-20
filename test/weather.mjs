@@ -174,7 +174,7 @@ try {
   await until(async () => { const x = (await call('/api/admin/weather')).j; return !x.running && x.have === 3 ? x : null; });
   const metHits = hits.filter((h) => h.url.startsWith('/weatherapi/'));
   assert.equal(metHits.length, 3, JSON.stringify(hits.map((h) => h.url)));
-  assert.ok(metHits.every((h) => /^AIGate\/0\.35\.0 /.test(h.ua)), metHits[0].ua);
+  assert.ok(metHits.every((h) => /^AIGate\/\d+\.\d+\.\d+ /.test(h.ua)), metHits[0].ua);
 
   r = await call('/api/weather', undefined, tok.bh1);
   assert.deepEqual(r.j.list.map((x) => x.name), ['Hưng Yên', 'Nam Định'], 'nhân viên bán hàng thấy tỉnh của bộ phận');

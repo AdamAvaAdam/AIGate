@@ -29,9 +29,10 @@ import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QU
 import { OrderIndex, matchOrder } from './lib/order.mjs';
 import { Weather, PROVINCES, PROVINCE, REGIONS, SOURCES as WX_SOURCES, cleanCodes as wxCodes, viewFor as weatherView } from './lib/weather.mjs';
 import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES, siteName as marketSiteName, siteOf as marketSiteOf } from './lib/market.mjs';
+import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.35.0';
+const VERSION = '0.36.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -156,6 +157,7 @@ const DEFAULT_SETTINGS = {
   // 0.28.0: đưa CẢ tài liệu gốc (danh mục sản phẩm…) cho AI đọc mỗi câu, giữ trong bộ nhớ đệm 1 giờ nên các câu sau rẻ.
   // fast = chỉ khi trả lời bằng mô hình thường (rẻ); all = cả mô hình kỹ (đắt hơn nhiều); off = chỉ đưa vài đoạn tìm được như trước
   catalogFull: 'fast',
+  catalogWhen: 'hang', // 0.36.0: 'hang' = chỉ câu hỏi về hàng hóa mới kèm cả danh mục; 'luon' = mọi câu như 0.28.0
   catalogMaxChars: 170000, // tài liệu dài hơn mức này thì không đưa cả, quay về tìm đoạn
   // 0.28.0: nói thay gõ. gemini = ghi âm rồi nhờ Gemini chép lại (đúng tiếng Việt hơn, cần khóa Gemini); browser = nhận giọng của trình duyệt như trước
   voiceInput: 'gemini',
@@ -2023,6 +2025,16 @@ async function handleChat(u, body, emit) {
   const catMode = s.catalogFull || 'fast';
   const hasFiles = recent.some((m) => m.files?.length);
   let catalog = !research && !hasFiles && catMode !== 'off' && (catMode === 'all' || tierOfModel(model, s) === 1) ? catalogFor(u) : null;
+  // 0.36.0: chỉ câu về hàng hóa (mã, model, loại hàng, hãng, thông số) mới kèm cả danh mục; câu hành chính, quy trình,
+  // hỏi vu vơ thì chỉ đưa vài đoạn kiến thức liên quan. Cuộc trò chuyện vừa kèm danh mục (trong 55 phút, bộ nhớ đệm 1 giờ
+  // còn) thì câu sau vẫn kèm: đọc lại từ bộ nhớ đệm rẻ, và câu nối tiếp kiểu "còn loại nào rẻ hơn" vẫn có danh mục.
+  let topic = null, catSkipped = false;
+  if (catalog && (s.catalogWhen || 'hang') === 'hang') {
+    topic = goodsQuestion(text, catalog.vocab || (catalog.vocab = goodsVocab([catalog.text])));
+    const lastCat = conv.msgs.slice(0, -1).reduce((a, m) => (m.role === 'user' && m.cat ? Math.max(a, m.at || 0) : a), 0);
+    if (!topic.goods && lastCat && Date.now() - lastCat < 55 * 60e3) topic = { goods: true, why: 'noi_tiep' };
+    if (!topic.goods) { catalog = null; catSkipped = true; }
+  }
   // Kiến thức công ty liên quan tới câu hỏi (đã duyệt / tài liệu gốc) — đưa sẵn cho AI, không cần gọi công cụ
   const kbHits = (skipDocs) => { let len = 0; const hits = kb.search(text, { canSee: kbSeeFor(u), n: 6, minScore: 1.2, skipDocs }).filter((h) => (len += h.text.length) < 4500);
     return hits.length ? 'Kiến thức công ty liên quan (đã duyệt — đúng hơn hiểu biết chung; dùng thì nói nguồn ngắn gọn):\n' + hits.map((h) => `- [${h.nguon}] ${h.text.replace(/\n+/g, ' ')}`).join('\n') : ''; };
@@ -2072,6 +2084,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     const estTok = (catalog.chars + system.length + JSON.stringify(messages).length + JSON.stringify(tools).length + kbCtx.length + (custCtx || "").length) / catalogRatio + 3000;
     if (estTok > (pm.longFrom ? pm.longFrom * 0.9 : 180000)) { catalog = null; kbCtx = kbHits(false); }
   }
+  if (catSkipped) kbCtx = (kbCtx ? kbCtx + '\n' : '') + 'Câu này không kèm cả danh mục sản phẩm. Nếu cần mã hàng, model hay thông số thì tra_kien_thuc trước, không đoán.';
   const refParts = [custCtx, kbCtx, canImage ? `Hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh.` : ''].filter(Boolean);
   if (refParts.length && cachedBlock) last.content.push({ type: 'text', text: '[AIGate gửi kèm câu hỏi]\n' + refParts.join('\n') });
   const sysOf = () => (catalog ? [
@@ -2237,12 +2250,13 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
   const { text: shown, files } = materializeExcel(u.u, raw, convFiles);
   const vnd = totalUsd * s.usdVnd;
+  if (catalog) userMsg.cat = 1; // để câu sau cùng cuộc biết vừa kèm danh mục (giữ bộ nhớ đệm)
   conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, route: { tier: tierOfModel(model, s), auto: route.auto, why: route.why }, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
   if (!stopped && !research) { const gs = gapSentence(raw); if (gs) noteGap({ u: u.u, conv: conv.id, idx: conv.msgs.length - 1, kind: 'ai', q: String(text || '').slice(0, 400), a: gs.slice(0, 300) }); }
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(catalog ? { cat: 1 } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(catalog ? { cat: 1 } : {}), ...(topic ? { catWhy: topic.why } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
@@ -3189,6 +3203,7 @@ async function route(req, res) {
       if (b.researchModel === 'deep' || b.researchModel === 'fast') next.researchModel = b.researchModel;
       if (b.researchSearchNew === 'on' || b.researchSearchNew === 'off') next.researchSearchNew = b.researchSearchNew;
       if (['fast', 'all', 'off'].includes(b.catalogFull)) next.catalogFull = b.catalogFull;
+      if (b.catalogWhen === 'hang' || b.catalogWhen === 'luon') next.catalogWhen = b.catalogWhen;
       if (b.catalogMaxChars !== undefined && b.catalogMaxChars !== '' && +b.catalogMaxChars >= 10000 && +b.catalogMaxChars <= 400000) next.catalogMaxChars = Math.round(+b.catalogMaxChars);
       if (b.voiceInput === 'gemini' || b.voiceInput === 'browser') next.voiceInput = b.voiceInput;
       if (typeof b.sttModel === 'string' && /^[a-z0-9][a-z0-9.\-]{2,60}$/i.test(b.sttModel.trim())) next.sttModel = b.sttModel.trim();

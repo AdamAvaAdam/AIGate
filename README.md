@@ -109,6 +109,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Chỉ câu hỏi về hàng hóa mới kèm cả danh mục (0.36.0)
+
+- Từ 0.28.0 mọi câu hỏi (mô hình thường) đều kèm cả tài liệu gốc (~170 nghìn ký tự), nên câu đầu mỗi giờ của mỗi người, dù chỉ hỏi "ai là giám đốc", cũng tốn khoảng 15% hạn mức 20 nghìn/5 giờ. Nay chỉ câu **về hàng hóa** mới kèm cả danh mục.
+- Phân loại bằng luật chữ, không gọi AI, không tốn tiền (`lib/topic.mjs`): câu có mã hàng / model (kể cả một phần mã như "t21b120"), số + đơn vị hàng (300 lít, 9kg, 1.5HP, 12000BTU), tên loại hàng (điều hòa, tủ đông, máy giặt…, lấy cả từ tiêu đề "…: danh mục" của danh mục), chữ như thông số, dung tích, công suất, model, mã hàng, hoặc tên hãng (danh sách sẵn + hãng đọc được trong tên hàng) thì là câu hàng hóa.
+- Câu hành chính, quy trình, hỏi vu vơ: không kèm danh mục, chỉ kèm vài đoạn kiến thức liên quan như trước 0.28.0 (vẫn tìm cả trong tài liệu gốc), kèm lời dặn AI cần mã hay thông số thì `tra_kien_thuc` trước, không đoán. Phân vân thì nghiêng về không kèm.
+- Cuộc trò chuyện vừa kèm danh mục trong 55 phút qua thì câu sau cùng cuộc vẫn kèm: đọc lại từ bộ nhớ đệm chỉ khoảng 1/10 giá, và câu nối tiếp kiểu "còn loại nào rẻ hơn" vẫn có danh mục.
+- Quản trị → Cài đặt → "Câu nào được kèm cả tài liệu gốc": **Chỉ câu hỏi về hàng hóa** (mặc định) hoặc **Mọi câu** (như 0.28.0). Sổ chi phí `usage.jsonl` ghi thêm `catWhy` (lý do phân loại: `ma:…`, `model:…`, `don_vi`, `chu:…`, `hang:…`, `noi_tiep`, `khac`).
+- Kiểm thử: `node test/v036.mjs`.
+
 ## Vùng phụ trách và thời tiết theo tỉnh (0.35.0)
 
 - **Gán vùng**: Quản trị → **Vùng & thời tiết** (quản trị và quản trị cao nhất). Gán cho từng người, hoặc cả bộ phận, một hay nhiều tỉnh theo **63 tỉnh, thành cũ** (trước sáp nhập 2025), chọn theo 8 vùng hoặc gõ tên để lọc. Tỉnh của một người = tỉnh gán riêng + tỉnh của bộ phận. Đổi tên bộ phận thì tỉnh đi theo; xóa bộ phận thì bỏ luôn.
