@@ -28,13 +28,20 @@ const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
   assert.ok(robotsAllows(parseRobots('User-agent: Googlebot\nDisallow: /'), 'https://a.vn/x'), 'luật cho bot khác không áp cho mình');
 }
 
+const DETAIL = {
+  '/sp/tu-lanh-toshiba-grrf677wipgv22xk': ['Tủ Lạnh Toshiba Inverter 515 Lít GR-RF677WI-PGV(22)-XK', '<div>15.660.000₫ -13% 17.990.000 ₫</div>'],
+  '/sp/tu-dong-sanaky-360l': ['Tủ đông Sanaky 270L Inverter VH-3699A3', '<div>7.990.000 ₫ 9.500.000 ₫ -15%</div>'],
+  '/may-giat/may-giat-panasonic-naf100a9drv': ['Máy giặt Panasonic 10 kg NA-F100A9DRV', '<div>Giá bán: 6.290.000đ</div><div>7.990.000đ -21%</div>'],
+};
+const detailHtml = (p) => DETAIL[p] && `<html><body><main><h1>${DETAIL[p][0]}</h1>${DETAIL[p][1]}${'<p>Mô tả. </p>'.repeat(40)}</main></body></html>`;
+
 // ---------- 2) tách giá ----------
 const PAGE_A = `<html><body><main><div class="list">
-<div class="card"><span>Trả Chậm 0%</span> | <span>Trả trước 0Đ</span> <h3>Tủ Lạnh Toshiba Inverter 515 Lít GR-RF677WI-PGV(22)-XK</h3><div><b>15.660.000₫</b> <span>-13%</span> <s>17.990.000 ₫</s></div><div>Quà 13,500,000đ</div><div>5 • Đã bán 6.7k</div></div>
+<div class="card"><span>Trả Chậm 0%</span> | <span>Trả trước 0Đ</span> <a href="/sp/tu-lanh-toshiba-grrf677wipgv22xk"><h3>Tủ Lạnh Toshiba Inverter 515 Lít GR-RF677WI-PGV(22)-XK</h3></a><div><b>15.660.000₫</b> <span>-13%</span> <s>17.990.000 ₫</s></div><div>Quà 13,500,000đ</div><div>5 • Đã bán 6.7k</div></div>
 <div class="card"><h3>Tủ Lạnh Toshiba Inverter 271 Lít GR-RT349WE-PMV(68)</h3><div>X.XXX.000 ₫</div><div>Gọi 19002628 để nhận giá sốc</div><div>Quà 12,400,000đ</div></div>
-<div class="card"><h3>Tủ đông Sanaky 270L Inverter VH-3699A3</h3><div><b>7.990.000 ₫</b> <s>9.500.000 ₫</s> <i>-15%</i></div><div>Tặng quà đến 499.000đ</div></div>
+<div class="card"><a href="/sp/tu-dong-sanaky-360l" title="Tủ đông Sanaky 270L Inverter VH-3699A3"><h3>Tủ đông Sanaky 270L Inverter VH-3699A3</h3></a><div><b>7.990.000 ₫</b> <s>9.500.000 ₫</s> <i>-15%</i></div><div>Tặng quà đến 499.000đ</div></div>
 <div class="card"><h3>Tủ đông Kangaroo 252 lít KGFZ400NC2</h3><div><b>7.490.000 ₫</b> <s>11.990.000 ₫</s> <i>-37%</i></div></div>
-<div class="card"><h3>Máy giặt Panasonic 10 kg NA-F100A9DRV</h3><div>5.590.000đ</div><div>-30%</div><div>7.990.000đ</div><div>Trả góp 0% chỉ 465.000đ/tháng</div></div>
+<div class="card"><a href="/may-giat/may-giat-panasonic-naf100a9drv"><img alt="Máy giặt"></a><h3>Máy giặt Panasonic 10 kg NA-F100A9DRV</h3><div>5.590.000đ</div><div>-30%</div><div>7.990.000đ</div><div>Trả góp 0% chỉ 465.000đ/tháng</div></div>
 ${'<p>Mô tả danh mục dài cho đủ chữ. </p>'.repeat(30)}
 <table><tr><td>GR-RF677WI-PGV(22)-XK</td><td>515L</td><td>17.990.000đ</td></tr></table>
 </div></main></body></html>`;
@@ -71,8 +78,9 @@ ${'<p>Chữ thêm cho đủ dài. </p>'.repeat(30)}</div></main></body></html>`;
   assert.equal(c2[0].price, 4990000);
   // % trang ghi không khớp và không cặp giá nào khớp → nghi sai; giảm từ 60% → nghi sai, bảng tin ẩn
   assert.equal(extractCards('Tủ lạnh Toshiba GR-RT416WE-PMV(58)-MM 3.000.000đ -22% 8.990.000đ')[0].doubt, true);
-  const b = bulletin({ id: '1', at: 1, items: [{ siteName: 'X', model: 'A1B2C3', name: 'n', price: 1800000, old: 6790000, pct: 73 }, { siteName: 'X', model: 'D4E5F6', name: 'n', price: 4990000, old: 6790000, pct: 27 }] }, { deepPct: 20 });
-  assert.deepEqual(b.deep.map((x) => x.model), ['D4E5F6']); assert.equal(b.hidden, 1, 'dữ liệu cũ đã thu sai cũng bị ẩn');
+  const b = bulletin({ id: '1', at: 1, verifyMode: true, items: [{ siteName: 'X', model: 'A1B2C3', name: 'n', price: 1800000, old: 6790000, pct: 73, verified: true }, { siteName: 'X', model: 'D4E5F6', name: 'n', price: 4990000, old: 6790000, pct: 27, verified: true }, { siteName: 'X', model: 'G7H8I9', name: 'n', price: 4990000, old: 6790000, pct: 27 }] }, { deepPct: 20 });
+  assert.equal(bulletin({ id: '0', at: 1, items: [{ siteName: 'X', model: 'D4E5F6', price: 1, pct: 30 }] }), null, 'bản thu cũ chưa đối chiếu thì không hiện');
+  assert.deepEqual(b.deep.map((x) => x.model), ['D4E5F6']); assert.equal(b.hidden, 2, 'giảm từ 60% và mã chưa đối chiếu trang sản phẩm đều bị ẩn');
 }
 
 // ---------- 3) khớp mã mình ----------
@@ -94,9 +102,15 @@ ${'<p>Chữ thêm cho đủ dài. </p>'.repeat(30)}</div></main></body></html>`;
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-mk-'));
   const mk = new Market(dir);
-  mk.saveConfig({ pages: 'https://a.vn/tu-dong https://b.vn/cam https://b.vn/mo https://c.vn/x', deepPct: 20 });
+  mk.saveConfig({ pages: 'https://a.vn/tu-dong https://b.vn/cam https://b.vn/mo https://c.vn/x https://www.dienmayxanh.com/tu-lanh-toshiba', deepPct: 20 });
   let t = 1_800_000_000_000; const hits = [];
-  const pages = { 'https://a.vn/robots.txt': { ok: true, text: 'User-agent: *\nAllow: /' }, 'https://a.vn/tu-dong': { ok: true, text: htmlToText(PAGE_A).text },
+  const H = (h) => ({ ok: true, text: htmlToText(h).text, html: h });
+  const DET = (name, body) => H(`<html><body><main><nav>Trang chủ / Tủ</nav><h1>${name}</h1>${body}<h3>Sản phẩm tương tự</h3><div>Tủ lạnh Toshiba GR-RT416WE-PMV(58)-MM 5.990.000đ 8.990.000đ -33%</div>${'<p>Mô tả. </p>'.repeat(40)}</main></body></html>`);
+  const pages = { 'https://a.vn/robots.txt': { ok: true, text: 'User-agent: *\nAllow: /\nDisallow: /cam' }, 'https://a.vn/tu-dong': H(PAGE_A),
+    'https://a.vn/sp/tu-lanh-toshiba-grrf677wipgv22xk': DET('Tủ Lạnh Toshiba Inverter 515 Lít GR-RF677WI-PGV(22)-XK', '<div>15.660.000₫ -13% 17.990.000 ₫</div>'),
+    'https://a.vn/sp/tu-dong-sanaky-360l': DET('Tủ đông Sanaky 270L Inverter VH-3699A3', '<div>7.990.000 ₫ 9.500.000 ₫ -15%</div><p>Trả góp từ 665.000đ/tháng</p><p>Giảm thêm 5% tối đa 200.000đ khi thanh toán Kredivo</p>'),
+    // trang danh sách ghi 5.590.000đ -30%, trang sản phẩm ghi 6.290.000đ -21%: tin trang sản phẩm
+    'https://a.vn/may-giat/may-giat-panasonic-naf100a9drv': DET('Máy giặt Panasonic 10 kg NA-F100A9DRV', '<div>Giá bán: 6.290.000đ</div><div>7.990.000đ -21%</div>'),
     'https://b.vn/robots.txt': { ok: true, text: 'User-agent: *\nDisallow: /cam\nCrawl-delay: 9' }, 'https://b.vn/mo': { ok: true, text: 'Không có giá' },
     'https://c.vn/robots.txt': { ok: false, status: 500, error: 'Trang báo lỗi 500.' } };
   const fetchPage = async (u) => { hits.push(u); return pages[u] || { ok: false, status: 404, error: 'Trang không tồn tại (404).' }; };
@@ -108,8 +122,17 @@ ${'<p>Chữ thêm cho đủ dài. </p>'.repeat(30)}</div></main></body></html>`;
   const rep = Object.fromEntries(doc.pages.map((p) => [p.url, p]));
   assert.equal(rep['https://b.vn/cam'].skip, 'robots'); assert.equal(rep['https://c.vn/x'].skip, 'robots'); assert.ok(rep['https://a.vn/tu-dong'].ok);
   assert.match(rep['https://b.vn/mo'].note, /không thấy giá/);
+  assert.equal(rep['https://www.dienmayxanh.com/tu-lanh-toshiba'].skip, 'region', 'Điện Máy Xanh đổi giá theo tỉnh: tắt');
+  assert.ok(!hits.some((h) => h.includes('dienmayxanh')));
   // chỉ lấy hãng mình bán (Toshiba, Sanaky, Panasonic…) + mã khớp: Kangaroo bị bỏ
   assert.deepEqual(doc.items.map((x) => x.model).sort(), ['GR-RF677WI-PGV(22)-XK', 'NA-F100A9DRV', 'VH-3699A3']);
+  const it = Object.fromEntries(doc.items.map((x) => [x.model, x]));
+  assert.ok(hits.includes('https://a.vn/may-giat/may-giat-panasonic-naf100a9drv'), 'tìm link trang sản phẩm theo đường dẫn chứa model');
+  assert.deepEqual([it['NA-F100A9DRV'].price, it['NA-F100A9DRV'].pct, it['NA-F100A9DRV'].listPrice, it['NA-F100A9DRV'].verified], [6290000, 21, 5590000, true], 'giá lấy theo trang sản phẩm');
+  assert.equal(it['VH-3699A3'].url, 'https://a.vn/sp/tu-dong-sanaky-360l', 'link bảng tin mở thẳng trang sản phẩm');
+  assert.equal(it['VH-3699A3'].price, 7990000, 'tiền góp, giảm thêm theo thẻ không lẫn vào giá');
+  assert.ok(it['GR-RF677WI-PGV(22)-XK'].verified === undefined || it['GR-RF677WI-PGV(22)-XK'].verified, 'mã giảm ít không cần đối chiếu');
+  assert.equal(doc.trust['a.vn'].ok, 2);
   assert.ok(doc.items.every((x) => !x.isNew), 'lần thu đầu chưa có gì để so nên không gắn "Mới"');
   let b = bulletin(mk.latest(), { showOurPrice: true, deepPct: 20 });
   assert.deepEqual(b.deep.map((x) => x.model), ['NA-F100A9DRV']);
@@ -117,7 +140,8 @@ ${'<p>Chữ thêm cho đủ dài. </p>'.repeat(30)}</div></main></body></html>`;
   const bn = bulletin(mk.latest(), { showOurPrice: false, deepPct: 20 });
   assert.equal(bn.cheaper.length, 0); assert.ok(!JSON.stringify(bn).includes('9000000'), 'không lộ giá mình');
   // lần sau: Sanaky giảm thêm → "Mới giảm thêm"
-  pages['https://a.vn/tu-dong'] = { ok: true, text: htmlToText(PAGE_A.replace('<b>7.990.000 ₫</b> <s>9.500.000 ₫</s> <i>-15%</i>', '<b>7.490.000 ₫</b> <s>9.500.000 ₫</s> <i>-21%</i>')).text };
+  pages['https://a.vn/tu-dong'] = H(PAGE_A.replace('<b>7.990.000 ₫</b> <s>9.500.000 ₫</s> <i>-15%</i>', '<b>7.490.000 ₫</b> <s>9.500.000 ₫</s> <i>-21%</i>'));
+  pages['https://a.vn/sp/tu-dong-sanaky-360l'] = DET('Tủ đông Sanaky 270L Inverter VH-3699A3', '<div>7.490.000 ₫ 9.500.000 ₫ -21%</div>');
   t += 86400000;
   await mk.run({ fetchPage, ours, now: () => t, wait: async (ms) => { t += ms; } });
   b = bulletin(mk.latest(), { showOurPrice: true, deepPct: 20 });
@@ -137,6 +161,7 @@ const shop = http.createServer((req, res) => {
   if (!/AIGate-GiaDoiThu/.test(req.headers['user-agent'] || '')) { res.writeHead(400); return res.end('ua'); }
   if (req.url === '/robots.txt') { if (host === 'shop-c.vn') { res.writeHead(503); return res.end('x'); } res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(host === 'shop-b.vn' ? 'User-agent: *\nDisallow: /cam' : 'User-agent: *\nAllow: /'); }
   if (host === 'shop-a.vn' && req.url === '/tu-dong') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(PAGE_A); }
+  if (host === 'shop-a.vn' && detailHtml(req.url)) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(detailHtml(req.url)); }
   res.writeHead(404); res.end('no');
 }).listen(0);
 await new Promise((r) => shop.once('listening', r));
