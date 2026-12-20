@@ -109,6 +109,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Trang Quản trị nền sáng, nút quay lại rõ ràng (0.34.0)
+
+- Trang Quản trị mặc định nền sáng (giữ bố cục ô số liệu của 0.31.0). Nền tối chỉ khi bấm nút **Nền tối** góc phải; máy nhớ lựa chọn (localStorage `aig-adm-theme`). Hai chấm màu nhấn vẫn đổi xanh Hương Anh / hồng đỏ.
+- Nút **← Trang trò chuyện** to, cùng màu nhấn, nằm trên thanh đầu trang luôn dính trên cùng khi cuộn (máy tính và điện thoại).
+- Nút quay lại của điện thoại/trình duyệt: ở Quản trị, Sổ số liệu, Tài sản, Sổ tay khách, Luyện tập thì bấm quay lại là về khung trò chuyện, không thoát app.
+- Điện thoại: ẩn dải trạng thái, logo và dòng phụ ở đầu trang để thanh đầu gọn.
+
 ## Trang Quản trị kiểu bảng điều khiển nền tối (0.31.0)
 
 - Trang Quản trị (chỉ trang này; khung chat của nhân viên giữ nguyên) đổi sang nền tối, ô viền mảnh, tiêu đề nhỏ chữ hoa đơn cách, một màu nhấn phát sáng.

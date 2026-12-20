@@ -100,9 +100,22 @@ function md(src) {
 }
 
 // ---------- Màn hình ----------
+// 0.34.0: các trang phụ ghi một bước vào lịch sử, nên nút quay lại của điện thoại/trình duyệt đưa về khung trò chuyện thay vì thoát app
+const SUB_VIEWS = ['#v-admin', '#v-ledger', '#v-assets', '#v-cust', '#v-coach'];
+let viewPopping = false;
+if (history.state?.aigSub) history.replaceState(null, '', location.href); // tải lại trang khi đang ở trang phụ
 function show(id) {
-  for (const v of ['#v-auth', '#v-main', '#v-admin', '#v-ledger', '#v-assets', '#v-cust', '#v-coach']) $(v).classList.toggle('hidden', v !== id);
+  for (const v of ['#v-auth', '#v-main', ...SUB_VIEWS]) $(v).classList.toggle('hidden', v !== id);
+  try {
+    if (SUB_VIEWS.includes(id)) { if (history.state?.aigSub) history.replaceState({ aigSub: id }, '', location.href); else history.pushState({ aigSub: id }, '', location.href); }
+    else if (history.state?.aigSub && !viewPopping) history.back();
+  } catch {}
 }
+window.addEventListener('popstate', () => {
+  if (!SUB_VIEWS.some((v) => !$(v).classList.contains('hidden'))) return;
+  viewPopping = true; show('#v-main'); viewPopping = false;
+  loadUsage();
+});
 let setupMode = false;
 function authView(which) { for (const id of ['#f-auth', '#f-forgot', '#f-reset']) $(id).classList.toggle('hidden', id !== which); }
 function showAuth(setup) {
@@ -922,11 +935,20 @@ const ADM_ACC = 'aig-adm-acc';
 function admAccent(v) {
   v = v === 'hong' ? 'hong' : 'brand';
   $('#v-admin').dataset.acc = v;
-  $$('.ad-acc button').forEach((b) => { const on = b.dataset.acc === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('.ad-acc button[data-acc]').forEach((b) => { const on = b.dataset.acc === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   try { localStorage.setItem(ADM_ACC, v); } catch {}
 }
 try { admAccent(localStorage.getItem(ADM_ACC)); } catch { admAccent('brand'); }
-$$('.ad-acc button').forEach((b) => (b.onclick = () => admAccent(b.dataset.acc)));
+$$('.ad-acc button[data-acc]').forEach((b) => (b.onclick = () => admAccent(b.dataset.acc)));
+// 0.34.0: mặc định nền sáng; nền tối chỉ khi quản trị tự bật
+const ADM_THEME = 'aig-adm-theme';
+function admTheme(dark) {
+  if (dark) $('#v-admin').dataset.theme = 'dark'; else delete $('#v-admin').dataset.theme;
+  $('#ad-theme').setAttribute('aria-pressed', String(!!dark));
+  try { localStorage.setItem(ADM_THEME, dark ? 'dark' : 'light'); } catch {}
+}
+try { admTheme(localStorage.getItem(ADM_THEME) === 'dark'); } catch { admTheme(false); }
+$('#ad-theme').onclick = () => admTheme($('#v-admin').dataset.theme !== 'dark');
 
 const dNum = (n) => Math.round(n || 0).toLocaleString('vi-VN');
 const dVn = (t) => new Date(+new Date(t) + 7 * 3600000), d2 = (n) => String(n).padStart(2, '0'); // giờ Việt Nam, không phụ thuộc máy
