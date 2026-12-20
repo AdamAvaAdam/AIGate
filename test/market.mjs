@@ -51,6 +51,30 @@ ${'<p>Mô tả danh mục dài cho đủ chữ. </p>'.repeat(30)}
   for (const t of ['VH-3699A3', 'GR-RT416WE-PMV(58)-MM', 'EWF9023P5WC', 'NA-V10FA1LVT']) assert.ok(isModel(t), t);
 }
 
+// ---------- 2b) FPT Shop 20/12: "Giảm 1.800.000đ" (số tiền giảm) từng bị lấy làm giá bán ----------
+{
+  const fpt = `<html><body><main><div class="list">
+<div class="c"><img alt="Noel"><h3>Máy giặt cửa trên Sharp 10 Kg ES-Y100HV-S</h3><p>Phù hợp gia đình 5 - 7 người</p><span>Trả góp 0%</span><a>6.790.000đ-27% 4.990.000đ Giảm 1.800.000đ Còn 00 ngày 00:00:00 Sharp 10 kg ES-Y100HV-S</a><img alt="KM-1126-1617"><p>Giảm ngay 1,000,000đ cho đơn hàng từ 10 triệu khi thanh toán bằng thẻ Nam A Bank JCB</p></div>
+<div class="c"><img alt="Sharp Inverter 9 kg ES-FM90CB-DG"><span>Trả góp 0%</span><a>8.890.000đ-27% 6.490.000đ Giảm 2.400.000đ Còn 00 ngày 00:00:00 Sharp Inverter 9 kg ES-FM90CB-DG</a></div>
+<div class="c"><h3>Máy giặt cửa trên Sharp 12.5 kg ES-TM125CN-BK</h3><a>8.790.000đ-38% 5.490.000đ Giảm 3.300.000đ</a></div>
+${'<p>Chữ thêm cho đủ dài. </p>'.repeat(30)}</div></main></body></html>`;
+  const by = Object.fromEntries(extractCards(htmlToText(fpt).text).map((c) => [c.model, c]));
+  assert.deepEqual([by['ES-Y100HV-S'].price, by['ES-Y100HV-S'].old, by['ES-Y100HV-S'].pct, !!by['ES-Y100HV-S'].doubt], [4990000, 6790000, 27, false]);
+  assert.deepEqual([by['ES-FM90CB-DG'].price, by['ES-FM90CB-DG'].pct], [6490000, 27]);
+  assert.doesNotMatch(by['ES-FM90CB-DG'].name, /\[ảnh|\]/, 'không lẫn chữ [ảnh: vào tên');
+  assert.deepEqual([by['ES-TM125CN-BK'].price, by['ES-TM125CN-BK'].pct], [5490000, 38]);
+  // Phong Vũ: "TIẾT KIỆM 3.500.000 ₫" đứng trước tên
+  const pv = extractCards(htmlToText('<main><div><div>Máy giặt Toshiba Inverter 12 kg AW-DK1300KV(SG) TIẾT KIỆM 3.500.000 ₫</div><div>Toshiba</div><div>Máy giặt Toshiba Inverter 12 kg AW-DK1300KV(SG) 7.290.000 ₫ 10.790.000 ₫ -32%</div></div>' + '<p>Chữ thêm cho đủ dài. </p>'.repeat(30) + '</main>').text);
+  assert.deepEqual([pv[0].price, pv[0].old, pv[0].pct], [7290000, 10790000, 32]);
+  // không có chữ "Giảm" vẫn bỏ được số tiền giảm vì bằng giá gạch − giá bán
+  const c2 = extractCards('Máy giặt Sharp ES-Y100HV-S 6.790.000đ 4.990.000đ 1.800.000đ');
+  assert.equal(c2[0].price, 4990000);
+  // % trang ghi không khớp và không cặp giá nào khớp → nghi sai; giảm từ 60% → nghi sai, bảng tin ẩn
+  assert.equal(extractCards('Tủ lạnh Toshiba GR-RT416WE-PMV(58)-MM 3.000.000đ -22% 8.990.000đ')[0].doubt, true);
+  const b = bulletin({ id: '1', at: 1, items: [{ siteName: 'X', model: 'A1B2C3', name: 'n', price: 1800000, old: 6790000, pct: 73 }, { siteName: 'X', model: 'D4E5F6', name: 'n', price: 4990000, old: 6790000, pct: 27 }] }, { deepPct: 20 });
+  assert.deepEqual(b.deep.map((x) => x.model), ['D4E5F6']); assert.equal(b.hidden, 1, 'dữ liệu cũ đã thu sai cũng bị ẩn');
+}
+
 // ---------- 3) khớp mã mình ----------
 {
   const idx = ourIndex([{ code: 'TOSTLRF677WI', name: 'Tủ lạnh Toshiba GR-RF677WI-PGV(22)-XK' }],
@@ -93,7 +117,7 @@ ${'<p>Mô tả danh mục dài cho đủ chữ. </p>'.repeat(30)}
   const bn = bulletin(mk.latest(), { showOurPrice: false, deepPct: 20 });
   assert.equal(bn.cheaper.length, 0); assert.ok(!JSON.stringify(bn).includes('9000000'), 'không lộ giá mình');
   // lần sau: Sanaky giảm thêm → "Mới giảm thêm"
-  pages['https://a.vn/tu-dong'] = { ok: true, text: htmlToText(PAGE_A.replace('<b>7.990.000 ₫</b>', '<b>7.490.000 ₫</b>')).text };
+  pages['https://a.vn/tu-dong'] = { ok: true, text: htmlToText(PAGE_A.replace('<b>7.990.000 ₫</b> <s>9.500.000 ₫</s> <i>-15%</i>', '<b>7.490.000 ₫</b> <s>9.500.000 ₫</s> <i>-21%</i>')).text };
   t += 86400000;
   await mk.run({ fetchPage, ours, now: () => t, wait: async (ms) => { t += ms; } });
   b = bulletin(mk.latest(), { showOurPrice: true, deepPct: 20 });

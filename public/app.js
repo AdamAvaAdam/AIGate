@@ -809,7 +809,7 @@ async function loadMarketAdmin() {
   const L = r.last;
   $('#mk-state').innerHTML = (r.running ? '<b>Đang thu giá…</b> ' : '') + (L ? `Lần thu gần nhất: <b>${esc(stTime(L.at))}</b> (${esc(L.by)}), đọc được ${L.okPages}/${L.pages.length} trang, ${L.items} mã, ${L.mine} mã khớp với mã mình, mất ${Math.round(L.ms / 1000)} giây.` : 'Chưa thu lần nào.') +
     ` Mã của mình để ghép: ${r.ours.prices.toLocaleString('vi-VN')} mã trong bảng giá, ${r.ours.stock.toLocaleString('vi-VN')} mã trong bảng tồn.`;
-  $('#mk-pages').innerHTML = L ? '<tr><th>Trang</th><th>Kết quả</th></tr>' + L.pages.map((x) => `<tr><td><b>${esc(x.name)}</b><br><span class="muted">${esc(x.url)}</span></td><td>${x.ok ? `✓ ${x.n} mã lấy${x.cards != null ? ` / ${x.cards} mã trên trang` : ''}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}` : `<span class="w-bad">✗</span> ${esc(x.error || '')}`}</td></tr>`).join('') : '';
+  $('#mk-pages').innerHTML = L ? '<tr><th>Trang</th><th>Kết quả</th></tr>' + L.pages.map((x) => `<tr><td><b>${esc(x.name)}</b><br><span class="muted">${esc(x.url)}</span></td><td>${x.ok ? `✓ ${x.n} mã lấy${x.cards != null ? ` / ${x.cards} mã trên trang` : ''}${x.doubt ? ` · ${x.doubt} mã nghi đọc sai giá, đã ẩn` : ''}${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}` : `<span class="w-bad">✗</span> ${esc(x.error || '')}`}</td></tr>`).join('') : '';
   clearTimeout(mkPoll);
   if (r.running) mkPoll = setTimeout(() => { if (!$('#t-market').classList.contains('hidden')) loadMarketAdmin(); }, 5000);
 }
