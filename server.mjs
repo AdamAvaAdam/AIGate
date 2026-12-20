@@ -28,11 +28,12 @@ import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { OrderIndex, matchOrder } from './lib/order.mjs';
 import { Weather, PROVINCES, PROVINCE, REGIONS, SOURCES as WX_SOURCES, cleanCodes as wxCodes, viewFor as weatherView } from './lib/weather.mjs';
+import { Season, viewFor as seasonView, rowStatus as seasonStatus, monthsLabel as seasonMonths, vnToday as seasonToday } from './lib/season.mjs';
 import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES, siteName as marketSiteName, siteOf as marketSiteOf } from './lib/market.mjs';
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.36.0';
+const VERSION = '0.37.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1208,6 +1209,18 @@ function weatherAdminView() {
     users: us.map((x) => { const a = areasOf(x, o); return { u: x.u, name: x.name || x.u, dept: x.dept || '', active: x.active !== false, own: a.own, dept_: a.dept }; }),
     inUse: inUse.length, have: inUse.filter((k) => d.items[k]?.days).length, failed: inUse.filter((k) => d.items[k]?.ok === false).map((k) => ({ code: k, name: PROVINCE[k].name, error: d.items[k].error })),
     running: !!weather.running, history: weather.history(8),
+  };
+}
+// ---------- Lịch mùa vụ theo tỉnh (0.37.0) ----------
+// Bảng cây trồng, vật nuôi chính của 63 tỉnh cũ kèm tháng thu hoạch. Lần đầu nạp bảng mặc định, sau đó quản trị sửa trong Quản trị.
+// Người được gán tỉnh thấy dòng nhắc cạnh ô thời tiết khi tỉnh sắp vào mùa hoặc đang mùa. Chỉ so tháng, không tốn tiền AI.
+const season = new Season(P('season'));
+function seasonAdminView() {
+  const c = season.config(), rows = season.rows(), today = seasonToday(Date.now()), inUse = new Set(areasInUse());
+  return {
+    config: c, today, inUse: inUse.size,
+    provinces: PROVINCES.map(({ code, name, region }) => ({ code, name, region })), regions: REGIONS,
+    rows: rows.map((r) => ({ ...r, months: seasonMonths(r), status: seasonStatus(r, today, c.leadDays), used: inUse.has(r.prov) })),
   };
 }
 // ---------- Nhắc việc + thông báo đẩy (0.22.0) ----------
@@ -2842,6 +2855,14 @@ async function route(req, res) {
     if (!codes.length) return send(res, 200, { on: true, list: [] });
     return send(res, 200, { on: true, ...weatherView(codes, weather, c) });
   }
+  // Mùa vụ các tỉnh của người đang đăng nhập (0.37.0): so ngày với bảng trên máy chủ, không gọi AI
+  if (p === '/api/season' && m === 'GET') {
+    const c = season.config();
+    if (!c.on) return send(res, 200, { on: false });
+    const codes = areasOf(u).all;
+    if (!codes.length) return send(res, 200, { on: true, lines: [], calendar: [] });
+    return send(res, 200, { on: true, ...seasonView(codes, season) });
+  }
   if (p === '/api/me/usage' && m === 'GET') {
     const s = settings();
     const today = vnDate();
@@ -3376,6 +3397,29 @@ async function route(req, res) {
       if (!list.length) return send(res, 200, { started: false, fresh: true });
       weatherRun(`${u.name || u.u} bấm thu ngay`, list).catch((e) => logErr('weather', e.message));
       return send(res, 200, { started: true, n: list.length });
+    }
+    // --- Mùa vụ (0.37.0): quản trị và quản trị cao nhất sửa bảng, cài đặt nhắc ---
+    if (p === '/api/admin/season' && m === 'GET') return send(res, 200, seasonAdminView());
+    if (p === '/api/admin/season' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { const c = season.saveConfig(b); logErr('season', `${u.u} đổi cài đặt mùa vụ: ${c.on ? 'bật' : 'tắt'}, báo trước ${c.leadDays} ngày`); return send(res, 200, { ok: true, view: seasonAdminView() }); }
+      catch (e) { return send(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/season/row' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { const r = season.upsert(b, u.name || u.u); logErr('season', `${u.u} ${b.id ? 'sửa' : 'thêm'} dòng mùa vụ ${r.id}: ${PROVINCE[r.prov].name}, ${r.crop}, tháng ${r.from}-${r.to}`); return send(res, 200, { ok: true, row: r, view: seasonAdminView() }); }
+      catch (e) { return send(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/season/delete' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { const r = season.remove(b.id); logErr('season', `${u.u} xóa dòng mùa vụ ${r.id}: ${PROVINCE[r.prov]?.name || r.prov}, ${r.crop}`); return send(res, 200, { ok: true, view: seasonAdminView() }); }
+      catch (e) { return send(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/season/reset' && m === 'POST') {
+      const b = await readJsonBody(req);
+      if (b.confirm !== 'mac-dinh') return send(res, 400, { error: 'Chưa xác nhận về bảng mặc định' });
+      const n = season.reset(); logErr('season', `${u.u} đưa bảng mùa vụ về mặc định (${n} dòng)`);
+      return send(res, 200, { ok: true, view: seasonAdminView() });
     }
     // --- Giá đối thủ (0.32.0): bật/tắt, giờ thu, ai được xem, danh sách trang, thu ngay ---
     if (p === '/api/admin/market' && m === 'GET') {

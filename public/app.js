@@ -197,6 +197,7 @@ function enterMain() {
   loadUsage();
   loadMarket(true);
   loadWeather();
+  loadSeason();
   const ts = takeDeepLink(); // quét tem QR trên máy → mở thẳng máy đó
   if (ts) openAssets(ts);
   else if (new URLSearchParams(location.search).has('taisan')) { history.replaceState(null, '', '/'); openAssets(); } // bấm thông báo kiểm kê / biên bản
@@ -355,10 +356,11 @@ function welcomeHtml() {
   const hello = h < 11 ? 'Chào buổi sáng' : h < 14 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
   return `<div class="welcome" id="welcome"><h2>${hello}${first ? ', ' + esc(first) : ''}.</h2><p>Gửi file Excel, Word, PDF, ảnh chụp phiếu — hoặc cứ hỏi thẳng. Em tính số bằng máy, nhớ số liệu từng ngày và điền thẳng vào mẫu của sếp.</p>
     <div id="wx-hint"></div>
+    <div id="mv-hint"></div>
     <div id="mk-hint"></div>
     <div class="chips">${SUGGEST[key].map(([t, q]) => `<button class="chip" data-q="${esc(q)}"><b>${esc(t)}</b><span>${esc(q)}</span></button>`).join('')}</div></div>`;
 }
-function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); renderWxHint(); }
+function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); renderWxHint(); renderMvHint(); }
 
 async function openConv(id, owner, archKey) {
   const c = await api(archKey ? `/api/admin/archived/${encodeURIComponent(archKey)}/convs/${id}` : owner ? `/api/admin/convs/${encodeURIComponent(owner)}/${id}` : '/api/convs/' + id);
@@ -957,7 +959,7 @@ function renderWxPeople() {
     `<div class="wx-chips">${x.own.length ? wxChips(x.own) : ''}${x.dept_.filter((c) => !x.own.includes(c)).length ? wxChips(x.dept_.filter((c) => !x.own.includes(c)), ' from') : ''}${!x.own.length && !x.dept_.length ? '<span class="muted">chưa có tỉnh</span>' : ''}</div>` +
     `<button type="button" class="btn" data-wx-pick="user" data-key="${esc(x.u)}">Chọn tỉnh</button></li>`).join('') || '<li class="muted">Không thấy ai khớp.</li>';
 }
-$$('.wx-seg button').forEach((b) => (b.onclick = () => { wgPane = b.dataset.wg; renderWxAdmin(); }));
+$$('.wx-seg button').forEach((b) => (b.onclick = () => { wgPane = b.dataset.wg; renderWxAdmin(); if (wgPane === 'wg-season') loadMvAdmin(); }));
 $('#wx-q').oninput = () => renderWxPeople();
 $('#wx-fdept').onchange = () => renderWxPeople();
 $('#f-wx').elements.source.onchange = wxSrcNote;
@@ -976,6 +978,140 @@ $('#wx-run').onclick = async () => {
   catch (e) { toast(e.message); }
 };
 $('#wx-open').onclick = async () => { await loadWeather(); if (!WX) return toast('Tài khoản của anh chưa được gán tỉnh nào, hoặc thời tiết đang tắt'); openWeather(); };
+
+// ---------- Mùa vụ theo tỉnh (0.37.0) ----------
+// Người dùng: dòng nhắc cạnh ô thời tiết khi tỉnh mình phụ trách sắp vào mùa thu hoạch hoặc đang mùa
+let MV = null; // {lines, more, all, calendar, today, leadDays}
+async function loadSeason() {
+  let r;
+  try { r = await api('/api/season'); } catch { return; }
+  MV = r.on && r.calendar?.length ? r : null;
+  renderMvHint();
+}
+const MV_IC = '<svg class="wx-ic mv-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 13c-4 0-6-2.5-6-6 3.5 0 6 2 6 6zM12 10c0-3.5 2.5-6 6-6 0 3.5-2 6-6 6z" fill="currentColor" opacity=".85"/></svg>';
+const mvLine = (x) => `<div class="wx-tip mv-tip ${x.state === 'soon' ? 'soon' : 'in'}">${MV_IC}<span><b>${esc(x.text)}.</b> ${esc(x.tip || '')}</span></div>`;
+function renderMvHint() {
+  const el = $('#mv-hint'); if (!el) return;
+  if (!MV || !MV.lines.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<button type="button" class="wx-hint mv-hint" id="mv-hint-btn" aria-label="Mở lịch mùa vụ các tỉnh phụ trách">
+    <div class="mk-hint-h">${MV_IC}<b>Mùa vụ vùng phụ trách</b><span class="mk-hint-more">${MV.more ? `Thêm ${MV.more} mùa` : 'Cả năm'} ›</span></div>
+    ${MV.lines.map(mvLine).join('')}</button>`;
+  $('#mv-hint-btn').onclick = openSeason;
+}
+// Vạch 12 tháng: tô các tháng thu hoạch, đánh dấu tháng hiện tại
+function mvBar(from, to, nowM) {
+  let h = '';
+  for (let m = 1; m <= 12; m++) {
+    const on = from <= to ? m >= from && m <= to : m >= from || m <= to;
+    h += `<i class="${on ? 'on' : ''}${m === nowM ? ' now' : ''}" title="Tháng ${m}">${m}</i>`;
+  }
+  return `<span class="mv-bar" aria-hidden="true">${h}</span>`;
+}
+const mvState = (s) => (!s ? '' : s.state === 'in' ? '<em class="mv-st in">đang mùa</em>' : `<em class="mv-st soon">còn ${s.days} ngày</em>`);
+function openSeason() {
+  if (!MV) return;
+  const nowM = +MV.today.slice(5, 7);
+  $('#mv-when').textContent = `${MV.calendar.length} tỉnh · nhắc trước ${MV.leadDays} ngày`;
+  $('#mv-tips').innerHTML = MV.all.map(mvLine).join('');
+  $('#mv-full').innerHTML = MV.calendar.map((p) => `<div class="wx-card"><div class="wx-card-h"><b>${esc(p.name)}</b></div>` +
+    (p.rows.length ? `<ul class="mv-rows">${p.rows.map((r) => `<li><span class="mv-c"><b>${esc(r.crop)}</b><small>${esc(r.months)}${r.note ? ' · ' + esc(r.note) : ''}</small></span>${mvBar(r.from, r.to, nowM)}${mvState(r.status)}</li>`).join('')}</ul>` : '<p class="muted">Chưa có dòng mùa vụ nào cho tỉnh này.</p>') + '</div>').join('');
+  if (!$('#dlg-mv').open) $('#dlg-mv').showModal();
+}
+$('#mv-close').onclick = () => $('#dlg-mv').close();
+$('#dlg-mv').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+// Quản trị: bảng mùa vụ 63 tỉnh, thêm, sửa, xóa dòng, cài đặt nhắc
+let MVA = null;
+async function loadMvAdmin() {
+  try { MVA = await api('/api/admin/season'); } catch (e) { return toast(e.message); }
+  renderMvAdmin();
+}
+function renderMvAdmin() {
+  const A = MVA; if (!A) return;
+  const c = A.config, rows = A.rows;
+  const unsure = rows.filter((r) => !r.sure).length, now = rows.filter((r) => r.status).length;
+  const provs = new Set(rows.map((r) => r.prov)).size;
+  $('#wg-n-season').textContent = rows.length;
+  $('#mv-state').innerHTML = (c.on ? '' : '<b class="w-bad">Nhắc mùa vụ đang tắt.</b> ') +
+    `Bảng có <b>${rows.length}</b> dòng cho ${provs}/63 tỉnh, <b>${unsure}</b> dòng chưa chắc. Hôm nay ${now} dòng đang mùa hoặc sắp vào mùa (báo trước ${c.leadDays} ngày).` +
+    (A.inUse ? '' : ' Chưa gán tỉnh cho ai nên chưa ai thấy dòng nhắc.');
+  const f = $('#f-mv').elements;
+  f.on.value = c.on ? '1' : '0'; f.leadDays.value = c.leadDays; f.maxLines.value = c.maxLines; f.unsure.value = c.unsure ? '1' : '0';
+  f.tipIn.value = c.tipIn || ''; f.tipSoon.value = c.tipSoon || '';
+  const fr = $('#mv-freg'), keep = fr.value;
+  fr.innerHTML = `<option value="">Mọi vùng</option>${A.regions.map((r) => `<option value="${esc(r.k)}">${esc(r.name)}</option>`).join('')}`; fr.value = keep;
+  renderMvRows();
+}
+function renderMvRows() {
+  const A = MVA, q = looseJs($('#mv-q').value.trim()), reg = $('#mv-freg').value, st = $('#mv-fst').value;
+  const pv = Object.fromEntries(A.provinces.map((p) => [p.code, p]));
+  const order = Object.fromEntries(A.provinces.map((p, i) => [p.code, i]));
+  const nowM = +A.today.slice(5, 7);
+  const list = A.rows.filter((r) => (!reg || pv[r.prov]?.region === reg) && (!q || looseJs(`${pv[r.prov]?.name} ${r.crop} ${r.note} ${r.src}`).includes(q)) &&
+    (!st || (st === 'now' ? r.status : st === 'used' ? r.used : !r.sure))).sort((a, b) => order[a.prov] - order[b.prov]);
+  let last = '';
+  $('#mv-tbl').innerHTML = '<tr><th>Tỉnh</th><th>Cây trồng, vật nuôi</th><th>Mùa thu hoạch</th><th>Nguồn</th><th></th></tr>' + (list.map((r) => {
+    const name = pv[r.prov]?.name || r.prov, first = name !== last; last = name;
+    const src = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.src || 'link')}</a>` : esc(r.src || '');
+    return `<tr class="${first ? 'mv-first' : ''}${r.sure ? '' : ' mv-unsure'}"><td>${first ? `<b>${esc(name)}</b>${r.used ? '<small class="mv-used">có người phụ trách</small>' : ''}` : ''}</td>` +
+      `<td><b>${esc(r.crop)}</b>${r.sure ? '' : ' <i class="mv-flag">chưa chắc</i>'}${r.note ? `<br><small class="muted">${esc(r.note)}</small>` : ''}</td>` +
+      `<td>${mvBar(r.from, r.to, nowM)}<small>${esc(r.months)}</small> ${mvState(r.status)}</td><td><small>${src}</small></td>` +
+      `<td><button type="button" class="btn" data-mv-edit="${esc(r.id)}">Sửa</button></td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="muted">Không có dòng nào khớp.</td></tr>');
+  $('#mv-count').textContent = list.length === A.rows.length ? `${A.rows.length} dòng.` : `Đang xem ${list.length}/${A.rows.length} dòng.`;
+}
+$('#mv-q').oninput = () => renderMvRows();
+$('#mv-freg').onchange = () => renderMvRows();
+$('#mv-fst').onchange = () => renderMvRows();
+$('#f-mv').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    const r = await api('/api/admin/season', { body: { on: f.on.value === '1', leadDays: f.leadDays.value, maxLines: f.maxLines.value, unsure: f.unsure.value === '1', tipIn: f.tipIn.value, tipSoon: f.tipSoon.value } });
+    $('#mv-out').textContent = 'Đã lưu'; setTimeout(() => ($('#mv-out').textContent = ''), 2500);
+    MVA = r.view; renderMvAdmin(); loadSeason();
+  } catch (err) { $('#mv-out').textContent = err.message; }
+});
+$('#mv-open').onclick = async () => { await loadSeason(); if (!MV) return toast('Tài khoản của anh chưa được gán tỉnh nào, hoặc nhắc mùa vụ đang tắt'); openSeason(); };
+$('#mv-reset').onclick = async () => {
+  if (!confirm('Đưa bảng mùa vụ về bảng mặc định? Mọi dòng đã thêm hoặc sửa sẽ mất, cài đặt nhắc giữ nguyên.')) return;
+  try { const r = await api('/api/admin/season/reset', { body: { confirm: 'mac-dinh' } }); MVA = r.view; renderMvAdmin(); loadSeason(); toast('Đã đưa về bảng mặc định'); } catch (e) { toast(e.message); }
+};
+// Hộp thêm, sửa một dòng
+let MVR = null; // id đang sửa, hoặc null khi thêm
+function openMvRow(id) {
+  const A = MVA; if (!A) return;
+  const r = id ? A.rows.find((x) => x.id === id) : null;
+  MVR = r ? r.id : null;
+  const f = $('#f-mvrow').elements;
+  f.prov.innerHTML = A.regions.map((g) => `<optgroup label="${esc(g.name)}">${A.provinces.filter((p) => p.region === g.k).map((p) => `<option value="${esc(p.code)}">${esc(p.name)}</option>`).join('')}</optgroup>`).join('');
+  const mo = Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">Tháng ${i + 1}</option>`).join('');
+  f.from.innerHTML = mo; f.to.innerHTML = mo;
+  const reg = $('#mv-freg').value;
+  f.prov.value = r?.prov || (reg ? A.provinces.find((p) => p.region === reg)?.code : '') || A.provinces[0].code;
+  f.crop.value = r?.crop || ''; f.from.value = String(r?.from || 1); f.to.value = String(r?.to || 1);
+  f.note.value = r?.note || ''; f.src.value = r?.src || ''; f.url.value = r?.url || ''; f.sure.checked = r ? !!r.sure : true;
+  $('#mvr-title').textContent = r ? 'Sửa dòng mùa vụ' : 'Thêm dòng mùa vụ';
+  $('#mvr-del').hidden = !r;
+  $('#mvr-prev').textContent = r?.by ? `Sửa lần cuối: ${r.by}${r.at ? ', ' + stTime(r.at) : ''}` : r ? 'Dòng của bảng mặc định' : '';
+  $('#dlg-mvrow').showModal();
+  setTimeout(() => (r ? f.from : f.crop).focus(), 50);
+}
+$('#mv-add').onclick = () => openMvRow(null);
+$('#mv-tbl').addEventListener('click', (e) => { const b = e.target.closest('[data-mv-edit]'); if (b) openMvRow(b.dataset.mvEdit); });
+$('#mvr-close').onclick = $('#mvr-cancel').onclick = () => $('#dlg-mvrow').close();
+$('#f-mvrow').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    const r = await api('/api/admin/season/row', { body: { id: MVR || undefined, prov: f.prov.value, crop: f.crop.value, from: f.from.value, to: f.to.value, note: f.note.value, src: f.src.value, url: f.url.value, sure: f.sure.checked } });
+    MVA = r.view; $('#dlg-mvrow').close(); renderMvAdmin(); loadSeason(); toast(MVR ? 'Đã sửa dòng' : 'Đã thêm dòng');
+  } catch (err) { toast(err.message); }
+});
+$('#mvr-del').onclick = async () => {
+  if (!MVR || !confirm('Xóa dòng mùa vụ này?')) return;
+  try { const r = await api('/api/admin/season/delete', { body: { id: MVR } }); MVA = r.view; $('#dlg-mvrow').close(); renderMvAdmin(); loadSeason(); toast('Đã xóa dòng'); } catch (e) { toast(e.message); }
+};
 
 // Hộp chọn tỉnh: theo vùng, gõ để lọc, chọn cả vùng một lần
 let AR = null; // {kind, key, sel:Set}
@@ -1109,7 +1245,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
   if (b.dataset.tab === 't-market') loadMarketAdmin();
-  if (b.dataset.tab === 't-wx') loadWxAdmin();
+  if (b.dataset.tab === 't-wx') { loadWxAdmin(); loadMvAdmin(); }
 }));
 
 // ---------- Tổng quan quản trị (0.31.0): bảng điều khiển nền tối ----------

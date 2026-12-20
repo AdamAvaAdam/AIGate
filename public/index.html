@@ -550,6 +550,7 @@
         <div class="wx-seg" role="tablist">
           <button type="button" role="tab" data-wg="wg-people" class="on">Từng người <i id="wg-n-people"></i></button>
           <button type="button" role="tab" data-wg="wg-dept">Bộ phận <i id="wg-n-dept"></i></button>
+          <button type="button" role="tab" data-wg="wg-season">Mùa vụ <i id="wg-n-season"></i></button>
           <button type="button" role="tab" data-wg="wg-set">Cài đặt</button>
         </div>
         <section id="wg-people" class="wg-pane">
@@ -559,6 +560,22 @@
         <section id="wg-dept" class="wg-pane" hidden>
           <p class="muted">Gán tỉnh cho cả bộ phận: ai ở bộ phận đó cũng thấy các tỉnh này, cộng với tỉnh gán riêng.</p>
           <ul class="wx-list" id="wx-depts"></ul>
+        </section>
+        <section id="wg-season" class="wg-pane" hidden>
+          <p class="muted">Lịch thu hoạch cây trồng, vật nuôi chính của từng tỉnh. Ai được gán tỉnh sẽ thấy một dòng nhắc cạnh ô thời tiết khi tỉnh sắp vào mùa và trong mùa, kiểu "Sơn La đang mùa cà phê, hợp để gọi đại lý". Chỉ so ngày với tháng, không tốn tiền AI. Dòng <b>chưa chắc</b> là dòng em chưa thấy nguồn ghi rõ tháng cho tỉnh đó: người bán vùng đó sửa lại cho đúng thực tế là tốt nhất.</p>
+          <div id="mv-state" class="muted"></div>
+          <form id="f-mv" class="mk-form">
+            <div class="row"><label>Nhắc mùa vụ <select name="on"><option value="1">Bật</option><option value="0">Tắt</option></select></label>
+              <label>Báo trước <input name="leadDays" type="number" min="7" max="45" style="width:70px"> ngày</label>
+              <label>Hiện tối đa <input name="maxLines" type="number" min="1" max="6" style="width:60px"> dòng</label>
+              <label>Dòng chưa chắc <select name="unsure"><option value="1">Vẫn nhắc</option><option value="0">Không nhắc</option></select></label></div>
+            <label>Câu kèm khi đang mùa<input name="tipIn" maxlength="140"></label>
+            <label>Câu kèm khi sắp vào mùa<input name="tipSoon" maxlength="140"></label>
+            <div class="row"><button class="btn primary">Lưu cài đặt</button><button class="btn" type="button" id="mv-open">Xem như nhân viên</button><span class="muted" id="mv-out"></span></div>
+          </form>
+          <div class="row org-find mv-tools"><input id="mv-q" placeholder="Tìm tỉnh, cây trồng, vật nuôi" autocomplete="off"><select id="mv-freg"></select><select id="mv-fst"><option value="">Mọi dòng</option><option value="now">Đang mùa hoặc sắp vào mùa</option><option value="used">Tỉnh đang có người phụ trách</option><option value="unsure">Chưa chắc</option></select><button class="btn primary" type="button" id="mv-add">Thêm dòng</button></div>
+          <div class="tblwrap"><table class="tbl mv-tbl" id="mv-tbl"></table></div>
+          <p class="muted mv-foot"><span id="mv-count"></span> <button type="button" class="link" id="mv-reset">Đưa về bảng mặc định</button></p>
         </section>
         <section id="wg-set" class="wg-pane" hidden>
           <form id="f-wx" class="mk-form">
@@ -706,6 +723,37 @@
     <div class="mk-list wx-full" id="wx-full"></div>
     <p class="mk-foot" id="wx-foot"></p>
   </div>
+</dialog>
+<dialog id="dlg-mv" class="mk-dlg">
+  <div class="card mk-card">
+    <div class="mk-head wx-head">
+      <div><h2>Mùa vụ vùng phụ trách</h2><div class="mk-when" id="mv-when"></div></div>
+      <button class="icon-btn" type="button" id="mv-close" aria-label="Đóng">✕</button>
+    </div>
+    <div class="wx-tips" id="mv-tips"></div>
+    <div class="mk-list mv-full" id="mv-full"></div>
+    <p class="mk-foot">Tháng thu hoạch theo lịch thời vụ của Sở Nông nghiệp, Tổng cục Thống kê và báo chính thống. Mỗi năm có thể sớm muộn vài tuần theo thời tiết; anh chị thấy khác thực tế đại lý thì báo quản trị sửa.</p>
+  </div>
+</dialog>
+<dialog id="dlg-mvrow" class="mk-dlg">
+  <form class="card mk-card mv-form" id="f-mvrow">
+    <div class="mk-head">
+      <div><h2 id="mvr-title">Thêm dòng mùa vụ</h2></div>
+      <button class="icon-btn" type="button" id="mvr-close" aria-label="Đóng">✕</button>
+    </div>
+    <div class="mv-grid">
+      <label>Tỉnh<select name="prov" required></select></label>
+      <label>Cây trồng, vật nuôi<input name="crop" maxlength="60" required placeholder="vd Cà phê, Lúa vụ mùa, Tôm"></label>
+      <label>Thu hoạch từ tháng<select name="from" required></select></label>
+      <label>đến hết tháng<select name="to" required></select></label>
+    </div>
+    <label>Ghi chú<input name="note" maxlength="200" placeholder="vd thu rộ tháng 11 đến 12"></label>
+    <label>Nguồn<input name="src" maxlength="120" placeholder="vd Sở NN&amp;MT Sơn La, 2025; hoặc: nhân viên vùng xác nhận"></label>
+    <label>Link nguồn (không bắt buộc)<input name="url" maxlength="500" placeholder="https://..."></label>
+    <label class="chk"><input type="checkbox" name="sure"> Đã chắc chắn (nguồn ghi rõ tháng, hoặc người bán vùng đó xác nhận)</label>
+    <p class="muted" id="mvr-prev"></p>
+    <div class="ar-foot"><button class="btn mv-del" type="button" id="mvr-del" hidden>Xóa dòng</button><span style="flex:1"></span><button class="btn" type="button" id="mvr-cancel">Hủy</button><button class="btn primary">Lưu</button></div>
+  </form>
 </dialog>
 <dialog id="dlg-area" class="mk-dlg">
   <div class="card mk-card">

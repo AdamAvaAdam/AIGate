@@ -109,6 +109,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Lịch mùa vụ theo tỉnh (0.37.0)
+Người được gán tỉnh (Quản trị → **Vùng & thời tiết**) thấy ô **Mùa vụ vùng phụ trách** ngay dưới ô thời tiết khi tỉnh sắp vào mùa thu hoạch (mặc định báo trước 21 ngày) hoặc đang trong mùa, kiểu "Sơn La đang mùa cà phê, đến hết tháng 1. Bà con đang có tiền, hợp để gọi đại lý." Bấm vào ô để xem lịch cả năm các tỉnh của mình. Chỉ so ngày với tháng, không gọi AI, không tốn tiền.
+- Bảng mặc định: 197 dòng cho 63 tỉnh cũ (2 đến 4 cây trồng, vật nuôi chính mỗi tỉnh, tháng thu hoạch, ghi chú, nguồn). 90 dòng có trang nguồn ghi rõ tháng; các dòng còn lại đánh dấu **chưa chắc** để người bán vùng đó sửa cho đúng thực tế. Dữ liệu gốc ở `lib/season-data.mjs`.
+- Lần đầu chạy, máy chủ chép bảng ra `/var/lib/aigate/season/season.json`. Từ đó quản trị sửa ở Quản trị → Vùng & thời tiết → **Mùa vụ**: tìm, lọc theo vùng, đang mùa, chưa chắc; **Thêm dòng**, **Sửa**, **Xóa**; cài báo trước bao nhiêu ngày, hiện tối đa mấy dòng, có nhắc dòng chưa chắc không, câu kèm khi đang mùa / sắp mùa. Cập nhật bản mới không ghi đè bảng đã sửa; muốn lấy lại bảng gốc thì bấm **Đưa về bảng mặc định**.
+- Dòng quanh năm (tôm, dừa, cá tra…) chỉ để tra, không sinh nhắc.
+- Kiểm thử: `node test/season.mjs`.
+
 ## Chỉ câu hỏi về hàng hóa mới kèm cả danh mục (0.36.0)
 
 - Từ 0.28.0 mọi câu hỏi (mô hình thường) đều kèm cả tài liệu gốc (~170 nghìn ký tự), nên câu đầu mỗi giờ của mỗi người, dù chỉ hỏi "ai là giám đốc", cũng tốn khoảng 15% hạn mức 20 nghìn/5 giờ. Nay chỉ câu **về hàng hóa** mới kèm cả danh mục.
