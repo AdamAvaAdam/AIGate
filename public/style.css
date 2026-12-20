@@ -909,3 +909,71 @@ dialog.mk-dlg .mk-card{width:min(620px,calc(100vw - 16px));max-height:min(86vh,8
   .og-two{grid-template-columns:1fr}
   .og-chips{flex:1 1 100%;padding-left:28px}
 }
+
+/* ---------- Vùng phụ trách + thời tiết (0.35.0) ---------- */
+#wx-hint:empty{display:none}
+.wx-hint{display:block;width:100%;text-align:left;margin:0 0 10px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--accent-soft) 80%,var(--panel)),var(--panel) 72%);border-radius:14px;padding:12px 14px;color:var(--ink);font:inherit;cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
+.wx-hint:hover{transform:translateY(-1px);box-shadow:var(--shadow);border-color:var(--accent)}
+.wx-hint .mk-hint-h .wx-ic{width:18px;height:18px;flex:none}
+.wx-at{font-size:12px;color:var(--muted);white-space:nowrap}
+.wx-ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;color:var(--muted)}
+.wx-ic.wx-nang{color:#e09b00}.wx-ic.wx-mua,.wx-ic.wx-muato{color:#1f78c1}.wx-ic.wx-dong{color:#6a4bc4}.wx-ic.wx-suong{color:#7c8b97}
+.wx-tip{display:flex;align-items:flex-start;gap:8px;margin:8px 0 2px 26px;padding:7px 10px;border-radius:10px;font-size:13px;line-height:1.4;background:color-mix(in srgb,var(--gold-soft) 85%,var(--panel));border:1px solid color-mix(in srgb,var(--gold) 45%,var(--line))}
+.wx-tip .wx-ic{width:18px;height:18px;margin-top:1px}
+.wx-tip.ret{background:color-mix(in srgb,var(--accent-soft) 90%,var(--panel));border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+.wx-tip.mua{background:color-mix(in srgb,#1f78c1 10%,var(--panel));border-color:color-mix(in srgb,#1f78c1 35%,var(--line))}
+.wx-rows{display:flex;flex-direction:column;gap:2px;margin:8px 0 0 26px}
+.wx-row{display:grid;grid-template-columns:minmax(90px,1.1fr) minmax(120px,1.3fr) 2fr;align-items:center;gap:8px;font-size:13px;padding:3px 0;border-top:1px dashed color-mix(in srgb,var(--line) 80%,transparent)}
+.wx-row:first-child{border-top:0}
+.wx-pn{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wx-today{display:flex;align-items:center;gap:6px;min-width:0}
+.wx-today b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.wx-today small{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wx-next{display:flex;justify-content:flex-end;gap:10px}
+.wx-nx{display:flex;align-items:center;gap:3px;font-size:12px;color:var(--muted)}
+.wx-nx .wx-ic{width:16px;height:16px}
+.wx-nx i{font-style:normal;color:var(--ink);font-variant-numeric:tabular-nums}
+@media (max-width:560px){.wx-row{grid-template-columns:1fr auto}.wx-next{display:none}.wx-rows,.wx-tip{margin-left:0}}
+.wx-head{background:linear-gradient(135deg,var(--side) 0%,#0b4a6e 100%)}
+.wx-tips{padding:6px 16px 0}.wx-tips:empty{display:none}.wx-tips .wx-tip{margin-left:0}
+.wx-full{padding:10px 16px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+.wx-card{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--panel)}
+.wx-card-h{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.wx-card-h small{color:var(--muted);font-size:12px}
+.wx-days{display:grid;grid-template-columns:repeat(7,minmax(54px,1fr));gap:4px;overflow-x:auto}
+.wx-d{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;border-radius:9px;font-size:12px;text-align:center}
+.wx-d.on{background:var(--accent-soft)}
+.wx-d small{color:var(--muted);white-space:nowrap}
+.wx-d .wx-ic{width:22px;height:22px}
+.wx-d b{font-size:13.5px;font-variant-numeric:tabular-nums}
+.wx-d i{font-style:normal;color:var(--muted);font-variant-numeric:tabular-nums}
+.wx-d em{font-style:normal;color:#1f78c1;font-size:11px;min-height:14px;white-space:nowrap}
+/* Quản trị */
+.wx-seg{display:flex;gap:4px;margin:12px 0;padding:3px;border:1px solid var(--line);border-radius:6px;width:max-content;max-width:100%;overflow-x:auto}
+.wx-seg button{border:0;background:none;color:var(--muted);padding:7px 12px;border-radius:4px;font-family:var(--mono);font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;cursor:pointer}
+.wx-seg button i{font-style:normal;margin-left:4px;opacity:.7}
+.wx-seg button.on{background:var(--accent-soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--accent)}
+.wx-list{list-style:none;margin:8px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.wx-item{display:flex;align-items:center;gap:12px;padding:9px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.wx-item:last-child{border-bottom:0}
+.wx-item.off .wx-who b{opacity:.55}
+.wx-who{flex:0 1 220px;min-width:150px}
+.wx-who b{display:block}.wx-who small{display:block;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wx-chips{flex:1 1 240px;display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.wx-chip{font-style:normal;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line))}
+.wx-chip.from{background:none;color:var(--muted);border-style:dashed}
+.wx-chip.from::after{content:" · bộ phận";font-size:10.5px}
+dialog.mk-dlg .ar-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line)}
+.ar-tools input{flex:1 1 200px}
+.ar-body{padding:6px 16px 12px;overflow:auto;flex:1}
+.ar-reg{border:0;padding:0;margin:10px 0 0}
+.ar-reg legend{display:flex;align-items:baseline;gap:8px;width:100%;padding:0 0 6px;font-size:13.5px}
+.ar-reg legend small{color:var(--muted);font-size:12px}
+.ar-reg legend .link{margin-left:auto;font-size:12.5px}
+.ar-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.ar-p{display:flex;align-items:center;gap:7px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;font-size:13px;cursor:pointer;user-select:none}
+.ar-p input{margin:0}
+.ar-p.on{border-color:var(--accent);background:var(--accent-soft)}
+.ar-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+dialog#dlg-area .mk-card{display:flex;flex-direction:column}
+@media (prefers-reduced-motion:reduce){.wx-hint{transition:none}}

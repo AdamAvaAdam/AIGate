@@ -288,6 +288,7 @@
         <button data-tab="t-kb">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
         <button data-tab="t-stock">Hàng tồn <span id="st-badge" class="badge" hidden></span></button>
         <button data-tab="t-market">Giá đối thủ</button>
+        <button data-tab="t-wx">Vùng &amp; thời tiết</button>
         <button data-tab="t-zalo">Zalo trực</button>
       </div>
     </header>
@@ -541,6 +542,45 @@
         <h2>Lần thu gần nhất</h2>
         <div class="tblwrap"><table class="tbl" id="mk-pages"></table></div>
       </div>
+      <div id="t-wx" class="tab card hidden">
+        <h2>Vùng &amp; thời tiết</h2>
+        <p class="muted">Gán cho mỗi người một hay nhiều tỉnh (theo 63 tỉnh cũ). Tỉnh của một người = tỉnh gán riêng + tỉnh của bộ phận người đó. Khi mở cuộc trò chuyện mới, ai có tỉnh sẽ thấy ô thời tiết các tỉnh của mình ngay trên phần gợi ý. Máy chủ thu dự báo vài lần mỗi ngày cho đúng các tỉnh đang được gán, không tốn tiền AI.</p>
+        <div id="wx-state" class="muted"></div>
+        <div class="wx-seg" role="tablist">
+          <button type="button" role="tab" data-wg="wg-people" class="on">Từng người <i id="wg-n-people"></i></button>
+          <button type="button" role="tab" data-wg="wg-dept">Bộ phận <i id="wg-n-dept"></i></button>
+          <button type="button" role="tab" data-wg="wg-set">Cài đặt</button>
+        </div>
+        <section id="wg-people" class="wg-pane">
+          <div class="row org-find"><input id="wx-q" placeholder="Tìm họ tên, tên đăng nhập hoặc tỉnh" autocomplete="off"><select id="wx-fdept"></select></div>
+          <ul class="wx-list" id="wx-people"></ul>
+        </section>
+        <section id="wg-dept" class="wg-pane" hidden>
+          <p class="muted">Gán tỉnh cho cả bộ phận: ai ở bộ phận đó cũng thấy các tỉnh này, cộng với tỉnh gán riêng.</p>
+          <ul class="wx-list" id="wx-depts"></ul>
+        </section>
+        <section id="wg-set" class="wg-pane" hidden>
+          <form id="f-wx" class="mk-form">
+            <div class="row"><label>Thời tiết <select name="on"><option value="1">Bật</option><option value="0">Tắt</option></select></label>
+              <label>Nguồn <select name="source"></select></label>
+              <label>Thu <select name="timesPerDay"><option value="2">2 lần mỗi ngày</option><option value="4">4 lần mỗi ngày</option><option value="6">6 lần mỗi ngày</option><option value="8">8 lần mỗi ngày</option></select></label></div>
+            <p class="muted" id="wx-src-note"></p>
+            <label>Email liên hệ gửi kèm khi hỏi nguồn thời tiết (không bắt buộc, MET Norway khuyên có để báo khi có sự cố)<input name="contact" type="email" autocomplete="off" placeholder="vd it@congty.vn"></label>
+            <h3>Câu gợi ý bán hàng theo thời tiết</h3>
+            <div class="row"><label>Gợi ý <select name="hints"><option value="1">Bật</option><option value="0">Tắt</option></select></label>
+              <label>Nắng nóng khi cao nhất từ <input name="hotC" type="number" min="25" max="45" step="0.5" style="width:70px"> °C, 2 ngày trở lên</label>
+              <label>Rét đậm khi nhiệt độ trung bình ngày từ <input name="coldC" type="number" min="0" max="25" step="0.5" style="width:70px"> °C trở xuống, 2 ngày trở lên</label>
+              <label>Mưa nhiều khi từ <input name="rainDays" type="number" min="2" max="5" style="width:60px"> ngày mưa từ <input name="rainMm" type="number" min="0.5" max="100" step="0.5" style="width:70px"> mm trong 5 ngày tới</label></div>
+            <label>Nắng nóng thì gợi ý chào<input name="tip_nong" maxlength="120"></label>
+            <label>Rét đậm thì gợi ý chào<input name="tip_ret" maxlength="120"></label>
+            <label>Mưa nhiều ngày thì gợi ý chào<input name="tip_mua" maxlength="120"></label>
+            <p class="muted">Gợi ý chỉ dựa vào dự báo 5 ngày tới, không dựa vào hàng tồn hay số bán.</p>
+            <div class="row"><button class="btn primary">Lưu</button><button class="btn" type="button" id="wx-run">Thu ngay</button><button class="btn" type="button" id="wx-open">Xem như nhân viên</button><span class="muted" id="wx-out"></span></div>
+          </form>
+          <h3>Các lần thu gần nhất</h3>
+          <div class="tblwrap"><table class="tbl" id="wx-hist"></table></div>
+        </section>
+      </div>
       <div id="t-org" class="tab card hidden">
         <h2>Bộ phận &amp; vai trò</h2>
         <p class="org-rule">Quyền của một người = quyền của <b>vai trò</b> + quyền của <b>bộ phận</b>. Bật hoặc tắt riêng ở từng người thì <b>quyền riêng thắng</b>. Quản trị luôn có mọi quyền.</p>
@@ -653,6 +693,28 @@
     <div class="mk-tabs" role="tablist" id="mk-tabs"></div>
     <div class="mk-list" id="mk-list"></div>
     <p class="mk-foot">Giá đọc từ trang công khai của từng siêu thị lúc thu, chưa gồm quà tặng, trả góp hay mã giảm thêm. Bấm một dòng để mở trang đó kiểm tra lại trước khi báo khách.</p>
+  </div>
+</dialog>
+<dialog id="dlg-wx" class="mk-dlg">
+  <div class="card mk-card">
+    <div class="mk-head wx-head">
+      <div><h2>Thời tiết vùng phụ trách</h2><div class="mk-when" id="wx-when"></div></div>
+      <button class="icon-btn" type="button" id="wx-close" aria-label="Đóng">✕</button>
+    </div>
+    <div class="wx-tips" id="wx-tips"></div>
+    <div class="mk-list wx-full" id="wx-full"></div>
+    <p class="mk-foot" id="wx-foot"></p>
+  </div>
+</dialog>
+<dialog id="dlg-area" class="mk-dlg">
+  <div class="card mk-card">
+    <div class="mk-head">
+      <div><h2 id="ar-title">Chọn tỉnh</h2><div class="mk-when" id="ar-sub"></div></div>
+      <button class="icon-btn" type="button" id="ar-close" aria-label="Đóng">✕</button>
+    </div>
+    <div class="ar-tools"><input id="ar-q" placeholder="Gõ tên tỉnh, vd hung yen, nam dinh" autocomplete="off"><span id="ar-n" class="muted"></span><button type="button" class="link" id="ar-clear">Bỏ chọn hết</button></div>
+    <div class="ar-body" id="ar-body"></div>
+    <div class="ar-foot"><button class="btn" type="button" id="ar-cancel">Hủy</button><button class="btn primary" type="button" id="ar-save">Lưu</button></div>
   </div>
 </dialog>
 <dialog id="dlg-install">

@@ -109,6 +109,16 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Vùng phụ trách và thời tiết theo tỉnh (0.35.0)
+
+- **Gán vùng**: Quản trị → **Vùng & thời tiết** (quản trị và quản trị cao nhất). Gán cho từng người, hoặc cả bộ phận, một hay nhiều tỉnh theo **63 tỉnh, thành cũ** (trước sáp nhập 2025), chọn theo 8 vùng hoặc gõ tên để lọc. Tỉnh của một người = tỉnh gán riêng + tỉnh của bộ phận. Đổi tên bộ phận thì tỉnh đi theo; xóa bộ phận thì bỏ luôn.
+- **Ô thời tiết trên gợi ý**: ai có tỉnh thì màn hình bắt đầu cuộc trò chuyện mới có ô xanh ngay trên ô giá đối thủ: mỗi tỉnh một dòng (hôm nay thấp–cao, mưa, 3 ngày tới), tối đa 4 tỉnh, tỉnh có gợi ý lên trước. Bấm vào mở bảng 7 ngày của mọi tỉnh. Chưa gán tỉnh thì ô không hiện.
+- **Câu gợi ý bán hàng** (bật/tắt được): chỉ dựa vào dự báo 5 ngày tới, không dựa vào tồn hay số bán. Nắng nóng khi cao nhất từ 35°C ít nhất 2 ngày → gợi ý chào điều hòa, quạt; rét đậm khi nhiệt độ trung bình ngày từ 15°C trở xuống ít nhất 2 ngày → máy sưởi, bình nóng lạnh; mưa từ 5 mm ít nhất 3 trong 5 ngày → máy sấy quần áo, máy hút ẩm. Ngưỡng và tên hàng sửa ở thẻ Cài đặt.
+- **Nguồn**: mặc định MET Norway (Viện Khí tượng Na Uy, nguồn của yr.no; dữ liệu mở CC BY 4.0, dùng được cho doanh nghiệp). Máy chủ hỏi từng tỉnh một theo tọa độ tỉnh lỵ cũ, nhận diện `AIGate/<bản> https://<tên miền> <email liên hệ nếu điền>`, không hỏi lại một tỉnh dày hơn 3 giờ một lần. Chọn được Open-Meteo (một lần gọi cho mọi tỉnh) nhưng gói miễn phí của họ chỉ cho việc phi thương mại.
+- Lịch: mặc định 4 lần mỗi ngày (2/4/6/8), chỉ thu các tỉnh đang được gán; gán tỉnh mới thì thu ngay tỉnh đó; tỉnh lỗi thử lại sau 30 phút, giữ bản cũ. Không tốn tiền AI. **Thu ngay** bỏ qua tỉnh vừa thu chưa đầy 3 giờ.
+- Dữ liệu: `/var/lib/aigate/weather/` (`config.json`, `latest.json`, `history.jsonl`); tỉnh gán riêng ở `users.json` (`areas`), tỉnh của bộ phận ở `org.json` (`deptAreas`). Đường dẫn: `GET /api/weather`, `GET|POST /api/admin/weather`, `POST /api/admin/weather/assign`, `POST /api/admin/weather/run`.
+- Kiểm thử: `node test/weather.mjs`.
+
 ## Trang Quản trị nền sáng, nút quay lại rõ ràng (0.34.0)
 
 - Trang Quản trị mặc định nền sáng (giữ bố cục ô số liệu của 0.31.0). Nền tối chỉ khi bấm nút **Nền tối** góc phải; máy nhớ lựa chọn (localStorage `aig-adm-theme`). Hai chấm màu nhấn vẫn đổi xanh Hương Anh / hồng đỏ.

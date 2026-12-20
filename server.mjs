@@ -27,10 +27,11 @@ import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mj
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { OrderIndex, matchOrder } from './lib/order.mjs';
+import { Weather, PROVINCES, PROVINCE, REGIONS, SOURCES as WX_SOURCES, cleanCodes as wxCodes, viewFor as weatherView } from './lib/weather.mjs';
 import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES, siteName as marketSiteName, siteOf as marketSiteOf } from './lib/market.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.34.0';
+const VERSION = '0.35.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1045,7 +1046,9 @@ function renameDept(from, to, me) {
     if (Array.isArray(x.manages)) x.manages = x.manages.map((d) => (same(d) ? to : d));
   }
   saveUsers(all);
-  const o = org(); if (o.depts[fk]) { o.depts[tk] = o.depts[fk]; if (tk !== fk) delete o.depts[fk]; saveOrg(o); }
+  const o = org(); if (o.depts[fk]) { o.depts[tk] = o.depts[fk]; if (tk !== fk) delete o.depts[fk]; }
+  if (o.deptAreas?.[fk]) { o.deptAreas[tk] = o.deptAreas[fk]; if (tk !== fk) delete o.deptAreas[fk]; }
+  saveOrg(o);
   done.assets = assets.renameDept(same, to);
   done.kb = kb.renameScope(same, to);
   const of = ledger.file(deptKeyOf(from)), nf = ledger.file(deptKeyOf(to));
@@ -1088,7 +1091,7 @@ function orgAction(b, me) {
     const x = s(); x.departments = String(settings().departments || '').split(/\n/).map((l) => l.trim()).filter((l) => l && looseTxt(l) !== k).join('\n'); saveSettings(x);
     const all = users(); let ch = false; for (const y of all) if (Array.isArray(y.manages) && y.manages.some((d) => looseTxt(d) === k)) { y.manages = y.manages.filter((d) => looseTxt(d) !== k); ch = true; }
     if (ch) saveUsers(all);
-    if (o.depts[k]) { delete o.depts[k]; saveOrg(o); }
+    if (o.depts[k] || o.deptAreas?.[k]) { delete o.depts[k]; if (o.deptAreas) delete o.deptAreas[k]; saveOrg(o); }
     logErr('org', `${me.u} xóa bộ phận "${name}"`); return { ok: true };
   }
   if (act === 'dept-perms') {
@@ -1154,6 +1157,57 @@ function marketTick() {
   marketRun('tự động').catch((e) => { marketFailAt = Date.now(); logErr('market', e.message); });
 }
 setInterval(marketTick, +process.env.MARKET_TICK_MS || 10 * 60000).unref(); // lượt đầu sau khi máy chủ chạy được 10 phút
+// ---------- Vùng phụ trách + thời tiết theo tỉnh (0.35.0) ----------
+// Quản trị gán cho mỗi tài khoản, hoặc cả bộ phận, một hay nhiều tỉnh theo 63 tỉnh cũ. Tỉnh của một người = tỉnh gán riêng ∪ tỉnh của bộ phận.
+// Máy chủ thu dự báo vài lần mỗi ngày cho đúng các tỉnh đang được gán, người dùng chỉ đọc bản đã lưu.
+const weather = new Weather(P('weather'));
+const deptAreas = (o = org()) => o.deptAreas || {};
+function areasOf(x, o = org()) {
+  const own = wxCodes(x?.areas || []), dept = wxCodes(deptAreas(o)[looseTxt(x?.dept)] || []);
+  return { own, dept, all: wxCodes([...own, ...dept]) };
+}
+function areasInUse() {
+  const o = org(), set = new Set();
+  for (const x of users()) if (x.active !== false) for (const c of areasOf(x, o).all) set.add(c);
+  return [...set];
+}
+function weatherFetchJson(url, { userAgent }) {
+  return fetch(url, { headers: { 'user-agent': userAgent, accept: 'application/json' }, signal: AbortSignal.timeout(20000) }).then(async (r) => {
+    if (!r.ok) throw Error(r.status === 403 ? 'Nguồn thời tiết từ chối (403), kiểm tra email liên hệ' : r.status === 429 ? 'Nguồn thời tiết báo gọi quá dày (429)' : `Nguồn thời tiết trả lỗi ${r.status}`);
+    const t = await r.text(); if (t.length > 3e6) throw Error('Dữ liệu thời tiết quá lớn');
+    try { return JSON.parse(t); } catch { throw Error('Nguồn thời tiết trả dữ liệu hỏng'); }
+  }, (e) => { throw Error(e?.name === 'TimeoutError' ? 'Nguồn thời tiết không trả lời sau 20 giây' : 'Không kết nối được nguồn thời tiết'); });
+}
+function weatherUA() {
+  // MET Norway cần tên ứng dụng và cách liên hệ: tên miền của cổng, kèm email nếu quản trị điền
+  let host = ''; try { host = fs.readFileSync(P('domain.txt'), 'utf8').trim().toLowerCase(); } catch {}
+  const c = weather.config();
+  return [`AIGate/${VERSION}`, host ? `https://${host}` : 'noi-bo-cong-ty', c.contact || ''].filter(Boolean).join(' ');
+}
+let weatherAgain = false; // có người gán tỉnh mới trong lúc đang thu: thu xong thì thu tiếp phần còn thiếu
+function weatherRun(by, codes) {
+  return weather.run({ codes: codes || areasInUse(), fetchJson: weatherFetchJson, userAgent: weatherUA(), by, log: (t) => logErr('weather', t), ...(process.env.WEATHER_TEST_BASE ? { base: process.env.WEATHER_TEST_BASE, wait: () => Promise.resolve() } : {}) })
+    .finally(() => { if (weatherAgain) { weatherAgain = false; setTimeout(weatherTick, 500).unref(); } });
+}
+function weatherTick() {
+  const c = weather.config();
+  if (!c.on || weather.running) return;
+  const due = weather.due(areasInUse());
+  if (due.length) weatherRun('tự động', due).catch((e) => logErr('weather', e.message));
+}
+setInterval(weatherTick, +process.env.WEATHER_TICK_MS || 10 * 60000).unref();
+setTimeout(weatherTick, +process.env.WEATHER_FIRST_MS || 60000).unref(); // lượt đầu một phút sau khi máy chủ chạy
+function weatherAdminView() {
+  const o = org(), us = users(), c = weather.config(), d = weather.data(), inUse = areasInUse();
+  return {
+    config: c, sources: Object.entries(WX_SOURCES).map(([k, v]) => ({ k, name: v.name })), userAgent: weatherUA(),
+    provinces: PROVINCES.map(({ code, name, seat, region }) => ({ code, name, seat, region })), regions: REGIONS,
+    depts: deptList().map((name) => ({ name, codes: wxCodes(deptAreas(o)[looseTxt(name)] || []), n: us.filter((x) => sameDept(x.dept, name)).length })),
+    users: us.map((x) => { const a = areasOf(x, o); return { u: x.u, name: x.name || x.u, dept: x.dept || '', active: x.active !== false, own: a.own, dept_: a.dept }; }),
+    inUse: inUse.length, have: inUse.filter((k) => d.items[k]?.days).length, failed: inUse.filter((k) => d.items[k]?.ok === false).map((k) => ({ code: k, name: PROVINCE[k].name, error: d.items[k].error })),
+    running: !!weather.running, history: weather.history(8),
+  };
+}
 // ---------- Nhắc việc + thông báo đẩy (0.22.0) ----------
 const reminders = new Reminders(DATA);
 const PUSH_DIR = P('push');
@@ -2766,6 +2820,14 @@ async function route(req, res) {
     const b = marketBulletin(market.latest(), { showOurPrice: canSeePrice(u), deepPct: c.deepPct, limit: 30 });
     return send(res, 200, { on: true, popup: c.popup !== false, bulletin: b, running: !!market.running });
   }
+  // Thời tiết các tỉnh của người đang đăng nhập (0.35.0): đọc bản máy chủ đã thu, không gọi nguồn thời tiết
+  if (p === '/api/weather' && m === 'GET') {
+    const c = weather.config();
+    if (!c.on) return send(res, 200, { on: false });
+    const codes = areasOf(u).all;
+    if (!codes.length) return send(res, 200, { on: true, list: [] });
+    return send(res, 200, { on: true, ...weatherView(codes, weather, c) });
+  }
   if (p === '/api/me/usage' && m === 'GET') {
     const s = settings();
     const today = vnDate();
@@ -3264,6 +3326,41 @@ async function route(req, res) {
       sessions.set(t, { u: x.u, exp: Date.now() + 2 * 3600000 }); saveSessions();
       logErr('as', `${u.u} dùng thử với tư cách ${x.u}`);
       return send(res, 200, { token: t, user: publicUser(x) });
+    }
+    // --- Vùng & thời tiết (0.35.0): quản trị và quản trị cao nhất ---
+    if (p === '/api/admin/weather' && m === 'GET') return send(res, 200, weatherAdminView());
+    if (p === '/api/admin/weather' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { const before = weather.config().source; const c = weather.saveConfig(b); logErr('weather', `${u.u} đổi cài đặt thời tiết: ${c.on ? 'bật' : 'tắt'}, ${c.source}, ${c.timesPerDay} lần/ngày`); if (c.on && c.source !== before) weatherRun(`${u.name || u.u} đổi nguồn`).catch((e) => logErr('weather', e.message)); return send(res, 200, { ok: true, view: weatherAdminView() }); }
+      catch (e) { return send(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/weather/assign' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const codes = wxCodes(b.codes || []);
+      if (b.kind === 'dept') {
+        const k = looseTxt(b.key); if (!k || !deptList().some((d) => looseTxt(d) === k)) return send(res, 400, { error: 'Không có bộ phận này' });
+        const o = org(); o.deptAreas ||= {}; if (codes.length) o.deptAreas[k] = codes; else delete o.deptAreas[k]; saveOrg(o);
+        logErr('weather', `${u.u} gán vùng cho bộ phận "${b.key}": ${codes.join(', ') || 'bỏ hết'}`);
+      } else if (b.kind === 'user') {
+        const all = users(), x = all.find((y) => y.u === String(b.key || '').trim().toLowerCase());
+        if (!x) return send(res, 400, { error: 'Không có tài khoản này' });
+        if (codes.length) x.areas = codes; else delete x.areas; saveUsers(all);
+        logErr('weather', `${u.u} gán vùng cho ${x.u}: ${codes.join(', ') || 'bỏ hết'}`);
+      } else return send(res, 400, { error: 'Chưa chọn gán cho ai' });
+      const use = areasInUse(); weather.prune(use);
+      const due = weather.config().on ? weather.due(use) : [];
+      if (due.length) { if (weather.running) weatherAgain = true; else weatherRun(`${u.name || u.u} gán vùng`, due).catch((e) => logErr('weather', e.message)); }
+      return send(res, 200, { ok: true, view: weatherAdminView() });
+    }
+    if (p === '/api/admin/weather/run' && m === 'POST') {
+      if (weather.running) return send(res, 200, { started: false, running: true });
+      const use = areasInUse(); if (!use.length) return send(res, 400, { error: 'Chưa gán tỉnh cho ai, chưa có gì để thu' });
+      // Thu ngay chỉ các tỉnh đã quá 3 giờ hoặc chưa có, để không gọi nguồn dày hơn mức cho phép
+      const fresh = weather.data().items, now = Date.now(), c = weather.config();
+      const list = use.filter((k) => { const e = fresh[k]; return !e?.at || e.src !== c.source || now - e.at >= 3 * 3600000; });
+      if (!list.length) return send(res, 200, { started: false, fresh: true });
+      weatherRun(`${u.name || u.u} bấm thu ngay`, list).catch((e) => logErr('weather', e.message));
+      return send(res, 200, { started: true, n: list.length });
     }
     // --- Giá đối thủ (0.32.0): bật/tắt, giờ thu, ai được xem, danh sách trang, thu ngay ---
     if (p === '/api/admin/market' && m === 'GET') {

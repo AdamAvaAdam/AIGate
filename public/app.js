@@ -196,6 +196,7 @@ function enterMain() {
   loadConvs();
   loadUsage();
   loadMarket(true);
+  loadWeather();
   const ts = takeDeepLink(); // quét tem QR trên máy → mở thẳng máy đó
   if (ts) openAssets(ts);
   else if (new URLSearchParams(location.search).has('taisan')) { history.replaceState(null, '', '/'); openAssets(); } // bấm thông báo kiểm kê / biên bản
@@ -353,10 +354,11 @@ function welcomeHtml() {
   const h = new Date().getHours();
   const hello = h < 11 ? 'Chào buổi sáng' : h < 14 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
   return `<div class="welcome" id="welcome"><h2>${hello}${first ? ', ' + esc(first) : ''}.</h2><p>Gửi file Excel, Word, PDF, ảnh chụp phiếu — hoặc cứ hỏi thẳng. Em tính số bằng máy, nhớ số liệu từng ngày và điền thẳng vào mẫu của sếp.</p>
+    <div id="wx-hint"></div>
     <div id="mk-hint"></div>
     <div class="chips">${SUGGEST[key].map(([t, q]) => `<button class="chip" data-q="${esc(q)}"><b>${esc(t)}</b><span>${esc(q)}</span></button>`).join('')}</div></div>`;
 }
-function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); }
+function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); renderWxHint(); }
 
 async function openConv(id, owner, archKey) {
   const c = await api(archKey ? `/api/admin/archived/${encodeURIComponent(archKey)}/convs/${id}` : owner ? `/api/admin/convs/${encodeURIComponent(owner)}/${id}` : '/api/convs/' + id);
@@ -841,9 +843,188 @@ $('#mk-run').onclick = async () => {
 };
 $('#mk-open').onclick = async () => { await loadMarket(false); if (!MK) return toast('Bảng tin đang tắt'); openMarket(); };
 
+// ---------- Vùng phụ trách + thời tiết theo tỉnh (0.35.0) ----------
+let WX = null; // {list, hints, at, today, credit}
+const WX_NAME = { nang: 'Nắng', may: 'Nhiều mây', suong: 'Sương mù', mua: 'Mưa', muato: 'Mưa to', dong: 'Dông' };
+function wxIcon(k) {
+  const sun = '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/>';
+  const cloud = '<path d="M7 18h10.5a4 4 0 0 0 .4-8 6 6 0 0 0-11.5 1.6A3.3 3.3 0 0 0 7 18z"/>';
+  const drops = (n) => ['<path d="M9 20.5l-1 2"/>', '<path d="M13 20.5l-1 2"/>', '<path d="M17 20.5l-1 2"/>'].slice(0, n).join('');
+  const body = {
+    nang: sun,
+    may: '<path d="M8.5 6.2a4 4 0 0 1 6.9 1.7"/><path d="M7 19h10.5a4 4 0 0 0 .4-8 6 6 0 0 0-11.5 1.6A3.3 3.3 0 0 0 7 19z"/>',
+    suong: '<path d="M4 9h16M3 13h18M5 17h14"/>',
+    mua: `<g transform="translate(0,-2.5)">${cloud}</g>${drops(2)}`,
+    muato: `<g transform="translate(0,-2.5)">${cloud}</g>${drops(3)}`,
+    dong: `<g transform="translate(0,-3)">${cloud}</g><path d="M12.5 15.5l-2 3.2h3l-2 3.3"/>`,
+  }[k] || cloud;
+  return `<svg class="wx-ic wx-${esc(k || 'may')}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+}
+const WX_TIP_IC = { nong: 'nang', ret: 'suong', mua: 'mua' };
+const wxDeg = (x) => (x == null ? '–' : Math.round(x) + '°');
+function wxDayName(d, today) {
+  if (d === today) return 'Hôm nay';
+  const t = new Date(d + 'T00:00:00Z'), n = new Date(today + 'T00:00:00Z');
+  if ((t - n) / 86400000 === 1) return 'Mai';
+  return ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][t.getUTCDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7);
+}
+const wxRain = (d) => (d.rain >= 0.5 ? `${d.rain >= 10 ? Math.round(d.rain) : d.rain} mm` : d.pop != null && d.pop >= 30 ? `${d.pop}% mưa` : '');
+async function loadWeather() {
+  let r;
+  try { r = await api('/api/weather'); } catch { return; }
+  WX = r.on && r.list?.length ? r : null;
+  renderWxHint();
+}
+// Ô thời tiết trên phần gợi ý trước khi hỏi: thấy ngay khi mở app, cạnh ô giá đối thủ
+function renderWxHint() {
+  const el = $('#wx-hint'); if (!el) return;
+  if (!WX) { el.innerHTML = ''; return; }
+  const have = WX.list.filter((x) => x.days.length);
+  const order = [...have].sort((a, b) => (WX.hints.some((h) => h.codes.includes(b.code)) ? 1 : 0) - (WX.hints.some((h) => h.codes.includes(a.code)) ? 1 : 0));
+  const top = order.slice(0, 4), more = WX.list.length - top.length;
+  const tips = WX.hints.map((h) => `<div class="wx-tip ${esc(h.type)}">${wxIcon(WX_TIP_IC[h.type])}<span><b>${esc(h.text)}.</b> ${esc(h.tip)}</span></div>`).join('');
+  const rows = top.map((x) => {
+    const d0 = x.days[0];
+    const next = x.days.slice(1, 4).map((d) => `<span class="wx-nx" title="${esc(wxDayName(d.d, WX.today))}: ${esc(WX_NAME[d.kind] || '')} ${wxDeg(d.tmin)}–${wxDeg(d.tmax)}"><small>${esc(wxDayName(d.d, WX.today))}</small>${wxIcon(d.kind)}<i>${wxDeg(d.tmax)}</i></span>`).join('');
+    return `<div class="wx-row"><span class="wx-pn">${esc(x.name)}</span><span class="wx-today">${wxIcon(d0.kind)}<b>${wxDeg(d0.tmin)}–${wxDeg(d0.tmax)}</b><small>${esc(wxRain(d0) || WX_NAME[d0.kind] || '')}</small></span><span class="wx-next">${next}</span></div>`;
+  }).join('');
+  const none = !have.length ? `<div class="mk-hint-s">Máy chủ chưa thu thời tiết cho ${WX.list.length} tỉnh của bạn, mở lại sau ít phút.</div>` : '';
+  el.innerHTML = `<button type="button" class="wx-hint" id="wx-hint-btn" aria-label="Mở thời tiết 7 ngày các tỉnh phụ trách">
+    <div class="mk-hint-h">${wxIcon('nang')}<b>Thời tiết vùng phụ trách</b>${WX.at ? `<span class="wx-at">${esc(mkWhen(WX.at))}</span>` : ''}<span class="mk-hint-more">${more > 0 ? `Cả ${WX.list.length} tỉnh` : '7 ngày'} ›</span></div>
+    ${tips}${none}<div class="wx-rows">${rows}</div>
+  </button>`;
+  $('#wx-hint-btn').onclick = openWeather;
+}
+function openWeather() {
+  if (!WX) return;
+  $('#wx-when').textContent = (WX.at ? `Cập nhật ${mkWhen(WX.at)} · ` : '') + `${WX.list.length} tỉnh`;
+  $('#wx-tips').innerHTML = WX.hints.map((h) => `<div class="wx-tip ${esc(h.type)}">${wxIcon(WX_TIP_IC[h.type])}<span><b>${esc(h.text)}.</b> ${esc(h.tip)}</span></div>`).join('');
+  $('#wx-full').innerHTML = WX.list.map((x) => `<div class="wx-card"><div class="wx-card-h"><b>${esc(x.name)}</b><small>dự báo tại ${esc(x.seat)}${x.now && x.now.t != null ? ` · bây giờ ${wxDeg(x.now.t)}` : ''}${x.stale && x.days.length ? ' · dữ liệu cũ' : ''}</small></div>` +
+    (x.days.length ? `<div class="wx-days">${x.days.map((d) => `<div class="wx-d${d.d === WX.today ? ' on' : ''}"><small>${esc(wxDayName(d.d, WX.today))}</small>${wxIcon(d.kind)}<b>${wxDeg(d.tmax)}</b><i>${wxDeg(d.tmin)}</i><em>${esc(wxRain(d))}</em></div>`).join('')}</div>` : '<p class="muted">Chưa có dữ liệu, máy chủ đang thu.</p>') + '</div>').join('');
+  $('#wx-foot').innerHTML = `Dự báo lấy theo tọa độ tỉnh lỵ cũ, trong tỉnh có thể khác. ${esc(WX.credit || '')}${WX.creditLink ? ` (<a href="${esc(WX.creditLink)}" target="_blank" rel="noopener noreferrer">nguồn</a>)` : ''}.`;
+  if (!$('#dlg-wx').open) $('#dlg-wx').showModal();
+}
+$('#wx-close').onclick = () => $('#dlg-wx').close();
+$('#dlg-wx').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+// Quản trị: gán tỉnh cho từng người, cho bộ phận; cài đặt nguồn, số lần thu, câu gợi ý
+let WXA = null, wgPane = 'wg-people', wxPoll = null;
+const wxPName = (c) => WXA?.provinces.find((p) => p.code === c)?.name || c;
+const wxChips = (codes, cls = '') => codes.map((c) => `<i class="wx-chip${cls}">${esc(wxPName(c))}</i>`).join('');
+async function loadWxAdmin() {
+  try { WXA = await api('/api/admin/weather'); } catch (e) { return toast(e.message); }
+  renderWxAdmin();
+}
+function renderWxAdmin() {
+  const A = WXA, c = A.config;
+  $$('.wx-seg button').forEach((b) => b.classList.toggle('on', b.dataset.wg === wgPane));
+  $$('.wg-pane').forEach((x) => (x.hidden = x.id !== wgPane));
+  const withA = A.users.filter((x) => x.own.length || x.dept_.length).length;
+  $('#wg-n-people').textContent = `${withA}/${A.users.length}`; $('#wg-n-dept').textContent = A.depts.filter((d) => d.codes.length).length || '';
+  const last = A.history[0];
+  $('#wx-state').innerHTML = (c.on ? '' : '<b class="w-bad">Thời tiết đang tắt.</b> ') + (A.running ? '<b>Đang thu thời tiết…</b> ' : '') +
+    (A.inUse ? `Đang dùng <b>${A.inUse}</b> tỉnh, đã có dữ liệu ${A.have}.` : 'Chưa gán tỉnh cho ai.') +
+    (last ? ` Lần thu gần nhất: <b>${esc(stTime(last.at))}</b> (${esc(last.by)}), ${last.ok}/${last.n} tỉnh được.` : '') +
+    (A.failed.length ? `<br><span class="w-bad">Lỗi:</span> ${A.failed.slice(0, 4).map((x) => `${esc(x.name)} (${esc(x.error || '')})`).join('; ')}` : '');
+  // Từng người
+  const fd = $('#wx-fdept'), keep = fd.value;
+  fd.innerHTML = `<option value="">Mọi bộ phận</option>${A.depts.map((d) => `<option>${esc(d.name)}</option>`).join('')}<option value="__none">Chưa có bộ phận</option><option value="__noarea">Chưa có tỉnh nào</option>`; fd.value = keep;
+  renderWxPeople();
+  $('#wx-depts').innerHTML = A.depts.map((d) => `<li class="wx-item"><div class="wx-who"><b>${esc(d.name)}</b><small>${d.n} người</small></div><div class="wx-chips">${d.codes.length ? wxChips(d.codes) : '<span class="muted">chưa gán tỉnh</span>'}</div><button type="button" class="btn" data-wx-pick="dept" data-key="${esc(d.name)}">Chọn tỉnh</button></li>`).join('') || '<li class="muted">Chưa có bộ phận nào. Thêm ở thẻ Bộ phận &amp; vai trò.</li>';
+  // Cài đặt
+  const f = $('#f-wx').elements;
+  f.source.innerHTML = A.sources.map((s) => `<option value="${esc(s.k)}">${esc(s.name)}</option>`).join('');
+  f.on.value = c.on ? '1' : '0'; f.source.value = c.source; f.timesPerDay.value = String(c.timesPerDay); if (!f.timesPerDay.value) f.timesPerDay.value = '4';
+  f.contact.value = c.contact || ''; f.hints.value = c.hints ? '1' : '0';
+  f.hotC.value = c.hotC; f.coldC.value = c.coldC; f.rainMm.value = c.rainMm; f.rainDays.value = c.rainDays;
+  f.tip_nong.value = c.tips.nong || ''; f.tip_ret.value = c.tips.ret || ''; f.tip_mua.value = c.tips.mua || '';
+  wxSrcNote();
+  $('#wx-hist').innerHTML = A.history.length ? '<tr><th>Lúc</th><th>Ai</th><th>Nguồn</th><th>Kết quả</th></tr>' + A.history.map((h) => `<tr><td>${esc(stTime(h.at))}</td><td>${esc(h.by)}</td><td>${esc(h.src === 'openmeteo' ? 'Open-Meteo' : 'MET Norway')}</td><td>${h.ok}/${h.n} tỉnh${h.errors?.length ? `<br><span class="muted">${esc(h.errors.slice(0, 2).join('; '))}</span>` : ''}</td></tr>`).join('') : '<tr><td class="muted">Chưa thu lần nào.</td></tr>';
+  clearTimeout(wxPoll);
+  if (A.running) wxPoll = setTimeout(() => { if (!$('#t-wx').classList.contains('hidden')) loadWxAdmin(); }, 4000);
+}
+function wxSrcNote() {
+  const v = $('#f-wx').elements.source.value;
+  $('#wx-src-note').textContent = v === 'openmeteo'
+    ? 'Open-Meteo: một lần gọi cho mọi tỉnh, có xác suất mưa. Gói miễn phí theo điều khoản của họ chỉ dành cho việc phi thương mại; công ty dùng lâu dài nên hỏi họ hoặc mua gói.'
+    : 'MET Norway (Viện Khí tượng Na Uy, nguồn của yr.no): miễn phí, dùng được cho doanh nghiệp, chỉ cần ghi nguồn. Máy chủ hỏi từng tỉnh một và không hỏi lại một tỉnh dày hơn 3 giờ một lần.';
+}
+function renderWxPeople() {
+  const A = WXA, q = looseJs($('#wx-q').value.trim()), fd = $('#wx-fdept').value;
+  const list = A.users.filter((x) => (!q || looseJs(`${x.name} ${x.u} ${[...x.own, ...x.dept_].map(wxPName).join(' ')}`).includes(q)) &&
+    (!fd || (fd === '__none' ? !x.dept : fd === '__noarea' ? !x.own.length && !x.dept_.length : looseJs(x.dept) === looseJs(fd))));
+  $('#wx-people').innerHTML = list.map((x) => `<li class="wx-item${x.active ? '' : ' off'}"><div class="wx-who"><b>${esc(x.name)}</b><small>${esc(x.u)} · ${esc(x.dept || 'chưa có bộ phận')}${x.active ? '' : ' · đã khóa'}</small></div>` +
+    `<div class="wx-chips">${x.own.length ? wxChips(x.own) : ''}${x.dept_.filter((c) => !x.own.includes(c)).length ? wxChips(x.dept_.filter((c) => !x.own.includes(c)), ' from') : ''}${!x.own.length && !x.dept_.length ? '<span class="muted">chưa có tỉnh</span>' : ''}</div>` +
+    `<button type="button" class="btn" data-wx-pick="user" data-key="${esc(x.u)}">Chọn tỉnh</button></li>`).join('') || '<li class="muted">Không thấy ai khớp.</li>';
+}
+$$('.wx-seg button').forEach((b) => (b.onclick = () => { wgPane = b.dataset.wg; renderWxAdmin(); }));
+$('#wx-q').oninput = () => renderWxPeople();
+$('#wx-fdept').onchange = () => renderWxPeople();
+$('#f-wx').elements.source.onchange = wxSrcNote;
+$('#t-wx').addEventListener('click', (e) => { const b = e.target.closest('[data-wx-pick]'); if (b) openAreaPicker(b.dataset.wxPick, b.dataset.key); });
+$('#f-wx').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    const r = await api('/api/admin/weather', { body: { on: f.on.value === '1', source: f.source.value, timesPerDay: f.timesPerDay.value, contact: f.contact.value, hints: f.hints.value === '1', hotC: f.hotC.value, coldC: f.coldC.value, rainMm: f.rainMm.value, rainDays: f.rainDays.value, tips: { nong: f.tip_nong.value, ret: f.tip_ret.value, mua: f.tip_mua.value } } });
+    $('#wx-out').textContent = 'Đã lưu'; setTimeout(() => ($('#wx-out').textContent = ''), 2500);
+    WXA = r.view; renderWxAdmin(); loadWeather();
+  } catch (err) { $('#wx-out').textContent = err.message; }
+});
+$('#wx-run').onclick = async () => {
+  try { const r = await api('/api/admin/weather/run', { body: {} }); toast(r.started ? `Đang thu thời tiết ${r.n} tỉnh` : r.fresh ? 'Các tỉnh vừa thu chưa đầy 3 giờ, chưa cần thu lại' : 'Đang thu rồi'); loadWxAdmin(); }
+  catch (e) { toast(e.message); }
+};
+$('#wx-open').onclick = async () => { await loadWeather(); if (!WX) return toast('Tài khoản của anh chưa được gán tỉnh nào, hoặc thời tiết đang tắt'); openWeather(); };
+
+// Hộp chọn tỉnh: theo vùng, gõ để lọc, chọn cả vùng một lần
+let AR = null; // {kind, key, sel:Set}
+function openAreaPicker(kind, key) {
+  const A = WXA; if (!A) return;
+  const cur = kind === 'dept' ? A.depts.find((d) => d.name === key)?.codes || [] : A.users.find((x) => x.u === key)?.own || [];
+  AR = { kind, key, sel: new Set(cur) };
+  const who = kind === 'dept' ? `bộ phận ${key}` : A.users.find((x) => x.u === key)?.name || key;
+  $('#ar-title').textContent = `Chọn tỉnh cho ${who}`;
+  const fromDept = kind === 'user' ? A.users.find((x) => x.u === key)?.dept_ || [] : [];
+  $('#ar-sub').textContent = kind === 'dept' ? 'Ai ở bộ phận này cũng thấy các tỉnh chọn ở đây' : fromDept.length ? `Đã có từ bộ phận: ${fromDept.map(wxPName).join(', ')}` : 'Theo 63 tỉnh, thành cũ (trước sáp nhập 2025)';
+  $('#ar-q').value = '';
+  renderAreaPicker();
+  $('#dlg-area').showModal();
+  setTimeout(() => $('#ar-q').focus(), 50);
+}
+function renderAreaPicker() {
+  const A = WXA, q = looseJs($('#ar-q').value.trim());
+  const hit = (p) => !q || looseJs(`${p.name} ${p.seat}`).includes(q);
+  $('#ar-body').innerHTML = A.regions.map((r) => {
+    const ps = A.provinces.filter((p) => p.region === r.k && hit(p)); if (!ps.length) return '';
+    const all = A.provinces.filter((p) => p.region === r.k), on = all.filter((p) => AR.sel.has(p.code)).length;
+    return `<fieldset class="ar-reg"><legend><b>${esc(r.name)}</b><small>miền ${esc(r.mien)} · ${on}/${all.length}</small>${q ? '' : `<button type="button" class="link" data-ar-reg="${esc(r.k)}">${on === all.length ? 'Bỏ cả vùng' : 'Chọn cả vùng'}</button>`}</legend>` +
+      `<div class="ar-grid">${ps.map((p) => `<label class="ar-p${AR.sel.has(p.code) ? ' on' : ''}" title="Dự báo tại ${esc(p.seat)}"><input type="checkbox" value="${esc(p.code)}"${AR.sel.has(p.code) ? ' checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}</div></fieldset>`;
+  }).join('') || '<p class="muted">Không có tỉnh nào khớp.</p>';
+  $('#ar-n').textContent = AR.sel.size ? `Đã chọn ${AR.sel.size} tỉnh` : 'Chưa chọn tỉnh nào';
+}
+$('#ar-q').oninput = renderAreaPicker;
+$('#ar-body').addEventListener('change', (e) => { const i = e.target.closest('input[type=checkbox]'); if (!i) return; if (i.checked) AR.sel.add(i.value); else AR.sel.delete(i.value); i.closest('.ar-p').classList.toggle('on', i.checked); $('#ar-n').textContent = AR.sel.size ? `Đã chọn ${AR.sel.size} tỉnh` : 'Chưa chọn tỉnh nào'; });
+$('#ar-body').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ar-reg]'); if (!b) return;
+  const all = WXA.provinces.filter((p) => p.region === b.dataset.arReg), full = all.every((p) => AR.sel.has(p.code));
+  for (const p of all) if (full) AR.sel.delete(p.code); else AR.sel.add(p.code);
+  renderAreaPicker();
+});
+$('#ar-clear').onclick = () => { AR.sel.clear(); renderAreaPicker(); };
+$('#ar-close').onclick = $('#ar-cancel').onclick = () => $('#dlg-area').close();
+$('#ar-save').onclick = async () => {
+  const b = $('#ar-save'); b.disabled = true;
+  try {
+    const r = await api('/api/admin/weather/assign', { body: { kind: AR.kind, key: AR.key, codes: [...AR.sel] } });
+    WXA = r.view; $('#dlg-area').close(); renderWxAdmin(); toast('Đã lưu tỉnh'); loadWeather();
+  } catch (e) { toast(e.message); }
+  b.disabled = false;
+};
+
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-zalo'], admin: ['t-dash', 't-users', 't-org', 't-kb', 't-stock', 't-market'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-wx', 't-zalo'], admin: ['t-dash', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-wx'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -928,6 +1109,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
   if (b.dataset.tab === 't-market') loadMarketAdmin();
+  if (b.dataset.tab === 't-wx') loadWxAdmin();
 }));
 
 // ---------- Tổng quan quản trị (0.31.0): bảng điều khiển nền tối ----------
