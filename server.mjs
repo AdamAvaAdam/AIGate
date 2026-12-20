@@ -33,7 +33,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.37.0';
+const VERSION = '0.38.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1667,7 +1667,7 @@ function assetSearch(u, input) {
   let list = assets.all().filter((x) => canSeeAsset(u, caps, x, um));
   const mine = input.cua_toi || !kw;
   if (mine) list = list.filter((x) => x.holder === u.u);
-  else list = list.filter((x) => looseTxt([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.sim, x.dept, x.location, um[x.holder]?.name, x.holder, ASSET_TYPES[x.type], ASSET_STATUS[x.status]].join(' ')).includes(kw)
+  else list = list.filter((x) => looseTxt([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.sim, x.phoneNo, x.carrier, x.dept, x.location, um[x.holder]?.name, x.holder, ASSET_TYPES[x.type], ASSET_STATUS[x.status]].join(' ')).includes(kw)
     || kw.split(' ').every((w) => looseTxt([x.id, x.name, x.brand, x.model, x.serial, um[x.holder]?.name, x.dept, x.location, ASSET_TYPES[x.type]].join(' ')).includes(w)));
   const today = vnDate();
   return {
@@ -1675,7 +1675,7 @@ function assetSearch(u, input) {
     ...(mine ? { bien_ban_cho_nguoi_hoi_xac_nhan: assets.handovers().filter((h) => hoState(h) === 'cho_xac_nhan' && h.user.u === u.u).map((h) => `${h.id} (${h.kind === 'giao' ? 'nhận' : 'trả'} ${h.items.length} máy) — vào mục Tài sản bấm xác nhận`) } : {}),
     pham_vi: caps.all ? 'toàn công ty' : caps.dept ? 'các bộ phận ' + caps.dept + ' và máy người hỏi giữ' : 'chỉ máy người hỏi đang giữ',
     tong: list.length,
-    may: list.slice(0, 30).map((x) => ({ ma: x.id, ten: x.name, loai: ASSET_TYPES[x.type], hang_model: [x.brand, x.model].filter(Boolean).join(' '), serial: x.serial || undefined, imei: x.imei || undefined,
+    may: list.slice(0, 30).map((x) => ({ ma: x.id, ten: x.name, loai: ASSET_TYPES[x.type], hang_model: [x.brand, x.model].filter(Boolean).join(' '), serial: x.serial || undefined, imei: x.imei || undefined, so_thue_bao: x.phoneNo || undefined, nha_mang: x.carrier || undefined, goi_cuoc: x.plan || undefined,
       tinh_trang: ASSET_STATUS[x.status], nguoi_giu: x.holder ? um[x.holder]?.name || x.holder : 'chưa giao ai', giu_tu: x.holderSince ? vnDay(vnDate(new Date(x.holderSince))) : undefined, bo_phan: x.dept || undefined, vi_tri: x.location || undefined,
       bao_hanh_den: x.warrantyUntil ? vnDay(x.warrantyUntil) + (x.warrantyUntil < today ? ' (đã hết)' : '') : 'chưa ghi', ngay_mua: x.buyDate ? vnDay(x.buyDate) : undefined, ...(caps.money && x.price ? { gia_mua: x.price } : {}) })),
   };
@@ -2363,8 +2363,11 @@ async function assetRoutes(req, res, u, url) {
   const admin = () => { if (!caps.edit) throw Object.assign(Error('Chỉ quản trị làm được việc này'), { code: 403 }); };
 
   if (p === '/api/assets' && m === 'GET') {
-    const items = assets.all().filter((x) => canSeeAsset(u, caps, x, um)).map((x) => assetView(x, caps, um));
     const all = assets.handovers();
+    // Người đang giữ đã có biên bản giao (đã xác nhận) chưa — máy nhập kèm người giữ thì chưa có, quản trị lập bù được
+    const given = new Map();
+    for (const h of all) if (hoState(h) === 'da_xac_nhan') for (const y of h.items) given.set(y.id, h.kind === 'giao' ? h.user.u : null);
+    const items = assets.all().filter((x) => canSeeAsset(u, caps, x, um)).map((x) => ({ ...assetView(x, caps, um), ...(caps.edit && x.holder && !x.pending && x.status !== 'thanh_ly' && given.get(x.id) !== x.holder ? { noBb: true } : {}) }));
     const hos = all.filter((h) => caps.all || h.user.u === u.u).slice(-200).reverse().map(hoSummary);
     return send(res, 200, {
       caps, items, handovers: hos,
@@ -2431,7 +2434,8 @@ async function assetRoutes(req, res, u, url) {
     } else if (!um[who]?.active) return send(res, 400, { error: 'Chọn người nhận (tài khoản đang dùng)' });
     const person = um[who] || { name: who, dept: '' };
     try {
-      const rec = assets.handoverDo({ kind: b.kind, ids, user: { u: who, name: person.name, dept: person.dept }, by: { u: u.u, name: u.name, dept: u.dept || '' }, day: b.day, condition: b.condition, after: b.after, note: b.note });
+      const rec = assets.handoverDo({ kind: b.kind, ids, user: { u: who, name: person.name, dept: person.dept }, by: { u: u.u, name: u.name, dept: u.dept || '' }, day: b.day, condition: b.condition, after: b.after, note: b.note,
+        ...(b.kind === 'giao' ? { newItems: Array.isArray(b.newItems) ? b.newItems.slice(0, 21) : [], notes: b.notes && typeof b.notes === 'object' ? b.notes : {} } : {}) });
       // Người trả đã khóa TK (nghỉ việc) thì không xác nhận được → thu hồi có hiệu lực ngay
       if (rec.kind === 'thu' && !um[who]?.active) assets.handoverForce(rec.id, u.u, 'người trả đã nghỉ việc (tài khoản đã khóa), quản trị nhận lại một mình');
       const fresh = assets.handover(rec.id);
@@ -2518,8 +2522,8 @@ async function assetRoutes(req, res, u, url) {
   if (p === '/api/assets/template' && m === 'GET') {
     admin();
     const head = ASSET_FIELDS.map(([, l]) => l);
-    const ex = ['Laptop', 'Laptop Dell Latitude 5420', 'Dell', 'Latitude 5420', '5CG1234ABC', 'i5 / 16GB / SSD 512GB', '15/03/2025', 18500000, 'Phong Vũ', '0001234', '15/03/2027', 'Văn phòng Hưng Yên', 'Bán hàng', '', 'Đang dùng', '', '', '', ''];
-    const guide = [['Cột', 'Cách điền'], ['Loại', Object.values(ASSET_TYPES).join(', ')], ['Ngày mua, Bảo hành đến', 'dd/mm/yyyy'], ['Giá mua (đ)', 'số, vd 18500000 hoặc 18,5tr'], ['Người giữ', 'tên đăng nhập AI nội bộ của người đang dùng (vd bh.hatinh); để trống nếu chưa giao'], ['Tình trạng', Object.values(ASSET_STATUS).join(', ') + ' — để trống: có người giữ = Đang dùng, không = Chưa giao'], ['Mã tài sản', 'để trống để máy tự cấp (VT-LT-0001…); chỉ điền nếu đã dán tem mã cũ'], ['Dòng ví dụ', 'xóa dòng ví dụ ở sheet Thiết bị trước khi nhập']];
+    const ex = ['Laptop', 'Laptop Dell Latitude 5420', 'Dell', 'Latitude 5420', '5CG1234ABC', 'i5 / 16GB / SSD 512GB', '15/03/2025', 18500000, 'Phong Vũ', '0001234', '15/03/2027', 'Văn phòng Hưng Yên', 'Bán hàng', '', 'Đang dùng', '', '', '', '', '', '', '', ''];
+    const guide = [['Cột', 'Cách điền'], ['Loại', Object.values(ASSET_TYPES).join(', ')], ['Ngày mua, Bảo hành đến', 'dd/mm/yyyy'], ['Sim số', 'Loại ghi "Sim số", điền Số thuê bao (vd 0869587793), Nhà mạng (Viettel, Vinaphone, MobiFone…), Gói cước, Đứng tên thuê bao (công ty hay cá nhân); số serial in trên sim ghi ở cột Số serial'], ['Giá mua (đ)', 'số, vd 18500000 hoặc 18,5tr'], ['Người giữ', 'tên đăng nhập AI nội bộ của người đang dùng (vd bh.hatinh); để trống nếu chưa giao'], ['Tình trạng', Object.values(ASSET_STATUS).join(', ') + ' — để trống: có người giữ = Đang dùng, không = Chưa giao'], ['Mã tài sản', 'để trống để máy tự cấp (VT-LT-0001…); chỉ điền nếu đã dán tem mã cũ'], ['Dòng ví dụ', 'xóa dòng ví dụ ở sheet Thiết bị trước khi nhập']];
     return send(res, 200, writeXlsx([{ name: 'Thiết bị', rows: [head, ex] }, { name: 'Hướng dẫn', rows: guide }]), {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'Content-Disposition': `attachment; filename="mau-tai-san.xlsx"; filename*=UTF-8''${encodeURIComponent('Mau nhap tai san.xlsx')}`,

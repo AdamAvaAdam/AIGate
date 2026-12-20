@@ -2073,7 +2073,11 @@ $('#btn-upd-secure').onclick = async () => {
 // ---------- Tài sản công ty ----------
 let AS = null; // {caps, items, handovers, types, statuses, users, orphans, today}
 const asSel = new Set();
-const AS_ICON = { LT: '💻', PC: '🖥️', MH: '🖵', MI: '🖨️', DT: '📱', MB: '📱', TB: '📡', KH: '📦' };
+const AS_ICON = { LT: '💻', PC: '🖥️', MH: '🖵', MI: '🖨️', DT: '📱', MB: '📱', TB: '📡', SI: '📶', KH: '📦' };
+const showPhone = (p) => (/^0\d{9}$/.test(p || '') ? `${p.slice(0, 4)} ${p.slice(4, 7)} ${p.slice(7)}` : p || '');
+// Dòng phụ dưới tên tài sản: hãng/model, serial; sim thì nhà mạng + số thuê bao
+const asSub = (x) => x.type === 'SI' || x.phoneNo ? [x.carrier, showPhone(x.phoneNo), x.plan ? 'gói ' + x.plan : ''].filter(Boolean).join(' · ') || [x.brand, x.model].filter(Boolean).join(' ')
+  : [[x.brand, x.model].filter(Boolean).join(' '), x.serial ? 'SN ' + x.serial : ''].filter(Boolean).join(' · ');
 const AS_TONE = { cho_xac_nhan: 'mid', dang_dung: 'ok', trong_kho: '', dang_sua: 'mid', hong: 'bad', mat: 'bad', thanh_ly: 'off' };
 const daysTo = (d) => (d ? Math.round((Date.parse(d) - Date.parse(AS.today)) / 86400000) : null);
 const asStatusTag = (s) => `<span class="st ${AS_TONE[s] || ''}">${esc(AS.statuses[s] || s)}</span>`;
@@ -2152,7 +2156,7 @@ function renderMine() {
     return `<div class="as-mine card" data-id="${esc(h.id)}">
       <h2>${head}</h2>
       <p class="muted">Số ${esc(h.id)} · ngày ${viDay(h.day)} · người lập: <b>${esc(h.by.name)}</b> · <a href="/api/assets/bb?id=${encodeURIComponent(h.id)}" target="_blank">xem bản in</a></p>
-      <div class="tblwrap"><table class="tbl"><tr><th>Mã</th><th>Thiết bị</th><th>Serial / IMEI</th></tr>${h.items.map((x) => `<tr><td class="code">${esc(x.id)}</td><td>${esc(x.name)}${x.brand || x.model ? `<small>${esc([x.brand, x.model].filter(Boolean).join(' '))}</small>` : ''}</td><td>${esc(x.serial || '')}${x.imei ? ' ' + esc(x.imei) : ''}</td></tr>`).join('')}</table></div>
+      <div class="tblwrap"><table class="tbl"><tr><th>Mã</th><th>Thiết bị</th><th>Serial / IMEI / số thuê bao</th></tr>${h.items.map((x) => `<tr><td class="code">${esc(x.id)}</td><td>${esc(x.name)}${x.brand || x.model ? `<small>${esc([x.brand, x.model].filter(Boolean).join(' '))}</small>` : ''}${x.kem ? `<small>Kèm theo: ${esc(x.kem)}</small>` : ''}</td><td>${esc(x.serial || '')}${x.imei ? ' ' + esc(x.imei) : ''}${x.phoneNo ? ' ' + esc(showPhone(x.phoneNo)) + (x.carrier ? ' · ' + esc(x.carrier) : '') : ''}</td></tr>`).join('')}</table></div>
       <p>Tình trạng ghi trên biên bản: <b>${esc(h.condition || (giao ? 'Hoạt động bình thường' : '(không ghi)'))}</b>${!giao && !tr ? ` · sau khi trả máy là <b>${esc(AS.statuses[h.after] || '')}</b>` : ''}${h.note ? `<br>Ghi chú: ${esc(h.note)}` : ''}</p>
       ${tr ? `<p class="muted">${giao ? `${esc(tr.from.name)} cũng xác nhận đã bàn giao thì máy mới chuyển sang anh/chị.` : `${esc(tr.to.name)} cũng xác nhận đã nhận thì máy mới chuyển. Tới lúc đó máy vẫn tính ở chỗ anh/chị.`}</p>` : ''}
       ${giao ? `<div class="as-pledge"><div class="as-pledge-text">${esc(pl.text).replace(/\n/g, '<br>')}</div><label class="as-agree"><input type="checkbox" data-agree> Tôi đã đọc và đồng ý lời cam kết trên</label></div>` : `<p class="as-promise">Bấm xác nhận nghĩa là anh/chị đã ${tr ? 'bàn giao' : 'trả'} đủ các máy trên và đồng ý với tình trạng ghi trong biên bản.</p>`}
@@ -2198,15 +2202,15 @@ function asFiltered() {
   return AS.items.filter((x) => (!t || x.type === t)
     && (!s || (s === 'pending' ? !!x.pending : s === '!thanh_ly' ? x.status !== 'thanh_ly' : s === 'bh30' ? x.status !== 'thanh_ly' && x.warrantyUntil && daysTo(x.warrantyUntil) <= 30 : s === 'hong' ? ['hong', 'dang_sua', 'mat'].includes(x.status) : x.status === s))
     && (!d || x.dept === d)
-    && (!q || q.split(/\s+/).every((w) => looseJs([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.holderName, x.holder, x.dept, x.location, AS.types[x.type]].join(' ')).includes(w))));
+    && (!q || q.split(/\s+/).every((w) => looseJs([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.phoneNo, (x.phoneNo || '').replace(/^0/, ''), x.carrier, x.holderName, x.holder, x.dept, x.location, AS.types[x.type]].join(' ')).includes(w))));
 }
 function renderAssets() {
   const c = AS.caps, list = asFiltered();
   const sel = c.edit;
   $('#as-tbl').innerHTML = !list.length ? '' : `<tr>${sel ? '<th><input type="checkbox" id="as-all" title="Chọn tất cả đang hiện"></th>' : ''}<th>Mã</th><th>Thiết bị</th><th>Người giữ</th><th class="mh">Bộ phận · vị trí</th><th>Tình trạng</th><th class="mh">Bảo hành đến</th>${c.money ? '<th class="n mh">Giá mua</th>' : ''}</tr>` +
     list.map((x) => `<tr data-id="${esc(x.id)}"${asSel.has(x.id) ? ' class="sel"' : ''}>${sel ? `<td><input type="checkbox" class="as-sel"${asSel.has(x.id) ? ' checked' : ''}></td>` : ''}<td class="code">${esc(x.id)}</td>` +
-      `<td><span class="ic">${AS_ICON[x.type] || ''}</span>${esc(x.name)}${x.brand || x.model || x.serial ? `<small>${esc([x.brand, x.model].filter(Boolean).join(' '))}${x.serial ? ` · SN ${esc(x.serial)}` : ''}</small>` : ''}</td>` +
-      `<td>${x.holder ? esc(x.holderName) + (x.holderLocked ? ' <span class="tag off">TK đã khóa</span>' : '') : '<span class="muted">—</span>'}</td>` +
+      `<td><span class="ic">${AS_ICON[x.type] || ''}</span>${esc(x.name)}${asSub(x) ? `<small>${esc(asSub(x))}</small>` : ''}</td>` +
+      `<td>${x.holder ? esc(x.holderName) + (x.holderLocked ? ' <span class="tag off">TK đã khóa</span>' : '') + (x.noBb ? '<span class="as-nobb" title="Máy ghi người này giữ nhưng chưa có biên bản bàn giao. Bấm Bàn giao… để lập biên bản và cam kết.">chưa có biên bản</span>' : '') : '<span class="muted">—</span>'}</td>` +
       `<td class="mh">${esc(x.dept || '')}${x.location ? `<small>${esc(x.location)}</small>` : ''}</td><td>${asStatusTag(x.status)}${x.pendingTo ? `<small>đang chuyển sang ${esc(x.pendingTo.name)}</small>` : x.pending && x.status !== 'cho_xac_nhan' ? '<small>chờ xác nhận trả</small>' : ''}</td><td class="mh">${asWarranty(x)}</td>${c.money ? `<td class="n mh">${x.price ? (+x.price).toLocaleString('vi-VN') : ''}</td>` : ''}</tr>`).join('');
   const em = $('#as-empty');
   em.hidden = !!list.length;
@@ -2231,15 +2235,32 @@ $('#as-selbar').addEventListener('click', (e) => {
   const ids = [...asSel];
   if (b.dataset.bulk === 'bo') { asSel.clear(); return renderAssets(); }
   if (b.dataset.bulk === 'tem') return window.open('/api/assets/labels?ids=' + encodeURIComponent(ids.join(',')), '_blank');
+  if (b.dataset.bulk === 'giao') return openBg(ids);
   openHo(b.dataset.bulk, ids);
 });
 $('#as-labels').onclick = () => window.open('/api/assets/labels' + (asSel.size ? '?ids=' + encodeURIComponent([...asSel].join(',')) : ''), '_blank');
 
 // Chi tiết / thêm / sửa một máy
 let faItem = null;
-const FA_KEYS = ['type', 'name', 'brand', 'model', 'serial', 'spec', 'buyDate', 'warrantyUntil', 'price', 'supplier', 'invoiceNo', 'location', 'dept', 'status', 'imei', 'sim', 'note'];
-function faPhone() { const t = $('#f-asset').elements.type.value; $$('.fa-phone').forEach((l) => (l.hidden = !['DT', 'MB'].includes(t) && !l.querySelector('input').value)); }
-$('#f-asset').elements.type.onchange = faPhone;
+const FA_KEYS = ['type', 'name', 'brand', 'model', 'serial', 'spec', 'buyDate', 'warrantyUntil', 'price', 'supplier', 'invoiceNo', 'location', 'dept', 'status', 'imei', 'sim', 'phoneNo', 'carrier', 'plan', 'simOwner', 'note'];
+const CARRIER_RE = [['Viettel', /viettel/i], ['Vinaphone', /vina|vnpt/i], ['MobiFone', /mobi/i], ['Vietnamobile', /vietnamobile/i], ['Gmobile', /gmobile|beeline/i], ['iTel', /\bitel\b/i], ['Wintel', /wintel/i], ['Local', /\blocal\b/i]];
+const guessCarrier = (t) => (CARRIER_RE.find(([, r]) => r.test(t || '')) || [''])[0];
+const guessPhone = (t) => { const m = /(?:\+?84|0)[\s.]?\d{2,3}[\s.]?\d{3}[\s.]?\d{3,4}/.exec(t || ''); return m ? m[0].replace(/[\s.]/g, '').replace(/^\+?84/, '0') : ''; };
+function faPhone() {
+  const t = $('#f-asset').elements.type.value;
+  $$('.fa-phone').forEach((l) => (l.hidden = !['DT', 'MB'].includes(t) && !l.querySelector('input').value));
+  $$('.fa-sim').forEach((l) => (l.hidden = t !== 'SI' && !l.querySelector('input').value));
+}
+// Đổi sang loại Sim số (vd sim nhập trước đây ở loại Khác): lấy sẵn nhà mạng, số thuê bao từ hãng/model/tên nếu ô còn trống
+$('#f-asset').elements.type.onchange = () => {
+  const el = $('#f-asset').elements;
+  if (el.type.value === 'SI') {
+    const src = [el.brand.value, el.model.value, el.name.value, el.sim.value].join(' ');
+    if (!el.carrier.value) el.carrier.value = guessCarrier(src);
+    if (!el.phoneNo.value) el.phoneNo.value = guessPhone(src);
+  }
+  faPhone();
+};
 $('#f-asset').elements.holder.onchange = (e) => { const s = $('#f-asset').elements.status; if (e.target.value && ['trong_kho', 'thanh_ly'].includes(s.value)) s.value = 'dang_dung'; };
 async function openAsset(id) {
   if (!AS) await loadAssets();
@@ -2271,11 +2292,11 @@ async function openAsset(id) {
   $('#fa-grid').hidden = !c.edit; // người chỉ xem: hiện bảng tóm tắt gọn thay cho ô nhập
   $('#fa-holder').innerHTML = isNew ? '' : `<p>${x.holder ? `Đang ở chỗ <b>${esc(x.holderName)}</b>${x.holderLocked ? ' <span class="tag off">TK đã khóa — cần thu hồi</span>' : ''}${x.holderSince ? ` từ ${new Date(x.holderSince).toLocaleDateString('vi-VN')}` : ''}` : 'Chưa giao cho ai'} · ${asStatusTag(x.status)}</p>`;
   if (!c.edit) {
-    const rows = [['Loại', AS.types[x.type]], ['Hãng · model', [x.brand, x.model].filter(Boolean).join(' ')], ['Số serial', x.serial], ['IMEI', x.imei], ['Số SIM', x.sim], ['Cấu hình', x.spec], ['Ngày mua', viDay(x.buyDate || '')], ['Bảo hành đến', x.warrantyUntil ? viDay(x.warrantyUntil) + (daysTo(x.warrantyUntil) < 0 ? ' (đã hết)' : '') : ''], ['Giá mua', x.price ? (+x.price).toLocaleString('vi-VN') + 'đ' : ''], ['Nhà cung cấp', x.supplier], ['Bộ phận', x.dept], ['Vị trí', x.location], ['Ghi chú', x.note]].filter(([, v]) => v);
+    const rows = [['Loại', AS.types[x.type]], ['Hãng · model', [x.brand, x.model].filter(Boolean).join(' ')], ['Số serial', x.serial], ['IMEI', x.imei], ['Số SIM', x.sim], ['Số thuê bao', showPhone(x.phoneNo)], ['Nhà mạng', x.carrier], ['Gói cước', x.plan], ['Đứng tên thuê bao', x.simOwner], ['Cấu hình', x.spec], ['Ngày mua', viDay(x.buyDate || '')], ['Bảo hành đến', x.warrantyUntil ? viDay(x.warrantyUntil) + (daysTo(x.warrantyUntil) < 0 ? ' (đã hết)' : '') : ''], ['Giá mua', x.price ? (+x.price).toLocaleString('vi-VN') + 'đ' : ''], ['Nhà cung cấp', x.supplier], ['Bộ phận', x.dept], ['Vị trí', x.location], ['Ghi chú', x.note]].filter(([, v]) => v);
     $('#fa-holder').innerHTML += `<dl class="as-dl">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="muted">Máy hỏng, thất lạc hoặc cần đổi thì báo người quản lý tài sản.</p>`;
   }
   $('#fa-save').hidden = !c.edit;
-  $('#fa-give').hidden = isNew || !c.edit || !!x.holder || x.status === 'thanh_ly' || !!x.pending;
+  $('#fa-give').hidden = isNew || !c.edit || (!!x.holder && !x.noBb) || x.status === 'thanh_ly' || !!x.pending;
   $('#fa-take').hidden = isNew || !c.edit || !x.holder || !!x.pending;
   $('#fa-move').hidden = $('#fa-take').hidden;
   $('#fa-req-row').hidden = isNew || c.edit || x.holder !== AS.me || !!x.pending || x.status === 'thanh_ly';
@@ -2312,7 +2333,7 @@ $('#f-asset').addEventListener('submit', async (e) => {
   } catch (err) { $('#fa-err').textContent = err.message; }
   $('#fa-save').disabled = false;
 });
-$('#fa-give').onclick = () => { $('#dlg-asset').close(); openHo('giao', [faItem.id]); };
+$('#fa-give').onclick = () => { $('#dlg-asset').close(); openBg([faItem.id]); };
 $('#fa-take').onclick = () => { $('#dlg-asset').close(); openHo('thu', [faItem.id]); };
 $('#fa-move').onclick = () => { $('#dlg-asset').close(); openHo('chuyen', [faItem.id]); };
 $('#fa-req').onclick = () => { $('#dlg-asset').close(); openReq([faItem.id]); };
@@ -2386,6 +2407,150 @@ $('#f-ho').addEventListener('submit', async (e) => {
     asSel.clear();
     loadAssets();
   } catch (err) { $('#ho-err').textContent = err.message; $('#ho-ok').disabled = false; }
+});
+
+// ---------- Bàn giao nhiều tài sản cho một người: một biên bản chung (0.38.0) ----------
+// Chọn người nhận, tích tài sản chưa giao, máy người đó đang giữ mà chưa có biên bản, và/hoặc thêm tài sản mới ngay tại đây.
+let bgUser = null, bgSel = new Set(), bgKem = {}, bgNewSeq = 0;
+const bgFree = () => AS.items.filter((x) => !x.holder && !x.pending && x.status !== 'thanh_ly');
+const bgHeld = () => (bgUser ? AS.items.filter((x) => x.holder === bgUser.u && x.noBb) : []);
+function bgFindUser(v) {
+  v = String(v || '').trim(); if (!v) return null;
+  const m = /\(([a-z0-9._-]+)\)\s*$/i.exec(v);
+  const cand = (AS.users || []).filter((u) => (m && u.u === m[1].toLowerCase()) || u.u === v.toLowerCase() || looseJs(u.name) === looseJs(v));
+  return cand.length === 1 ? cand[0] : null;
+}
+const bgUserLabel = (u) => `${u.name}${u.dept ? ' · ' + u.dept : ''} (${u.u})`;
+function openBg(ids = []) {
+  if (!AS?.caps?.edit) return;
+  const items = ids.map((id) => AS.items.find((x) => x.id === id)).filter(Boolean);
+  const pend = items.filter((x) => x.pending);
+  if (pend.length) return toast(`${pend.map((x) => x.id).join(', ')} đang chờ xác nhận biên bản — chờ xác nhận xong hoặc hủy biên bản đó`);
+  const gone = items.filter((x) => x.status === 'thanh_ly');
+  if (gone.length) return toast(`${gone.map((x) => x.id).join(', ')} đã thanh lý — bỏ chọn`);
+  const held = items.filter((x) => x.holder);
+  const holders = [...new Set(held.map((x) => x.holder))];
+  if (holders.length > 1 || held.some((x) => !x.noBb)) return toast(`${held.filter((x) => holders.length > 1 || !x.noBb).map((x) => x.id).join(', ')} đang ở chỗ người khác — bỏ chọn, hoặc dùng Thu hồi / Chuyển máy`);
+  const f = $('#f-bg'), el = f.elements;
+  f.reset(); $('#bg-err').textContent = ''; $('#bg-ok').hidden = false; $('#bg-ok').disabled = false;
+  bgSel = new Set(items.map((x) => x.id)); bgKem = {}; $('#bg-new').innerHTML = ''; bgNewSeq = 0;
+  bgUser = holders.length ? (AS.users || []).find((u) => u.u === holders[0]) || null : null;
+  $('#bg-users').innerHTML = (AS.users || []).map((u) => `<option value="${esc(bgUserLabel(u))}"></option>`).join('');
+  el.userq.value = bgUser ? bgUserLabel(bgUser) : '';
+  el.day.value = AS.today;
+  $('#bg-free').dataset.empty = 'Không có tài sản nào đang chưa giao. Thêm tài sản mới ở ô bên dưới.';
+  bgRender();
+  $('#dlg-bg').showModal();
+  if (!bgUser) el.userq.focus();
+}
+function bgItem(x) {
+  const on = bgSel.has(x.id);
+  return `<label class="bg-it${on ? ' on' : ''}"><input type="checkbox" value="${esc(x.id)}"${on ? ' checked' : ''}><span class="ic">${AS_ICON[x.type] || ''}</span><span class="code">${esc(x.id)}</span><span class="nm">${esc(x.name)}${asSub(x) ? `<small>${esc(asSub(x))}</small>` : ''}</span>${x.status !== 'trong_kho' && x.status !== 'dang_dung' ? asStatusTag(x.status) : ''}</label>`;
+}
+function bgRender() {
+  const q = looseJs($('#bg-q').value.trim());
+  const match = (x) => !q || q.split(/\s+/).every((w) => looseJs([x.id, x.name, x.brand, x.model, x.serial, x.imei, x.phoneNo, (x.phoneNo || '').replace(/^0/, ''), x.carrier, AS.types[x.type]].join(' ')).includes(w));
+  // Bỏ chọn máy không còn hợp lệ (đổi người nhận thì máy người cũ đang giữ rơi khỏi danh sách)
+  const ok = new Set([...bgFree(), ...bgHeld()].map((x) => x.id));
+  for (const id of [...bgSel]) if (!ok.has(id)) bgSel.delete(id);
+  const free = bgFree();
+  // Máy đã tích luôn hiện, kể cả khi ô tìm không khớp
+  $('#bg-free').innerHTML = free.filter((x) => bgSel.has(x.id) || match(x)).map(bgItem).join('');
+  if (q && !free.some(match)) $('#bg-free').innerHTML += `<p class="muted" style="margin:6px 10px">Không thấy “${esc($('#bg-q').value.trim())}” trong tài sản chưa giao.</p>`;
+  const held = bgHeld();
+  $('#bg-held-wrap').hidden = !held.length;
+  $('#bg-held-title').textContent = bgUser ? `${bgUser.name} đang giữ nhưng chưa có biên bản` : '';
+  $('#bg-held').innerHTML = held.map(bgItem).join('');
+  bgSum();
+}
+function bgNewRows() {
+  return $$('#bg-new .bg-new-row').map((r) => {
+    const g = (n) => r.querySelector(`[name=${n}]`).value.trim();
+    const type = g('ntype'), a = g('na'), b = g('nb');
+    const o = { type, name: g('nname'), kem: g('nkem') };
+    if (type === 'SI') { o.carrier = a; o.phoneNo = b; if (!o.name) o.name = ['Sim', a, showPhone(b)].filter(Boolean).join(' '); }
+    else { o.brand = a; if (['DT', 'MB'].includes(type)) o.imei = b; else o.serial = b; }
+    o.empty = !g('nname') && !a && !b;
+    return o;
+  });
+}
+function bgSum() {
+  const sel = [...bgSel].map((id) => AS.items.find((x) => x.id === id)).filter(Boolean);
+  const nw = bgNewRows().filter((r) => !r.empty);
+  const n = sel.length + nw.length;
+  $('#bg-count').textContent = n ? `Sẽ giao ${n} tài sản${bgUser ? ' cho ' + bgUser.name : ''} trong một biên bản` : 'Chưa chọn tài sản nào';
+  $('#bg-sum').innerHTML = sel.map((x) => `<div class="bg-sum-row" data-id="${esc(x.id)}"><span>${AS_ICON[x.type] || ''}</span><span><b>${esc(x.id)}</b> ${esc(x.name)}${asSub(x) ? `<small>${esc(asSub(x))}</small>` : ''}</span><input data-kem maxlength="200" placeholder="Kèm theo / ghi riêng (vd có sạc, ốp lưng)" value="${esc(bgKem[x.id] || '')}"><button class="icon-btn" type="button" data-unsel title="Bỏ khỏi biên bản" aria-label="Bỏ khỏi biên bản">✕</button></div>`).join('')
+    + nw.map((r) => `<div class="bg-sum-row"><span>${AS_ICON[r.type] || ''}</span><span><b>Mới</b> ${esc(r.name || '(chưa có tên)')}<small>${esc(AS.types[r.type] || '')} · cấp mã khi lập biên bản</small></span><span class="muted">${esc(r.kem || '')}</span><span></span></div>`).join('');
+  $('#bg-ok').textContent = n ? `Lập 1 biên bản cho ${n} tài sản` : 'Lập biên bản';
+}
+function bgAddRow(type = 'DT') {
+  const i = ++bgNewSeq;
+  const opts = Object.entries(AS.types).map(([k, v]) => `<option value="${k}"${k === type ? ' selected' : ''}>${esc(v)}</option>`).join('');
+  $('#bg-new').insertAdjacentHTML('beforeend', `<div class="bg-new-row" data-n="${i}"><select name="ntype" aria-label="Loại">${opts}</select><input name="nname" maxlength="120" aria-label="Tên tài sản"><input name="na" maxlength="80"><input name="nb" maxlength="80"><input name="nkem" maxlength="200" aria-label="Kèm theo" placeholder="Kèm theo"><button class="icon-btn" type="button" data-delnew title="Xóa dòng" aria-label="Xóa dòng">✕</button></div>`);
+  bgRowLabels($('#bg-new').lastElementChild);
+  $('#bg-new').lastElementChild.querySelector('[name=nname]').focus();
+  bgSum();
+}
+function bgRowLabels(r) {
+  const t = r.querySelector('[name=ntype]').value, a = r.querySelector('[name=na]'), b = r.querySelector('[name=nb]'), nm = r.querySelector('[name=nname]');
+  nm.placeholder = t === 'SI' ? 'Tên (để trống = Sim + nhà mạng + số)' : t === 'DT' ? 'vd Điện thoại Samsung A15' : t === 'LT' ? 'vd Laptop Dell Latitude 5420' : 'Tên tài sản';
+  a.placeholder = t === 'SI' ? 'Nhà mạng' : 'Hãng';
+  a.setAttribute('aria-label', a.placeholder);
+  if (t === 'SI') a.setAttribute('list', 'carriers'); else a.removeAttribute('list');
+  b.placeholder = t === 'SI' ? 'Số thuê bao' : ['DT', 'MB'].includes(t) ? 'IMEI' : 'Số serial';
+  b.setAttribute('aria-label', b.placeholder);
+  b.inputMode = t === 'SI' ? 'tel' : 'text';
+}
+// Nút trên đầu trang: mang theo các máy đã tích ở bảng mà còn giao được (chưa giao ai, hoặc đang giữ mà chưa có biên bản)
+$('#as-bg-btn').onclick = () => {
+  const pick = [...asSel].map((id) => AS.items.find((x) => x.id === id)).filter((x) => x && !x.pending && x.status !== 'thanh_ly' && (!x.holder || x.noBb));
+  const hs = new Set(pick.filter((x) => x.holder).map((x) => x.holder));
+  openBg(pick.filter((x) => !x.holder || hs.size === 1).map((x) => x.id));
+};
+// Enter trong ô tìm / ô nhập không tự lập biên bản
+$('#f-bg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault(); });
+$('#bg-addnew').onclick = () => bgAddRow();
+$('#bg-q').addEventListener('input', bgRender);
+$('#f-bg').elements.userq.addEventListener('input', (e) => {
+  const u = bgFindUser(e.target.value);
+  if ((u?.u || null) === (bgUser?.u || null)) return;
+  bgUser = u; bgRender();
+});
+for (const id of ['#bg-free', '#bg-held']) $(id).addEventListener('change', (e) => {
+  const cb = e.target.closest('input[type=checkbox]'); if (!cb) return;
+  cb.checked ? bgSel.add(cb.value) : bgSel.delete(cb.value);
+  cb.closest('.bg-it').classList.toggle('on', cb.checked);
+  bgSum();
+});
+$('#bg-sum').addEventListener('input', (e) => { const r = e.target.closest('[data-id]'); if (r && e.target.matches('[data-kem]')) bgKem[r.dataset.id] = e.target.value; });
+$('#bg-sum').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-unsel]'); if (!b) return;
+  bgSel.delete(b.closest('[data-id]').dataset.id); bgRender();
+});
+$('#bg-new').addEventListener('change', (e) => { if (e.target.name === 'ntype') bgRowLabels(e.target.closest('.bg-new-row')); bgSum(); });
+$('#bg-new').addEventListener('input', () => bgSum());
+$('#bg-new').addEventListener('click', (e) => { const b = e.target.closest('[data-delnew]'); if (b) { b.closest('.bg-new-row').remove(); bgSum(); } });
+$('#f-bg').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'ok') return;
+  e.preventDefault();
+  const el = e.target.elements;
+  const err = (t) => { $('#bg-err').textContent = t; };
+  const user = bgFindUser(el.userq.value);
+  if (!user) return err(el.userq.value.trim() ? 'Có nhiều người trùng tên hoặc không thấy người này — chọn trong danh sách gợi ý' : 'Chọn người nhận');
+  const nw = bgNewRows().filter((r) => !r.empty).map(({ empty, ...r }) => r);
+  const noName = nw.findIndex((r) => !r.name);
+  if (noName >= 0) return err(`Tài sản mới dòng ${noName + 1} chưa có tên`);
+  if (!bgSel.size && !nw.length) return err('Chọn ít nhất một tài sản, hoặc thêm tài sản mới');
+  const ids = [...bgSel];
+  const notes = {}; for (const id of ids) if ((bgKem[id] || '').trim()) notes[id] = bgKem[id].trim();
+  $('#bg-ok').disabled = true; err('');
+  try {
+    const r = await api('/api/assets/handover', { body: { kind: 'giao', ids, newItems: nw, notes, user: user.u, day: el.day.value, condition: el.condition.value, note: el.note.value } });
+    $('#bg-ok').hidden = true;
+    $('#bg-err').innerHTML = `<span class="ok-line">✓ Đã lập biên bản <b>${esc(r.record.id)}</b> gồm ${r.record.n} tài sản cho ${esc(r.record.user.name)}. Chờ ${esc(r.record.user.name)} đăng nhập AI nội bộ, đọc lời cam kết và bấm xác nhận một lần thì mới có hiệu lực. <a class="dl" href="/api/assets/bb?id=${encodeURIComponent(r.record.id)}" target="_blank">🖨 Mở biên bản để in, ký</a></span>`;
+    asSel.clear();
+    loadAssets();
+  } catch (x) { err(x.message); $('#bg-ok').disabled = false; }
 });
 
 // Đề nghị chuyển máy: quản trị thấy đề nghị chờ duyệt; nhân viên thấy đề nghị của mình

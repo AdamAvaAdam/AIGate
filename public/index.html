@@ -225,6 +225,7 @@
       <h1 id="as-title">Tài sản công ty</h1>
       <div class="row as-acts" id="as-acts" hidden>
         <button class="btn primary" type="button" id="as-new">＋ Thêm thiết bị</button>
+        <button class="btn" type="button" id="as-bg-btn">📦 Bàn giao…</button>
         <button class="btn" type="button" id="as-import">Nhập từ Excel</button>
         <button class="btn" type="button" id="as-labels">In tem QR</button>
         <a class="btn" id="as-export" href="/api/assets/export" download hidden>Xuất Excel</a>
@@ -253,7 +254,7 @@
         </div>
         <div class="as-selbar" id="as-selbar" hidden>
           <b id="as-selcount"></b>
-          <button class="btn primary" type="button" data-bulk="giao">Cấp phát…</button>
+          <button class="btn primary" type="button" data-bulk="giao">Bàn giao…</button>
           <button class="btn" type="button" data-bulk="thu">Thu hồi…</button>
           <button class="btn" type="button" data-bulk="chuyen">Chuyển máy…</button>
           <button class="btn" type="button" data-bulk="tem">In tem</button>
@@ -803,14 +804,18 @@
       <label>Tình trạng<select name="status"></select></label>
       <label class="fa-phone">IMEI<input name="imei" maxlength="80"></label>
       <label class="fa-phone">Số SIM<input name="sim" maxlength="80"></label>
+      <label class="fa-sim">Số thuê bao<input name="phoneNo" maxlength="20" inputmode="tel" placeholder="vd 0869587793"></label>
+      <label class="fa-sim">Nhà mạng<input name="carrier" maxlength="40" list="carriers" placeholder="Viettel, Vinaphone, MobiFone…"></label>
+      <label class="fa-sim">Gói cước<input name="plan" maxlength="120" placeholder="vd ST90, gói công ty 150k"></label>
+      <label class="fa-sim">Đứng tên thuê bao<input name="simOwner" maxlength="120" placeholder="Công ty hoặc tên người đứng tên"></label>
       <label class="full">Ghi chú<input name="note" maxlength="500"></label>
-      <label id="fa-newholder" class="full">Đang ở chỗ ai (chỉ ghi nhận máy đã giao từ trước; giao mới thì dùng nút Cấp phát để có biên bản)<select name="holder"></select></label>
+      <label id="fa-newholder" class="full">Đang ở chỗ ai (chỉ ghi nhận máy đã giao từ trước; giao mới thì dùng nút Bàn giao để có biên bản)<select name="holder"></select></label>
       <label id="fa-newid" class="full">Mã tài sản (để trống = máy tự cấp, vd VT-LT-0001)<input name="id" maxlength="24" autocapitalize="characters"></label>
     </div>
     <p class="err" id="fa-err"></p>
     <div class="row as-dlg-acts" id="fa-acts">
       <button class="btn primary" type="submit" value="save" id="fa-save">Lưu</button>
-      <button class="btn" type="button" id="fa-give">Cấp phát…</button>
+      <button class="btn" type="button" id="fa-give">Bàn giao…</button>
       <button class="btn" type="button" id="fa-take">Thu hồi…</button>
       <button class="btn" type="button" id="fa-move">Chuyển máy…</button>
       <button class="btn" type="button" id="fa-label">In tem</button>
@@ -833,6 +838,38 @@
     </div>
     <p class="err" id="ho-err"></p>
     <div class="row"><button class="btn primary" value="ok" id="ho-ok">Lập biên bản</button><span class="muted" id="ho-hint">Lập xong, nhân viên bấm xác nhận trên tài khoản của họ thì mới có hiệu lực.</span></div>
+  </form>
+</dialog>
+<datalist id="carriers"><option>Viettel</option><option>Vinaphone</option><option>MobiFone</option><option>Vietnamobile</option><option>Gmobile</option><option>iTel</option><option>Wintel</option><option>Local</option></datalist>
+<dialog id="dlg-bg" class="as-dlg bg-dlg">
+  <form id="f-bg" method="dialog" class="card">
+    <div class="as-dlg-head"><h2 id="bg-title">Bàn giao tài sản</h2><button class="icon-btn" type="button" data-close aria-label="Đóng">✕</button></div>
+    <p class="muted bg-lead">Giao một lần nhiều tài sản cho một người (điện thoại, sim, máy tính…). AIGate lập <b>một biên bản chung</b>, người nhận đọc lời cam kết và bấm xác nhận một lần cho tất cả.</p>
+    <label class="bg-who">Giao cho<input name="userq" list="bg-users" placeholder="Gõ tên hoặc tên đăng nhập…" autocomplete="off"><datalist id="bg-users"></datalist></label>
+    <div class="bg-sec">
+      <div class="bg-sec-head"><b>Tài sản chưa giao</b><input type="search" id="bg-q" placeholder="Tìm mã, tên, serial, số thuê bao…"></div>
+      <div id="bg-free" class="bg-list"></div>
+    </div>
+    <div class="bg-sec" id="bg-held-wrap" hidden>
+      <div class="bg-sec-head"><b id="bg-held-title">Đang giữ nhưng chưa có biên bản</b></div>
+      <p class="muted">Tích để đưa vào cùng biên bản. Người nhận xác nhận và đồng ý cam kết cho cả các máy này.</p>
+      <div id="bg-held" class="bg-list"></div>
+    </div>
+    <div class="bg-sec">
+      <div class="bg-sec-head"><b>Tài sản mới, chưa có trong sổ</b><button class="btn" type="button" id="bg-addnew">＋ Thêm dòng</button></div>
+      <div id="bg-new"></div>
+    </div>
+    <div class="bg-sec bg-sum-wrap">
+      <div class="bg-sec-head"><b id="bg-count">Chưa chọn tài sản nào</b></div>
+      <div id="bg-sum"></div>
+    </div>
+    <div class="grid">
+      <label>Ngày<input name="day" type="date" required></label>
+      <label>Tình trạng chung lúc giao<input name="condition" maxlength="200" placeholder="vd: Hoạt động bình thường"></label>
+      <label class="full">Ghi chú trên biên bản<input name="note" maxlength="500"></label>
+    </div>
+    <p class="err" id="bg-err"></p>
+    <div class="row"><button class="btn primary" value="ok" id="bg-ok">Lập biên bản</button><span class="muted">Lập xong, người nhận bấm xác nhận trên tài khoản của họ thì mới có hiệu lực.</span></div>
   </form>
 </dialog>
 <dialog id="dlg-req" class="as-dlg">

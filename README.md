@@ -34,7 +34,7 @@ Kiểm thử: `node test/images.mjs`.
 Mục **Tài sản** ở thanh bên: sổ máy tính, laptop, máy in, điện thoại… của công ty.
 - **Hai bên xác nhận (0.10.1):** biên bản cấp phát / thu hồi chỉ có hiệu lực khi nhân viên bấm xác nhận trên tài khoản của họ (giao: "đã nhận đủ và chịu trách nhiệm"; thu: "đã trả đủ, tình trạng đúng"). Chưa xác nhận: máy "Chờ xác nhận", không lập biên bản khác được. Nhân viên bấm "Không đúng" kèm lý do → biên bản không hiệu lực, máy về như trước, quản trị được báo. Quản trị hủy được biên bản lập nhầm. Người đã khóa TK thì thu hồi có hiệu lực ngay. Biên bản in ghi giờ xác nhận điện tử của hai bên, vẫn ký giấy.
 - Quản trị: thêm từng máy hoặc **Nhập từ Excel** (tải file mẫu, xem trước rồi mới nhập; một dòng lỗi thì không nhập dòng nào), **Cấp phát / Thu hồi** → tự lập biên bản (số BG-/TH-năm-số) để in ký, **In tem QR** (A4, 3×8 tem), **Xuất Excel**.
-- Mỗi máy có mã `VT-<loại>-0001` (LT laptop, PC máy tính bàn, MH màn hình, MI máy in, DT điện thoại, MB máy tính bảng, TB thiết bị mạng, KH khác). Quét tem bằng điện thoại → đăng nhập → mở thẳng máy đó.
+- Mỗi máy có mã `VT-<loại>-0001` (LT laptop, PC máy tính bàn, MH màn hình, MI máy in, DT điện thoại, MB máy tính bảng, TB thiết bị mạng, SI sim số, KH khác). Quét tem bằng điện thoại → đăng nhập → mở thẳng máy đó.
 - Quyền (Quản trị → Tài khoản → cột "Quyền tài sản"): nhân viên xem máy mình giữ; trưởng bộ phận xem máy của bộ phận; kế toán xem tất cả kèm giá mua. Người khác quét tem chỉ thấy tên máy, ai đang giữ.
 - Khóa tài khoản người nghỉ việc mà còn giữ máy → báo ngay và hiện dải "Cần thu hồi" ở mục Tài sản.
 - AI trả lời "máy em đang giữ còn bảo hành không" bằng công cụ `tra_tai_san` (chỉ đọc, theo đúng quyền, không lộ giá).
@@ -108,6 +108,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Quản trị (quản trị và quản trị cao nhất): bật/tắt, giờ thu, ngưỡng %, tự hiện hay không, chỉ lấy mã khớp, hãng, danh sách trang, **ai được xem** theo vai trò, **Thu ngay**, bảng kết quả từng trang (đọc được bao nhiêu mã, trang nào bị robots.txt chặn, lỗi gì).
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
+
+## Bàn giao nhiều tài sản một lần, loại Sim số (0.38.0)
+
+- **Bàn giao…** (nút trên đầu mục Tài sản, nút trên thanh chọn nhiều máy, nút trong từng máy): chọn người nhận, tích các tài sản chưa giao, và tài sản người đó đang giữ mà chưa có biên bản (vd nhập Excel kèm cột Người giữ). Tài sản chưa có trong sổ thì thêm ngay trong hộp (loại, tên, hãng/nhà mạng, serial/IMEI/số thuê bao), lập xong tự cấp mã. Mỗi tài sản ghi riêng được phần kèm theo (sạc, ốp lưng…). Tất cả vào **một biên bản BG** chung; người nhận đọc lời cam kết và bấm xác nhận một lần. Báo không đúng hoặc quản trị hủy: máy kho về kho, máy vốn ở chỗ người nhận vẫn ở chỗ họ, tài sản mới nằm lại trong sổ (Chưa giao).
+- Bảng tài sản ghi "chưa có biên bản" dưới tên người giữ để quản trị lập bù.
+- **Loại Sim số** (mã `VT-SI-0001`): số thuê bao (tự đưa về dạng 0xxxxxxxxx, không trùng giữa các tài sản), nhà mạng, gói cước, đứng tên thuê bao. Sim đã nhập ở loại Khác: mở ra, đổi Loại thành Sim số, AIGate lấy sẵn nhà mạng và số từ ô Hãng/Model (mã cũ giữ nguyên). Biên bản, tem QR, kiểm kê, Excel và AI tra tài sản đều có số thuê bao.
+- Kiểm thử: `node test/v038.mjs`; giao diện: `node test/ui-assets.mjs` (cần trình duyệt).
 
 ## Lịch mùa vụ theo tỉnh (0.37.0)
 Người được gán tỉnh (Quản trị → **Vùng & thời tiết**) thấy ô **Mùa vụ vùng phụ trách** ngay dưới ô thời tiết khi tỉnh sắp vào mùa thu hoạch (mặc định báo trước 21 ngày) hoặc đang trong mùa, kiểu "Sơn La đang mùa cà phê, đến hết tháng 1. Bà con đang có tiền, hợp để gọi đại lý." Bấm vào ô để xem lịch cả năm các tỉnh của mình. Chỉ so ngày với tháng, không gọi AI, không tốn tiền.
