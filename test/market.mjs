@@ -148,6 +148,24 @@ ${'<p>Chữ thêm cho đủ dài. </p>'.repeat(30)}</div></main></body></html>`;
   assert.deepEqual(b.fresh.map((x) => [x.model, x.drop, x.price]), [['VH-3699A3', 7990000, 7490000]]);
   assert.equal(b.newCount, 1);
   assert.throws(() => mk.saveConfig({ pages: 'ftp://x.vn/a' }), /không hợp lệ/);
+  // 0.40.0: bỏ qua siêu thị không cùng địa bàn; Điện Máy Xanh bật thì ghi rõ giá TP.HCM
+  {
+    const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-mk2-'));
+    const m2 = new Market(d2);
+    assert.deepEqual(m2.config().skipSites, ['dienmaycholon.com']); assert.equal(m2.config().dmx, 'off');
+    m2.saveConfig({ pages: 'https://dienmaycholon.com/tu-lanh-toshiba', dmx: 'hcm', skipSites: 'https://www.dienmaycholon.com/, abc' });
+    assert.deepEqual(m2.config().skipSites, ['dienmaycholon.com']);
+    const dmxList = '<html><body><main><a href="/may-giat/may-giat-toshiba-12-kg-aw-dk1300kv-mk"><h3>Toshiba Inverter 12 Kg AW-DK1300KV(MK)</h3></a><div>7.490.000đ</div><div>10.190.000đ -26%</div>' + '<p>Mô tả. </p>'.repeat(40) + '</main></body></html>';
+    const dmxDet = '<html><body><main><h1>Máy giặt Toshiba Inverter 12 kg AW-DK1300KV(MK)</h1><div>7.490.000đ</div><div>10.190.000đ -26%</div>' + '<p>Mô tả. </p>'.repeat(40) + '</main></body></html>';
+    const seen2 = [];
+    const f2 = async (u) => { seen2.push(u); if (u.endsWith('/robots.txt')) return { ok: true, text: 'User-agent: *\nAllow: /' }; if (u === 'https://www.dienmayxanh.com/may-giat-toshiba') return H(dmxList); if (u.includes('aw-dk1300kv-mk')) return H(dmxDet); return { ok: false, status: 404, error: '404' }; };
+    const d = await m2.run({ fetchPage: f2, ours: ourIndex(), now: () => t, wait: async (ms) => { t += ms; } });
+    assert.ok(!seen2.some((u) => u.includes('dienmaycholon')), 'Chợ Lớn bị bỏ qua, không tải');
+    assert.equal(d.pages.find((x) => x.url.includes('dienmaycholon')).skip, 'site');
+    const x = d.items.find((y) => y.model === 'AW-DK1300KV(MK)');
+    assert.equal(x.siteName, 'Điện Máy Xanh (giá TP.HCM)'); assert.equal(x.verified, true); assert.equal(x.price, 7490000);
+    fs.rmSync(d2, { recursive: true, force: true });
+  }
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

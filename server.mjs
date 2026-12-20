@@ -33,7 +33,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.39.0';
+const VERSION = '0.40.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -3429,7 +3429,7 @@ async function route(req, res) {
     if (p === '/api/admin/market' && m === 'GET') {
       const c = market.config(), d = market.latest();
       return send(res, 200, {
-        config: { on: c.on, hour: c.hour, deepPct: c.deepPct, viewRoles: ['owner', 'admin', ...rolesWith('market')], popup: c.popup !== false, onlyMine: !!c.onlyMine, brands: c.brands, pages: c.pages, gapSec: c.gapSec, maxPages: c.maxPages, lastDay: c.lastDay || null },
+        config: { on: c.on, hour: c.hour, deepPct: c.deepPct, dmx: c.dmx, skipSites: c.skipSites, viewRoles: ['owner', 'admin', ...rolesWith('market')], popup: c.popup !== false, onlyMine: !!c.onlyMine, brands: c.brands, pages: c.pages, gapSec: c.gapSec, maxPages: c.maxPages, lastDay: c.lastDay || null },
         roles: MARKET_ROLES.map((k) => ({ k, name: ROLES[k] })),
         running: !!market.running,
         last: d && { at: d.at, ms: d.ms, by: d.by, okPages: d.okPages, items: d.items.length, mine: d.items.filter((x) => x.ours).length, verified: d.items.filter((x) => x.verified && !x.siteOff).length, verifyMode: !!d.verifyMode, trust: d.trust || {}, fails: d.items.filter((x) => x.vfail || x.listPrice).slice(0, 40).map((x) => ({ site: x.siteName, model: x.model, link: x.link || '', vfail: x.vfail || '', listPrice: x.listPrice || null, price: x.price })), pages: d.pages.map((x) => ({ ...x, name: x.name || marketSiteName(marketSiteOf(x.url)) })) },

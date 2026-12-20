@@ -820,7 +820,7 @@ async function loadMarketAdmin() {
   try { r = await api('/api/admin/market'); } catch (e) { return toast(e.message); }
   const c = r.config, f = $('#f-mk');
   f.on.value = c.on ? '1' : '0'; f.hour.value = c.hour; f.deepPct.value = c.deepPct; f.popup.value = c.popup ? '1' : '0'; f.onlyMine.value = c.onlyMine ? '1' : '0';
-  f.brands.value = (c.brands || []).join(', '); f.pages.value = (c.pages || []).join('\n');
+  f.brands.value = (c.brands || []).join(', '); f.dmx.value = c.dmx || 'off'; f.skipSites.value = (c.skipSites || []).join(', '); f.pages.value = (c.pages || []).join('\n');
   const pick = new Set(c.viewRoles || []);
   $('#mk-roles').innerHTML = `<span>Vai trò được xem bảng tin: <b>${esc(r.roles.filter((x) => !['owner', 'admin'].includes(x.k) && pick.has(x.k)).map((x) => x.name).join(', ') || 'chưa có')}</b>, cộng bộ phận và người được tích riêng. Mục "Rẻ hơn giá mình" chỉ hiện cho người được xem bảng giá.</span> <button type="button" class="link" data-org-open>Đổi ở Bộ phận &amp; vai trò ›</button>`;
   const L = r.last;
@@ -838,7 +838,7 @@ $('#f-mk').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
-    await api('/api/admin/market', { body: { on: f.on.value === '1', hour: f.hour.value, deepPct: f.deepPct.value, popup: f.popup.value === '1', onlyMine: f.onlyMine.value === '1', brands: f.brands.value, pages: f.pages.value } });
+    await api('/api/admin/market', { body: { on: f.on.value === '1', hour: f.hour.value, deepPct: f.deepPct.value, popup: f.popup.value === '1', onlyMine: f.onlyMine.value === '1', brands: f.brands.value, pages: f.pages.value, dmx: f.dmx.value, skipSites: f.skipSites.value } });
     $('#mk-out').textContent = 'Đã lưu'; setTimeout(() => ($('#mk-out').textContent = ''), 2500);
     loadMarketAdmin(); loadMarket(false);
   } catch (err) { $('#mk-out').textContent = err.message; }

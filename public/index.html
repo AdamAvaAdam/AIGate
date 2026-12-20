@@ -537,6 +537,9 @@
           <div class="row"><label>Tự hiện khi mở app <select name="popup"><option value="1">Có, khi có bản thu mới</option><option value="0">Không, chỉ mở ở nút Giá đối thủ</option></select></label>
             <label>Lấy mã <select name="onlyMine"><option value="0">Cùng hãng mình bán + mã khớp</option><option value="1">Chỉ mã khớp với mã mình</option></select></label></div>
           <div class="row" id="mk-roles"></div>
+          <div class="row"><label>Điện Máy Xanh <select name="dmx"><option value="off">Tắt</option><option value="hcm">Bật, lấy giá mặc định trên web (TP.HCM), bảng tin ghi rõ</option></select></label></div>
+          <p class="muted">Điện Máy Xanh chỉ đổi tỉnh khi khai địa chỉ nhận hàng đến số nhà, nên máy chủ không lấy được giá theo từng tỉnh.</p>
+          <label>Bỏ qua các siêu thị (tên miền, cách nhau dấu phẩy)<input name="skipSites" placeholder="dienmaycholon.com"></label>
           <label>Hãng mình bán (cách nhau dấu phẩy)<input name="brands"></label>
           <label>Các trang thu giá (mỗi dòng một địa chỉ)<textarea name="pages" rows="7" style="font-family:var(--mono,monospace);font-size:12px"></textarea></label>
           <div class="row"><button class="btn primary">Lưu</button><button class="btn" type="button" id="mk-run">Thu ngay</button><button class="btn" type="button" id="mk-open">Xem bảng tin</button><span class="muted" id="mk-out"></span></div>
