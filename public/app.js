@@ -1279,7 +1279,7 @@ $('#btn-admin').onclick = () => {
   const ok = TABS_FOR[me.role] || [];
   $$('.tabs button').forEach((b) => (b.hidden = !ok.includes(b.dataset.tab)));
   $$('.owner-only').forEach((el) => (el.hidden = !isOwnerMe()));
-  admGroups();
+  admGroups(); ADM.classList.remove('adm-compact'); admPad();
   // 0.42.0: mở lại đúng mục lần trước (nếu tài khoản này còn được xem mục đó)
   const saved = admLoad().tab;
   const cur = $$('.tabs button').find((b) => !b.hidden && b.dataset.tab === saved) || $$('.tabs button').find((b) => !b.hidden && b.classList.contains('on')) || $$('.tabs button').find((b) => !b.hidden);
@@ -1359,7 +1359,7 @@ const admSubs = (g) => $$('#ad-tabs button').filter((b) => b.dataset.grp === g &
 function admGroups() {
   const cur = $('#ad-tabs button.on');
   const g = cur && !cur.hidden ? cur.dataset.grp : '';
-  $$('#ad-groups button').forEach((gb) => {
+  $$('#ad-groups button[data-grp]').forEach((gb) => {
     const n = admSubs(gb.dataset.grp).length;
     gb.hidden = !n;
     const on = gb.dataset.grp === g;
@@ -1371,13 +1371,24 @@ function admGroups() {
 }
 // Số chờ duyệt của Kiến thức / Hàng tồn hiện cả trên nút nhóm, để nhóm đang đóng vẫn thấy có việc
 function admGroupBadges() {
-  $$('#ad-groups button').forEach((gb) => {
+  $$('#ad-groups button[data-grp]').forEach((gb) => {
     const sum = admSubs(gb.dataset.grp).reduce((a, b) => { const x = $('.badge', b); return a + (x && !x.hidden ? parseInt(x.textContent, 10) || 0 : 0); }, 0);
     const n = $('.g-n', gb); n.hidden = !sum; n.textContent = sum ? String(sum) : '';
   });
 }
+// 0.42.1: khung đầu cố định; phần dưới chừa đúng chiều cao khung. Cuộn xuống thì ẩn dải trạng thái, logo, dòng phụ cho khung gọn
+// (chiều cao chừa giữ theo khung đầy đủ, nên nội dung không nhảy).
+const ADM = $('#v-admin'), ADM_HEAD = $('#v-admin .admin-head');
+function admPad() { if (!ADM.classList.contains('adm-compact') && ADM_HEAD.offsetHeight) ADM.style.setProperty('--adm-hh', ADM_HEAD.offsetHeight + 'px'); }
+if (window.ResizeObserver) new ResizeObserver(admPad).observe(ADM_HEAD);
+window.addEventListener('resize', admPad);
+window.addEventListener('scroll', () => {
+  if (ADM.classList.contains('hidden')) return;
+  const y = window.scrollY;
+  if (y > 80) ADM.classList.add('adm-compact'); else if (y < 20) { ADM.classList.remove('adm-compact'); admPad(); }
+}, { passive: true });
 new MutationObserver(admGroupBadges).observe($('#ad-tabs'), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
-$$('#ad-groups button').forEach((gb) => (gb.onclick = () => {
+$$('#ad-groups button[data-grp]').forEach((gb) => (gb.onclick = () => {
   const subs = admSubs(gb.dataset.grp); if (!subs.length) return;
   const last = (admLoad().last || {})[gb.dataset.grp];
   (subs.find((b) => b.dataset.tab === last) || subs[0]).click();

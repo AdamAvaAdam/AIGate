@@ -8,11 +8,12 @@ const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
 const css = fs.readFileSync(path.join(ROOT, 'public/style.css'), 'utf8');
 const js = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8');
 
-// 1) Nút quay lại nằm ngoài <header class="admin-head"> (khung đầu có backdrop-filter thì position:fixed bên trong sẽ bám theo khung)
+// 1) 0.42.1: nút quay lại có chỗ riêng ở hàng trên cùng của khung đầu (không đứng đè lên hàng nhóm như 0.42.0)
 const adm = html.slice(html.indexOf('<section id="v-admin"'), html.indexOf('<div class="admin-body">', html.indexOf('<section id="v-admin"')));
-const back = adm.indexOf('id="btn-back"'), head = adm.indexOf('<header class="admin-head">'), headEnd = adm.indexOf('</header>');
-assert.ok(back > 0 && head > 0, 'có nút quay lại và khung đầu');
-assert.ok(back < head || back > headEnd, 'nút quay lại không nằm trong khung đầu trang');
+const back = adm.indexOf('id="btn-back"'), top = adm.indexOf('<div class="ad-top">'), grp = adm.indexOf('<nav class="ad-groups"');
+assert.ok(back > 0 && top > 0 && grp > 0, 'có nút quay lại, hàng trên cùng, hàng nhóm');
+assert.ok(top < back && back < grp, 'nút quay lại nằm trong hàng trên cùng, trước hàng nhóm');
+assert.ok(!/ad-back-sp/.test(adm), 'không còn chỗ trống giả cho nút đứng đè');
 
 // 2) Đủ 12 mục, mỗi mục thuộc đúng nhóm đã thống nhất; 5 nhóm có biểu tượng
 const want = {
@@ -41,11 +42,15 @@ const spec = (sel) => {
 };
 const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const rules = []; // [selector, body, index], bỏ qua các luật trong @media (chỉ đổi kích thước)
-let top = css.replace(/\/\*[\s\S]*?\*\//g, (m) => ' '.repeat(m.length)).replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, (m) => ' '.repeat(m.length));
-for (const m of top.matchAll(/([^{}]+)\{([^{}]*)\}/g)) for (const sel of m[1].split(',')) rules.push([sel.trim(), m[2], m.index]);
+let cssTop = css.replace(/\/\*[\s\S]*?\*\//g, (m) => ' '.repeat(m.length)).replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, (m) => ' '.repeat(m.length));
+for (const m of cssTop.matchAll(/([^{}]+)\{([^{}]*)\}/g)) for (const sel of m[1].split(',')) rules.push([sel.trim(), m[2], m.index]);
 const mine = rules.find(([s, b]) => s === '#v-admin .btn.ad-back' && /background:var\(--accent\)/.test(b));
 assert.ok(mine, 'nút quay lại có nền màu nhấn');
-assert.match(mine[1], /position:fixed/);
+assert.doesNotMatch(mine[1], /position:fixed/, 'nút không đứng đè (nằm trong hàng của khung đầu)');
+const headRule = rules.find(([s, b]) => s === '#v-admin .admin-head' && /position:fixed/.test(b));
+assert.ok(headRule, 'khung đầu cố định với màn hình, cuộn vẫn thấy nút');
+assert.ok(rules.some(([s, b]) => s === '#v-admin' && /padding-top:var\(--adm-hh/.test(b)), 'phần dưới chừa chỗ cho khung đầu');
+assert.match(js, /--adm-hh/);
 // mọi luật có thể chạm nút (chứa .btn hoặc .ad-back, không loại .ad-back) mà đặt background: phải yếu hơn, hoặc ngang mà viết trước
 const touches = (s) => /(^|\s)(#v-admin\s+)?\.btn(?![\w-])(?!\.(primary|block))(?!:disabled)/.test(s) && !/:hover|:not\(\.ad-back\)/.test(s);
 for (const [s, b, i] of rules) {

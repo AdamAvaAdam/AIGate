@@ -111,7 +111,9 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
-## Quản trị gom 5 nhóm, nút quay lại cố định (0.42.0)
+## Quản trị gom 5 nhóm, nút quay lại cố định (0.42.0, sửa 0.42.1)
+
+- 0.42.1: ở 0.42.0 nút quay lại đứng đè lên nút nhóm Tổng quan khi cuộn. Giờ cả khung đầu trang (nút quay lại, 5 nhóm, mục con) cố định ở trên cùng màn hình; nút quay lại có chỗ riêng ở đầu hàng trên cùng; phần dưới chừa đúng chiều cao khung (`--adm-hh`, app.js đo) nên không gì bị che. Cuộn xuống thì dải trạng thái, logo, dòng phụ ẩn cho khung gọn.
 
 - Nút **← Trang trò chuyện** đứng cố định góc trên bên trái mọi trang Quản trị (điện thoại ghi **← Quay lại**), cuộn thế nào cũng thấy. Lỗi cũ (0.34.0–0.41.0): luật CSS chung `#v-admin .btn{background:transparent}` viết sau, cùng độ ưu tiên, xóa nền nút nên chữ trắng nằm trên nền sáng, nhìn như không có nút. Giờ luật nút là `#v-admin .btn.ad-back` và nút nằm ngoài khung đầu trang. `test/v042.mjs` kiểm không luật `.btn` chung nào đè được nền nút.
 - 12 mục gom thành 5 nút nhóm có biểu tượng; bấm nhóm thì các mục con hiện ở hàng dưới (nhóm chỉ một mục thì không có hàng dưới):
