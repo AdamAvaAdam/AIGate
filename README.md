@@ -111,6 +111,18 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Quản trị gom 5 nhóm, nút quay lại cố định (0.42.0)
+
+- Nút **← Trang trò chuyện** đứng cố định góc trên bên trái mọi trang Quản trị (điện thoại ghi **← Quay lại**), cuộn thế nào cũng thấy. Lỗi cũ (0.34.0–0.41.0): luật CSS chung `#v-admin .btn{background:transparent}` viết sau, cùng độ ưu tiên, xóa nền nút nên chữ trắng nằm trên nền sáng, nhìn như không có nút. Giờ luật nút là `#v-admin .btn.ad-back` và nút nằm ngoài khung đầu trang. `test/v042.mjs` kiểm không luật `.btn` chung nào đè được nền nút.
+- 12 mục gom thành 5 nút nhóm có biểu tượng; bấm nhóm thì các mục con hiện ở hàng dưới (nhóm chỉ một mục thì không có hàng dưới):
+  - **Tổng quan**
+  - **Người dùng:** Tài khoản, Bộ phận & vai trò, Zalo trực
+  - **Dữ liệu cho AI:** Kiến thức, Hàng tồn, Vùng & thời tiết
+  - **Theo dõi thị trường:** Giá đối thủ, Khuyến mãi hãng
+  - **Chi phí & hệ thống:** Chi phí, Khóa & cài đặt, Hệ thống
+- Quyền giữ nguyên: mục nào vai trò không được xem thì không hiện; nhóm không còn mục nào thì ẩn. Số chờ duyệt (Kiến thức, Hàng tồn) hiện cả trên nút nhóm.
+- Máy nhớ mục mở lần trước và mục mở gần nhất của từng nhóm (localStorage `aig-adm-nav`); vào lại Quản trị là mở đúng chỗ đó.
+
 ## Khuyến mãi hãng (0.41.0)
 - Mỗi sáng (mặc định 7 giờ, giờ Việt Nam; không chạy cùng lúc với lượt thu giá đối thủ) máy chủ đọc trang khuyến mãi / tin tức **công khai** trên web chính hãng tại Việt Nam của các hãng mình bán. Không đăng nhập, làm theo `robots.txt`, đọc từng trang một, nghỉ vài giây giữa các lượt.
 - Mặc định 5 hãng có trang công khai (mở thử ngày 20/12/2026): Toshiba (`toshiba-lifestyle.com/vn/news`), Panasonic (`panasonic.com/vn/events-and-promotions.promotions.html`), Electrolux (`electrolux.vn/khuyen-mai/`), Hitachi (`hitachi-homeappliances.com/vn-vn/press/`), Sharp (`vn.sharp/news`). Daikin, Sanaky, Aufit, Pinimax không có trang khuyến mãi công khai nên bỏ qua (anh Dũng chốt 20/12/2026).

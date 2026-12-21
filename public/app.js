@@ -1279,7 +1279,10 @@ $('#btn-admin').onclick = () => {
   const ok = TABS_FOR[me.role] || [];
   $$('.tabs button').forEach((b) => (b.hidden = !ok.includes(b.dataset.tab)));
   $$('.owner-only').forEach((el) => (el.hidden = !isOwnerMe()));
-  const cur = $$('.tabs button').find((b) => !b.hidden && b.classList.contains('on')) || $$('.tabs button').find((b) => !b.hidden);
+  admGroups();
+  // 0.42.0: mở lại đúng mục lần trước (nếu tài khoản này còn được xem mục đó)
+  const saved = admLoad().tab;
+  const cur = $$('.tabs button').find((b) => !b.hidden && b.dataset.tab === saved) || $$('.tabs button').find((b) => !b.hidden && b.classList.contains('on')) || $$('.tabs button').find((b) => !b.hidden);
   cur.click();
   if (isOwnerMe()) loadAdmin(); else loadKb().catch(() => {});
 };
@@ -1346,8 +1349,43 @@ $('#f-note').addEventListener('submit', async (e) => {
   try { await api('/api/ledger/note', { body: { u: lgUser, add: t, tag: e.target.tag.value } }); e.target.t.value = ''; loadLedger(); } catch (err) { toast(err.message); }
 });
 $('#btn-back').onclick = () => { show('#v-main'); loadUsage(); };
+// 0.42.0: 12 mục gom thành 5 nhóm. Bấm nhóm thì hàng dưới chỉ hiện các mục con của nhóm đó.
+// Mục nào tài khoản không được xem (thuộc tính hidden) thì không hiện; nhóm không còn mục nào thì ẩn luôn.
+// Máy nhớ mục mở lần trước và mục mở gần nhất của từng nhóm (localStorage aig-adm-nav).
+const ADM_NAV = 'aig-adm-nav';
+function admLoad() { try { const v = JSON.parse(localStorage.getItem(ADM_NAV) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } }
+function admSave(tab, grp) { try { const v = admLoad(); v.tab = tab; v.last = { ...(v.last || {}), [grp]: tab }; localStorage.setItem(ADM_NAV, JSON.stringify(v)); } catch {} }
+const admSubs = (g) => $$('#ad-tabs button').filter((b) => b.dataset.grp === g && !b.hidden);
+function admGroups() {
+  const cur = $('#ad-tabs button.on');
+  const g = cur && !cur.hidden ? cur.dataset.grp : '';
+  $$('#ad-groups button').forEach((gb) => {
+    const n = admSubs(gb.dataset.grp).length;
+    gb.hidden = !n;
+    const on = gb.dataset.grp === g;
+    gb.classList.toggle('on', on); gb.setAttribute('aria-current', on ? 'true' : 'false');
+  });
+  $$('#ad-tabs button').forEach((b) => b.classList.toggle('off-grp', b.dataset.grp !== g));
+  $('#ad-tabs').classList.toggle('single', admSubs(g).length < 2); // nhóm chỉ có một mục thì khỏi hiện hàng mục con
+  admGroupBadges();
+}
+// Số chờ duyệt của Kiến thức / Hàng tồn hiện cả trên nút nhóm, để nhóm đang đóng vẫn thấy có việc
+function admGroupBadges() {
+  $$('#ad-groups button').forEach((gb) => {
+    const sum = admSubs(gb.dataset.grp).reduce((a, b) => { const x = $('.badge', b); return a + (x && !x.hidden ? parseInt(x.textContent, 10) || 0 : 0); }, 0);
+    const n = $('.g-n', gb); n.hidden = !sum; n.textContent = sum ? String(sum) : '';
+  });
+}
+new MutationObserver(admGroupBadges).observe($('#ad-tabs'), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+$$('#ad-groups button').forEach((gb) => (gb.onclick = () => {
+  const subs = admSubs(gb.dataset.grp); if (!subs.length) return;
+  const last = (admLoad().last || {})[gb.dataset.grp];
+  (subs.find((b) => b.dataset.tab === last) || subs[0]).click();
+  if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'smooth' });
+}));
 $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  admGroups(); admSave(b.dataset.tab, b.dataset.grp);
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
   if (b.dataset.tab === 't-dash') loadDash();
   if (b.dataset.tab === 't-users') loadUsers();

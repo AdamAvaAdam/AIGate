@@ -272,27 +272,37 @@
   </section>
 
   <section id="v-admin" class="admin hidden">
+    <!-- 0.42.0: nút về trang trò chuyện đứng cố định với màn hình, nằm ngoài khung đầu trang, nên cuộn thế nào cũng không trôi mất -->
+    <button class="btn ad-back" id="btn-back" title="Về trang trò chuyện">← <span class="ad-back-l">Trang trò chuyện</span><span class="ad-back-s">Quay lại</span></button>
     <header class="admin-head">
-      <div class="ad-strip" id="ad-strip" aria-label="Tình trạng nhanh"><span class="ad-chip live">Trực tuyến</span></div>
       <div class="ad-top">
-        <button class="btn ad-back" id="btn-back" title="Về trang trò chuyện">← Trang trò chuyện</button>
+        <span class="ad-back-sp" aria-hidden="true"></span>
         <img class="logo ad-logo" src="/logo.png?v=2" alt="Logo Hương Anh – Việt Tuấn" width="40" height="40">
         <h1><span class="ad-h">Quản trị</span><span class="ad-sub">AI nội bộ · Việt Tuấn</span></h1>
         <div class="ad-acc" role="group" aria-label="Màu nhấn trang quản trị"><span>Màu nhấn</span><button type="button" data-acc="brand" title="Xanh Hương Anh" aria-label="Màu nhấn xanh Hương Anh"></button><button type="button" data-acc="hong" title="Hồng đỏ" aria-label="Màu nhấn hồng đỏ"></button><button type="button" class="ad-theme" id="ad-theme" aria-pressed="false" title="Bật hoặc tắt nền tối">Nền tối</button></div>
       </div>
-      <div class="tabs">
-        <button data-tab="t-dash" class="on">Tổng quan</button>
-        <button data-tab="t-key">Khóa & cài đặt</button>
-        <button data-tab="t-users">Tài khoản</button>
-        <button data-tab="t-org">Bộ phận &amp; vai trò</button>
-        <button data-tab="t-usage">Chi phí</button>
-        <button data-tab="t-sys">Hệ thống</button>
-        <button data-tab="t-kb">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
-        <button data-tab="t-stock">Hàng tồn <span id="st-badge" class="badge" hidden></span></button>
-        <button data-tab="t-market">Giá đối thủ</button>
-        <button data-tab="t-promo">Khuyến mãi hãng</button>
-        <button data-tab="t-wx">Vùng &amp; thời tiết</button>
-        <button data-tab="t-zalo">Zalo trực</button>
+      <div class="ad-strip" id="ad-strip" aria-label="Tình trạng nhanh"><span class="ad-chip live">Trực tuyến</span></div>
+      <!-- 0.42.0: 12 mục gom thành 5 nhóm; bấm nhóm thì các mục con hiện ở hàng dưới -->
+      <nav class="ad-groups" id="ad-groups" aria-label="Nhóm mục quản trị">
+        <button type="button" data-grp="g-dash"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg><span class="g-l">Tổng quan</span><span class="g-n" hidden></span></button>
+        <button type="button" data-grp="g-people"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.8 6.5-5.8s5.9 2.2 6.5 5.8"/><circle cx="17" cy="9" r="2.6"/><path d="M16.2 14.4c2.9.1 4.8 2 5.3 5"/></svg><span class="g-l">Người dùng</span><span class="g-n" hidden></span></button>
+        <button type="button" data-grp="g-data"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v6.2c0 1.6 3.6 2.8 8 2.8s8-1.2 8-2.8V5.5"/><path d="M4 11.7v6.5c0 1.6 3.6 2.8 8 2.8s8-1.2 8-2.8v-6.5"/></svg><span class="g-l">Dữ liệu cho AI</span><span class="g-n" hidden></span></button>
+        <button type="button" data-grp="g-market"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M4 16l5-5.5 4 3.5 7-8"/><path d="M15 6h5v5"/></svg><span class="g-l">Theo dõi thị trường</span><span class="g-n" hidden></span></button>
+        <button type="button" data-grp="g-sys"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/><path d="M4 12h2M10 12h10"/><circle cx="8" cy="12" r="2.2"/></svg><span class="g-l">Chi phí &amp; hệ thống</span><span class="g-n" hidden></span></button>
+      </nav>
+      <div class="tabs" id="ad-tabs">
+        <button data-tab="t-dash" data-grp="g-dash" class="on">Tổng quan</button>
+        <button data-tab="t-users" data-grp="g-people">Tài khoản</button>
+        <button data-tab="t-org" data-grp="g-people">Bộ phận &amp; vai trò</button>
+        <button data-tab="t-zalo" data-grp="g-people">Zalo trực</button>
+        <button data-tab="t-kb" data-grp="g-data">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
+        <button data-tab="t-stock" data-grp="g-data">Hàng tồn <span id="st-badge" class="badge" hidden></span></button>
+        <button data-tab="t-wx" data-grp="g-data">Vùng &amp; thời tiết</button>
+        <button data-tab="t-market" data-grp="g-market">Giá đối thủ</button>
+        <button data-tab="t-promo" data-grp="g-market">Khuyến mãi hãng</button>
+        <button data-tab="t-usage" data-grp="g-sys">Chi phí</button>
+        <button data-tab="t-key" data-grp="g-sys">Khóa &amp; cài đặt</button>
+        <button data-tab="t-sys" data-grp="g-sys">Hệ thống</button>
       </div>
     </header>
     <div class="admin-body">

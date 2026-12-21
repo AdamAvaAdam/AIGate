@@ -685,8 +685,13 @@ dialog.rm-dlg .card{width:min(640px,calc(100vw - 16px));max-height:90vh;overflow
 }
 #v-admin[data-theme=dark][data-acc=hong]{--accent:#ff2e63; --accent-ink:#fff; --accent-soft:rgba(255,46,99,.15); --glow:rgba(255,46,99,.42)}
 #v-admin .admin-head{position:sticky;top:0;z-index:6;gap:10px 14px;padding:10px 20px 0;background:color-mix(in srgb,var(--bg) 92%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
-#v-admin .ad-back{display:inline-flex;align-items:center;gap:6px;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600;padding:9px 16px;border-radius:999px;box-shadow:0 2px 10px -2px var(--glow)}
-#v-admin .ad-back:hover{filter:brightness(1.08);color:var(--accent-ink)}
+/* 0.42.0: nút về trang trò chuyện đứng cố định góc trên bên trái màn hình (nằm ngoài khung đầu trang, vì khung có backdrop-filter và sticky).
+   Lỗi 0.34.0–0.41.0: luật "#v-admin .btn{background:transparent}" viết sau, cùng độ ưu tiên, nên nền nút bị xóa, chữ trắng trên nền sáng = không thấy nút.
+   Giờ dùng "#v-admin .btn.ad-back" (ưu tiên cao hơn) để không luật chung nào của .btn đè được. */
+#v-admin .btn.ad-back{position:fixed;top:10px;left:16px;z-index:40;display:inline-flex;align-items:center;justify-content:center;gap:6px;width:186px;height:42px;padding:0 14px;background:var(--accent);border:1px solid var(--accent);color:var(--accent-ink);font-weight:600;font-size:14.5px;border-radius:999px;box-shadow:0 0 0 3px var(--bg),0 4px 14px -2px var(--glow),0 2px 8px rgba(12,32,48,.18)}
+#v-admin .btn.ad-back .ad-back-s{display:none}
+.ad-back-sp{flex:0 0 186px;height:42px}
+#v-admin .btn.ad-back:hover{filter:brightness(1.08);color:var(--accent-ink);border-color:var(--accent)}
 .ad-strip{display:flex;flex-wrap:wrap;gap:6px;width:100%;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase}
 .ad-chip{border:1px solid var(--line);padding:2px 8px;border-radius:3px;color:var(--muted);white-space:nowrap;animation:fade .3s both}
 .ad-chip b{color:var(--ink);font-weight:700;margin-left:5px;letter-spacing:.04em}
@@ -705,6 +710,18 @@ dialog.rm-dlg .card{width:min(640px,calc(100vw - 16px));max-height:90vh;overflow
 .ad-acc .ad-theme[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .ad-acc button[data-acc].on{border-color:var(--ink);box-shadow:0 0 0 2px var(--bg),0 0 12px var(--glow)}
 #v-admin .tabs{gap:0;margin-top:2px}
+/* 0.42.0: 5 nhóm có biểu tượng; hàng mục con chỉ hiện mục của nhóm đang mở */
+.ad-groups{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+.ad-groups button{position:relative;display:inline-flex;align-items:center;gap:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:12px;padding:9px 16px 9px 12px;font:inherit;font-size:14.5px;font-weight:600;cursor:pointer;transition:border-color .15s,background .15s,color .15s,box-shadow .15s}
+.ad-groups button svg{width:22px;height:22px;flex:0 0 22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--accent)}
+.ad-groups button:hover{border-color:var(--accent)}
+.ad-groups button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 4px 14px -4px var(--glow)}
+.ad-groups button.on svg{color:var(--accent-ink)}
+.ad-groups .g-n{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--warn);color:#fff;font-size:11.5px;font-weight:700;line-height:20px;text-align:center}
+.ad-groups button[hidden],#v-admin .tabs button.off-grp,#v-admin .tabs button[hidden]{display:none}
+#v-admin .tabs.single{display:none}
+#v-admin .admin-head{padding-bottom:0}
+#v-admin .tabs:not(.single){border-top:1px dashed var(--line);margin-top:0}
 #v-admin .tabs button{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;border-radius:0;padding:10px 13px;border-bottom:2px solid transparent;transition:color .2s,border-color .2s}
 #v-admin .tabs button:hover{color:var(--ink)}
 #v-admin .tabs button.on{background:none;color:var(--ink);border-bottom-color:var(--accent);box-shadow:0 10px 16px -14px var(--glow)}
@@ -804,6 +821,14 @@ dialog.rm-dlg .card{width:min(640px,calc(100vw - 16px));max-height:90vh;overflow
   #v-admin .admin-head{padding:8px 12px 0;gap:8px}
   #v-admin .admin-head h1{font-size:20px}
   .ad-strip,.ad-sub,.ad-logo{display:none}
+  #v-admin .btn.ad-back{top:8px;left:10px;width:118px;height:38px;font-size:14px}
+  #v-admin .btn.ad-back .ad-back-l{display:none}
+  #v-admin .btn.ad-back .ad-back-s{display:inline}
+  .ad-back-sp{flex-basis:118px;height:38px}
+  .ad-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(58px,1fr));gap:6px}
+  .ad-groups button{flex-direction:column;justify-content:flex-start;gap:4px;padding:8px 4px;border-radius:10px;font-size:11.5px;line-height:1.25;text-align:center}
+  .ad-groups .g-n{position:absolute;top:3px;right:3px;min-width:17px;height:17px;line-height:17px;font-size:10.5px;padding:0 4px}
+  #v-admin .tabs button{padding:10px 11px}
   .ad-acc{gap:5px}
   .ad-acc span{display:none}
   .dash-grid{grid-template-columns:minmax(0,1fr);gap:8px}

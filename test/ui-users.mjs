@@ -36,6 +36,7 @@ try {
   pg.on('dialog', (d) => d.type() === 'prompt' ? d.accept('1') : d.accept());
   await pg.goto(B);
   await pg.click('#btn-admin');
+  await pg.click('#ad-groups button[data-grp="g-people"]'); // 0.42.0: mục con nằm trong nhóm Người dùng
   await pg.click('button[data-tab="t-users"]');
   const row = 'tr[data-u="hoabh"]';
   await pg.waitForSelector(row);
