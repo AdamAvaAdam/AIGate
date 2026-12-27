@@ -34,7 +34,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.42.1';
+const VERSION = '0.43.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -2754,6 +2754,8 @@ async function route(req, res) {
     return send(res, 200, png, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
   }
   if (m === 'GET' && p === '/style.css') return send(res, 200, page('style.css'), { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
+  // 0.43.0: giao diện kính kiểu liquid glass, bật bằng class "glass" trên <html>
+  if (m === 'GET' && p === '/glass.css') return send(res, 200, page('glass.css'), { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
   if (m === 'GET' && p === '/healthz') return send(res, 200, { ok: true, version: VERSION, uptimeSec: Math.round((Date.now() - STARTED) / 1000), rssMB: Math.round(process.memoryUsage().rss / 1048576) });
 
   if (!p.startsWith('/api/')) return send(res, 404, { error: 'Không tìm thấy' });

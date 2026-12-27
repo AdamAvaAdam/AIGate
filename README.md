@@ -111,6 +111,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Giao diện kính kiểu liquid glass (0.43.0)
+
+- Toàn bộ app chuyển sang kiểu kính trong như kính và nước: nền là lớp màu loang xanh Hương Anh, xanh ngọc, chút vàng và vài đốm sáng; thanh trái, thanh phải, đầu khung chat, ô gõ, câu trả lời của AI, thẻ gợi ý, các ô giá đối thủ/thời tiết/khuyến mãi, trang Quản trị và hộp thoại thành tấm kính mỏng bo tròn, viền sáng hai phía như mép kính. Thanh trái giữ kính xanh đậm của logo; cuộc trò chuyện đang mở là viên kính sáng (thay kiểu tab khoét nối liền của 0.30.0). Nút gửi tròn như giọt nước.
+- Toàn bộ nằm trong `public/glass.css`, chỉ có tác dụng khi `<html>` có class `glass` (đặt sẵn trong `index.html`). Bỏ class đó là về đúng giao diện 0.42.1, không đổi chức năng, nút, id hay API nào.
+- Chữ trên kính có quầng mờ (nền sáng quầng trắng, nền tối quầng đen) để đọc rõ. Nền sáng/tối vẫn theo cài đặt máy; trang Quản trị vẫn có nút **Nền tối** riêng, mỗi chế độ có lớp màu loang riêng.
+- Nhẹ máy: chỉ các mảng lớn (thanh trái, thanh phải, đầu khung chat, ô gõ, đầu trang Quản trị, hộp thoại) làm mờ nền phía sau; thẻ nhỏ chỉ trong mờ. Nền loang là một lớp cố định, không vẽ lại khi cuộn. Điện thoại (≤820px) làm mờ nhẹ hơn (8px), hai ngăn kéo là tấm kính cách mép 10px.
+- Dự phòng: trình duyệt không hỗ trợ `backdrop-filter` thì kính đặc lại gần như trắng (nền tối: gần như đen) để chữ luôn rõ; máy bật "giảm độ trong suốt" cũng vậy và tắt làm mờ. Ô/cột dính khi cuộn (bảng Sổ số liệu, chân biên bản kiểm kê, thanh chọn tài sản) dùng nền đặc.
+- Kiểm thử: `node test/v043.mjs` (kiểm tĩnh tệp CSS/HTML/máy chủ).
+
 ## Quản trị gom 5 nhóm, nút quay lại cố định (0.42.0, sửa 0.42.1)
 
 - 0.42.1: ở 0.42.0 nút quay lại đứng đè lên nút nhóm Tổng quan khi cuộn. Giờ cả khung đầu trang (nút quay lại, 5 nhóm, mục con) cố định ở trên cùng màn hình; nút quay lại có chỗ riêng ở đầu hàng trên cùng; phần dưới chừa đúng chiều cao khung (`--adm-hh`, app.js đo) nên không gì bị che. Cuộn xuống thì dải trạng thái, logo, dòng phụ ẩn cho khung gọn.

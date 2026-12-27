@@ -1,0 +1,243 @@
+/* Giao diện kính kiểu "liquid glass" (bản thử, chưa lên app).
+   Bật bằng class "glass" trên thẻ <html>. Bỏ class là về giao diện cũ, không đổi gì khác.
+   Nguyên tắc:
+   - Nền trang là một lớp màu loang cố định (xanh Hương Anh, xanh ngọc, chút vàng), kính chỉ đẹp khi có gì đó phía sau.
+   - Chỉ các mảng lớn (thanh trái, thanh phải, đầu khung chat, ô gõ, đầu trang Quản trị, hộp thoại) mới làm mờ nền phía sau,
+     để điện thoại Android không bị giật. Thẻ nhỏ (gợi ý, ô số liệu) chỉ là lớp trong mờ, không làm mờ.
+   - Máy không làm mờ được (hoặc người dùng bật "giảm trong suốt") thì kính đặc lại gần như trắng, chữ vẫn rõ. */
+
+html.glass{
+  --g-base:#e6f0f8;
+  --g-a:rgba(10,106,168,.48);   /* xanh Hương Anh */
+  --g-b:rgba(31,173,227,.42);   /* xanh ngọc */
+  --g-c:rgba(242,192,20,.32);   /* vàng nút Mới */
+  /* 27/12 anh muốn "trong như kính và nước": nền kính rất mỏng, làm mờ ít, viền sáng như mép kính/giọt nước */
+  --glass:rgba(255,255,255,.20);
+  --glass-hi:rgba(255,255,255,.40);
+  --glass-lo:rgba(255,255,255,.12);
+  --glass-edge:rgba(255,255,255,.62);
+  --glass-line:rgba(20,50,72,.10);
+  --glass-sheen:inset 1px 1px 0 rgba(255,255,255,.9),inset -1px -1px 0 rgba(255,255,255,.32),inset 0 0 24px rgba(255,255,255,.22);
+  --glass-drop:0 12px 32px -10px rgba(12,42,62,.22),0 2px 6px rgba(12,42,62,.06);
+  --shine:linear-gradient(135deg,rgba(255,255,255,.40),rgba(255,255,255,.06) 36%,rgba(255,255,255,0) 60%,rgba(255,255,255,.16));
+  --txt-halo:0 1px 0 rgba(255,255,255,.55);
+  --blur:blur(10px) saturate(190%) brightness(1.04);
+  --blur-s:blur(8px) saturate(180%) brightness(1.03);
+  --r-big:24px;
+  /* biến cũ của app, đổi sang kính */
+  --bg:transparent; --panel:var(--glass); --line:var(--glass-line); --rail:transparent;
+  --user:rgba(10,106,168,.13); --hover:rgba(255,255,255,.55); --accent-soft:rgba(10,106,168,.11);
+  --shadow:var(--glass-sheen),var(--glass-drop);
+  --solid:#f6f9fc; /* màu đặc dùng khi cần (vd chấm đỏ, góc tab) */
+  background:var(--g-base);
+}
+@media (prefers-color-scheme:dark){html.glass{
+  --g-base:#06101a;
+  --g-a:rgba(10,106,168,.60); --g-b:rgba(31,173,227,.32); --g-c:rgba(242,192,20,.14);
+  --glass:rgba(255,255,255,.06); --glass-hi:rgba(255,255,255,.11); --glass-lo:rgba(255,255,255,.035);
+  --glass-edge:rgba(255,255,255,.18); --glass-line:rgba(255,255,255,.09);
+  --glass-sheen:inset 1px 1px 0 rgba(255,255,255,.26),inset -1px -1px 0 rgba(255,255,255,.06),inset 0 0 22px rgba(255,255,255,.05);
+  --shine:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.02) 36%,rgba(255,255,255,0) 60%,rgba(255,255,255,.06));
+  --txt-halo:0 1px 2px rgba(0,0,0,.45);
+  --glass-drop:0 12px 36px -10px rgba(0,0,0,.55);
+  --user:rgba(77,181,230,.16); --hover:rgba(255,255,255,.07); --accent-soft:rgba(77,181,230,.14);
+  --solid:#101a23;
+}}
+
+/* Nền màu loang: một lớp cố định, không vẽ lại khi cuộn */
+html.glass body{background:transparent}
+html.glass body::before{content:"";position:fixed;inset:-10vmax;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(12vmax 12vmax at 58% 34%,rgba(255,255,255,.45),transparent 70%),
+    radial-gradient(9vmax 9vmax at 30% 70%,rgba(255,255,255,.30),transparent 70%),
+    radial-gradient(38vmax 32vmax at 12% 8%,var(--g-a),transparent 70%),
+    radial-gradient(34vmax 30vmax at 92% 22%,var(--g-b),transparent 70%),
+    radial-gradient(30vmax 26vmax at 70% 96%,var(--g-c),transparent 70%),
+    radial-gradient(40vmax 30vmax at 4% 92%,var(--g-b),transparent 72%),
+    var(--g-base)}
+
+/* Công thức kính dùng chung cho mảng lớn */
+html.glass .side,html.glass .rpanel,html.glass .chat-head,html.glass .composer .box,
+html.glass #v-admin .admin-head,html.glass dialog .card,html.glass dialog.mk-dlg .mk-card,html.glass .toast{
+  -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+}
+
+/* ---------- Khung chính: ba mảng kính nổi, cách mép ---------- */
+@media (min-width:821px){
+  html.glass .main{padding:12px;gap:12px}
+}
+/* Thanh trái: kính xanh đậm (giữ màu logo), chữ trắng */
+html.glass .side{
+  --sb-pill:rgba(255,255,255,.10);--sb-pill-h:rgba(255,255,255,.17);--sb-edge:rgba(255,255,255,.16);
+  background:linear-gradient(135deg,rgba(255,255,255,.18),rgba(255,255,255,0) 40%),linear-gradient(160deg,rgba(18,74,112,.56),rgba(9,38,60,.54) 55%,rgba(6,26,42,.62));
+  border:1px solid rgba(255,255,255,.28);text-shadow:0 1px 2px rgba(0,0,0,.35);border-radius:var(--r-big);padding:14px 0 12px 12px;
+  box-shadow:inset 1px 1px 0 rgba(255,255,255,.38),inset -1px -1px 0 rgba(255,255,255,.08),inset 0 0 26px rgba(255,255,255,.08),0 18px 40px -14px rgba(6,30,48,.5);
+}
+html.glass .sb-pill{box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+html.glass .new-btn{background:linear-gradient(180deg,#ffd84a,#f2c014);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 6px 16px -6px rgba(242,192,20,.6)}
+/* Cuộc trò chuyện đang mở: viên kính sáng nổi lên (thay cho kiểu tab khoét nối vào khung chat) */
+html.glass .conv.on{margin-right:12px;border-radius:14px;background:rgba(255,255,255,.92);box-shadow:inset 0 1px 0 #fff,0 6px 16px -6px rgba(0,0,0,.35)}
+html.glass .conv.on::before,html.glass .conv.on::after{display:none}
+html.glass .conv.on a{color:#152029;text-shadow:none}
+html.glass .conv.on .del{color:#62707c}
+html.glass .sb-ring .avatar{background:rgba(8,30,48,.9)}
+@media (min-width:821px){
+  html.glass .main.s-mini .conv.on{width:44px;border-radius:50%;background:rgba(255,255,255,.92)}
+  html.glass .main.s-mini .conv.on a{padding-right:0;color:#152029}
+}
+
+/* Chữ trên kính mỏng có quầng nhẹ để luôn đọc rõ */
+html.glass .chat-head h1,html.glass .msg .bubble,html.glass .welcome,html.glass .chip,html.glass .rp-body,html.glass .me-card,html.glass .opts,html.glass .composer textarea,html.glass #v-admin .admin-body,html.glass #v-admin .admin-head{text-shadow:var(--txt-halo)}
+
+/* Thanh phải */
+html.glass .rpanel{background:var(--shine),var(--glass);border:1px solid var(--glass-edge);border-radius:var(--r-big);box-shadow:var(--glass-sheen),var(--glass-drop)}
+@media (min-width:1181px){html.glass .main.r-closed .rpanel{margin-right:-300px}}
+html.glass .rp-card{background:var(--glass-lo);border-color:var(--glass-edge);box-shadow:var(--glass-sheen)}
+html.glass .rp-item{border-radius:12px}
+html.glass .rp-item:hover{background:var(--glass-hi);box-shadow:var(--glass-sheen)}
+html.glass .owner-side{border-top-color:var(--glass-line)}
+html.glass .avatar{background:var(--glass-hi);box-shadow:var(--glass-sheen),0 0 0 1px var(--glass-line)}
+html.glass .usage .meter{background:rgba(20,50,72,.10)}
+
+/* Khung chat */
+html.glass .chat{position:relative}
+html.glass .chat-head{margin:0 0 0;border:1px solid var(--glass-edge);border-radius:20px;background:var(--shine),var(--glass);box-shadow:var(--glass-sheen),var(--glass-drop);position:relative;z-index:2}
+html.glass .dot{box-shadow:0 0 0 2px var(--solid)}
+html.glass .icon-btn:hover{background:var(--glass-hi);box-shadow:var(--glass-sheen)}
+html.glass .msg.user .bubble{background:linear-gradient(180deg,rgba(10,106,168,.16),rgba(10,106,168,.10));border:1px solid var(--glass-edge);box-shadow:var(--glass-sheen),0 4px 14px -8px rgba(10,106,168,.4)}
+html.glass .ai-mark{box-shadow:0 0 0 2px var(--glass-edge),0 4px 10px -4px rgba(0,0,0,.25)}
+/* câu trả lời của AI nằm trên một tấm kính rất nhẹ để chữ luôn rõ trên nền loang */
+html.glass .msg.ai .bubble{background:var(--shine),var(--glass-hi);border:1px solid var(--glass-edge);border-radius:18px;padding:12px 16px;box-shadow:var(--glass-sheen)}
+html.glass .tblwrap,html.glass .bubble pre,html.glass .doc-card,html.glass .pill{background:var(--glass-hi);border-color:var(--glass-edge)}
+html.glass .bubble th,html.glass .tbl th{background:rgba(10,106,168,.07)}
+html.glass .chart-box{background:#fff}
+
+/* Màn hình chào: thẻ gợi ý là kính mỏng (không làm mờ, để nhẹ máy) */
+html.glass .welcome h2{letter-spacing:-.025em}
+html.glass .chip{background:var(--shine),var(--glass);border:1px solid var(--glass-edge);border-radius:18px;box-shadow:var(--glass-sheen),0 4px 14px -10px rgba(12,42,62,.25)}
+html.glass .chip:hover{background:var(--shine),var(--glass-hi);border-color:var(--glass-edge);box-shadow:var(--glass-sheen),var(--glass-drop);transform:translateY(-2px)}
+html.glass .mk-hint,html.glass .wx-hint,html.glass .km-hint,html.glass .mv-hint,html.glass .as-pend,html.glass .rm-due{border-radius:18px;box-shadow:var(--glass-sheen);border-color:var(--glass-edge)}
+html.glass .mk-hint{background:linear-gradient(135deg,rgba(242,192,20,.20),var(--glass) 70%)}
+html.glass .wx-hint{background:linear-gradient(135deg,rgba(31,173,227,.16),var(--glass) 70%)}
+html.glass .km-hint{background:linear-gradient(135deg,rgba(31,157,99,.16),var(--glass) 70%)}
+html.glass .mv-hint{background:linear-gradient(135deg,rgba(60,141,47,.14),var(--glass) 70%)}
+html.glass .as-pend{background:linear-gradient(135deg,rgba(217,164,0,.20),var(--glass) 70%)}
+html.glass .rm-due{background:linear-gradient(135deg,rgba(10,106,168,.16),var(--glass) 70%)}
+
+/* Ô gõ: viên kính nổi, nút gửi như giọt nước */
+html.glass .composer{background:none}
+html.glass .composer .box{background:var(--shine),var(--glass);border:1px solid var(--glass-edge);border-radius:26px;box-shadow:var(--glass-sheen),0 14px 34px -12px rgba(12,42,62,.28)}
+html.glass .composer .box:focus-within{border-color:rgba(10,106,168,.45)}
+html.glass .composer.busy .box{box-shadow:0 0 0 4px var(--accent-soft),var(--glass-sheen),var(--glass-drop)}
+html.glass .send-btn{border-radius:50%;width:40px;height:40px;padding:0;background:radial-gradient(120% 90% at 30% 15%,rgba(255,255,255,.55),transparent 45%),linear-gradient(180deg,#1f8fd0,var(--accent));box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 6px 14px -4px rgba(10,106,168,.55)}
+html.glass .send-btn:has(.send-label:not(:empty)){width:auto;border-radius:20px;padding:0 14px}
+html.glass .stop-btn{border-radius:50%;background:var(--glass-hi);border-color:var(--glass-edge)}
+
+/* Nút, ô nhập, bảng chung */
+html.glass .btn{border-radius:12px;background:var(--glass-hi);border-color:var(--glass-edge);box-shadow:var(--glass-sheen)}
+html.glass .btn.primary{background:linear-gradient(180deg,#1f8fd0,var(--accent));border-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 14px -6px rgba(10,106,168,.6)}
+html.glass input,html.glass textarea,html.glass select{background:var(--glass-hi);border-color:var(--glass-edge)}
+html.glass .composer textarea{background:transparent}
+html.glass .card{border-color:var(--glass-edge);border-radius:20px}
+html.glass dialog::backdrop{background:rgba(8,24,36,.28);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+html.glass dialog .card{background:var(--glass-hi)}
+html.glass .toast{background:rgba(21,32,41,.78);color:#fff;border-radius:14px;box-shadow:0 10px 30px -10px rgba(0,0,0,.4)}
+
+/* ---------- Trang Quản trị ---------- */
+html.glass #v-admin{
+  --bg:transparent; --panel:var(--glass); --line:var(--glass-line); --field:var(--glass-hi); --term:var(--glass-lo);
+  --hover:rgba(255,255,255,.5); --accent-soft:rgba(10,106,168,.11);
+  --shadow:var(--glass-sheen),0 6px 20px -12px rgba(12,42,62,.25);
+  background:transparent;
+}
+html.glass #v-admin{
+  --glass:rgba(255,255,255,.20); --glass-hi:rgba(255,255,255,.40); --glass-lo:rgba(255,255,255,.12);
+  --glass-edge:rgba(255,255,255,.62); --glass-line:rgba(20,50,72,.10);
+  --glass-sheen:inset 1px 1px 0 rgba(255,255,255,.9),inset -1px -1px 0 rgba(255,255,255,.32),inset 0 0 24px rgba(255,255,255,.22);
+  --shine:linear-gradient(135deg,rgba(255,255,255,.40),rgba(255,255,255,.06) 36%,rgba(255,255,255,0) 60%,rgba(255,255,255,.16));
+  --txt-halo:0 1px 0 rgba(255,255,255,.55);
+  --glass-drop:0 10px 30px -8px rgba(12,42,62,.18),0 2px 6px rgba(12,42,62,.06); --solid:#f6f9fc;
+  padding-top:calc(var(--adm-hh,200px) + 18px);
+}
+/* Quản trị có nền sáng/tối riêng (nút "Nền tối"), nên có lớp màu loang riêng, cố định sau trang */
+html.glass #v-admin::before{content:"";position:fixed;inset:-10vmax;z-index:-1;pointer-events:none;
+  background:radial-gradient(12vmax 12vmax at 58% 40%,rgba(255,255,255,.45),transparent 70%),radial-gradient(38vmax 32vmax at 12% 8%,rgba(10,106,168,.48),transparent 70%),radial-gradient(34vmax 30vmax at 92% 22%,rgba(31,173,227,.42),transparent 70%),radial-gradient(30vmax 26vmax at 70% 96%,rgba(242,192,20,.32),transparent 70%),#e6f0f8}
+html.glass #v-admin[data-theme=dark]::before{background:radial-gradient(40vmax 32vmax at 12% 6%,rgba(10,106,168,.58),transparent 70%),radial-gradient(34vmax 30vmax at 92% 30%,rgba(31,173,227,.28),transparent 70%),#060c12}
+html.glass #v-admin[data-theme=dark]{
+  --glass:rgba(255,255,255,.06); --glass-hi:rgba(255,255,255,.11); --glass-lo:rgba(255,255,255,.035);
+  --glass-edge:rgba(255,255,255,.18); --glass-line:rgba(255,255,255,.08);
+  --glass-sheen:inset 1px 1px 0 rgba(255,255,255,.26),inset -1px -1px 0 rgba(255,255,255,.06),inset 0 0 22px rgba(255,255,255,.05);
+  --shine:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.02) 36%,rgba(255,255,255,0) 60%,rgba(255,255,255,.06));
+  --txt-halo:0 1px 2px rgba(0,0,0,.45);
+  --g-base:#060c12; --hover:rgba(255,255,255,.06); --accent-soft:rgba(77,181,230,.14);
+  --glass-drop:0 12px 36px -10px rgba(0,0,0,.6); --solid:#0b1219;
+  --shadow:var(--glass-sheen),0 10px 28px -14px rgba(0,0,0,.7);
+  background:transparent;
+}
+html.glass #v-admin .admin-head{margin:10px 12px 0;border:1px solid var(--glass-edge);border-radius:var(--r-big);background:var(--shine),var(--glass);box-shadow:var(--glass-sheen),var(--glass-drop)}
+html.glass #v-admin .admin-head{left:0;right:0}
+html.glass #v-admin .ad-groups button{border-radius:16px;background:var(--glass-hi);border-color:var(--glass-edge);box-shadow:var(--glass-sheen)}
+html.glass #v-admin .ad-groups button.on{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 78%,#fff),var(--accent));border-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 16px -6px var(--glow)}
+html.glass #v-admin .tabs:not(.single){border-top:none}
+html.glass #v-admin .tabs button{border-radius:999px;border-bottom:none;margin:6px 2px 8px;padding:7px 13px}
+html.glass #v-admin .tabs button.on{background:var(--glass-hi);box-shadow:var(--glass-sheen),0 0 0 1px var(--glass-edge);color:var(--accent)}
+html.glass #v-admin .card,html.glass #v-admin .dt{border-radius:20px;border-color:var(--glass-edge)}
+html.glass #v-admin .dt{background:linear-gradient(160deg,var(--glass-hi),var(--glass) 55%)}
+html.glass #v-admin .dt.term{background:var(--glass-lo)}
+html.glass #v-admin .btn{border-radius:12px}
+html.glass #v-admin .btn:not(.primary):not(.ad-back){background:var(--glass-hi)}
+html.glass #v-admin .btn.ad-back{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 75%,#fff),var(--accent));border-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 6px 16px -6px var(--glow)}
+html.glass #v-admin input,html.glass #v-admin textarea,html.glass #v-admin select{border-radius:12px}
+html.glass #v-admin .kpi{border-radius:12px;border-color:var(--glass-edge);background:var(--glass-lo)}
+html.glass #v-admin .ad-chip{border-radius:999px;border-color:var(--glass-edge);background:var(--glass-lo)}
+html.glass #v-admin .ad-chip.live{background:var(--accent);border-color:transparent}
+html.glass #v-admin .tblwrap{border-radius:14px}
+html.glass #v-admin .dt-steps button{background:var(--glass-hi);border-color:var(--glass-edge);box-shadow:var(--glass-sheen)}
+html.glass #v-admin .dt-steps li.ok button{background:color-mix(in srgb,var(--accent) 22%,var(--glass-hi));border-color:var(--accent)}
+html.glass .admin-head{background:var(--shine),var(--glass)}
+/* Các trang phụ khác (Sổ tay khách, Sổ số liệu, Tài sản, Luyện tập) dùng chung kiểu kính */
+html.glass .admin>.admin-head{margin:10px 12px 0;border:1px solid var(--glass-edge);border-radius:var(--r-big);box-shadow:var(--glass-sheen),var(--glass-drop);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+
+/* Ô và cột dính (sticky) cần nền đặc để chữ cuộn bên dưới không lẫn vào */
+html.glass .lg-tbl th:first-child,html.glass .lg-tbl td:first-child,html.glass .lg-tbl thead th,html.glass .kk-foot,html.glass .as-selbar{background:var(--solid)}
+html.glass .cu-searchbar{-webkit-backdrop-filter:var(--blur-s);backdrop-filter:var(--blur-s)}
+@media (max-width:640px){html.glass .org-mx .og-name{background:var(--solid)}}
+
+/* ---------- Màn vừa và điện thoại ---------- */
+@media (max-width:1180px){
+  html.glass .rpanel{inset:10px 10px 10px auto;height:auto;transform:translateX(calc(100% + 16px))}
+  html.glass .main.open-r .rpanel{transform:none}
+  html.glass .main.open-r .rp-shade,html.glass .main.open .side-shade{background:rgba(8,24,36,.22)}
+}
+@media (max-width:820px){
+  html.glass{--blur:var(--blur-s)}
+  html.glass .main{padding:0}
+  html.glass .side{inset:10px auto 10px 10px;height:auto;transform:translateX(calc(-100% - 16px));border-radius:22px}
+  html.glass .main.open .side{transform:none}
+  html.glass .chat-head{margin:8px 8px 0;border-radius:18px;min-height:52px}
+  html.glass .composer{padding:6px 8px 10px}
+  html.glass .composer .box{border-radius:24px}
+  html.glass .msg.ai .bubble{padding:10px 13px}
+  html.glass .chip{border-radius:16px}
+  html.glass #v-admin .admin-head{margin:8px 8px 0;border-radius:20px}
+  html.glass .admin>.admin-head{margin:8px 8px 0;border-radius:20px}
+}
+@media (max-width:640px){
+  html.glass #v-admin .ad-groups button{border-radius:14px}
+}
+
+/* ---------- Dự phòng ---------- */
+/* Trình duyệt không làm mờ được: kính đặc lại để chữ luôn đọc rõ */
+@supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){
+  html.glass{--glass:rgba(255,255,255,.93);--glass-hi:rgba(255,255,255,.97);--glass-lo:rgba(255,255,255,.85)}
+  html.glass .side{background:linear-gradient(160deg,#124a70,#09263c 55%,#061a2a)}
+}
+@media (prefers-color-scheme:dark){@supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){
+  html.glass{--glass:rgba(22,31,40,.95);--glass-hi:rgba(34,46,58,.97);--glass-lo:rgba(20,28,36,.9)}
+}}
+/* Người dùng bật "giảm độ trong suốt" trong máy: giữ hình dáng kính nhưng nền đặc */
+@media (prefers-reduced-transparency:reduce){
+  html.glass{--glass:rgba(255,255,255,.95);--glass-hi:#fff;--glass-lo:rgba(255,255,255,.9)}
+  html.glass .side,html.glass .rpanel,html.glass .chat-head,html.glass .composer .box,html.glass #v-admin .admin-head{-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+@media (prefers-reduced-motion:reduce){html.glass .chip:hover{transform:none}}
