@@ -10,6 +10,8 @@ import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 import { geminiTranscribe } from './lib/stt.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
+import { markdownToPdf } from './lib/pdf.mjs';
+import { assemblePdf } from './lib/pdfedit.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
@@ -34,7 +36,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.43.0';
+const VERSION = '0.44.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -539,12 +541,20 @@ Cách trả lời:
 {"file": "Tên file gốc.xlsx", "tenFile": "Bao cao thu kho 02-12", "o": [{"sheet": "Tong hop", "o": "B8", "gt": 5}, {"sheet": "Tong hop", "o": "B6", "gt": "Kho Nghệ An"}]}
 \`\`\`
   Quy tắc: "o" là địa chỉ ô theo nội dung file (cột chữ + số dòng); số để dạng số (không dấu chấm phân cách); KHÔNG điền vào ô đang có công thức (bắt đầu bằng "="), Excel sẽ tự tính; chỉ điền ô nhập liệu; ô chưa có dữ liệu thì bỏ trống, không tự bịa số 0. Ngoài khối, nói ngắn đã điền những gì và những ô còn thiếu số.
-- Khi người dùng cần BÁO CÁO / VĂN BẢN dạng file để gửi (Word, PDF, in ra), viết toàn bộ báo cáo trong đúng một khối như sau (dòng đầu sau chữ baocao là tên file; bên trong dùng Markdown: # tiêu đề, ## mục, bảng |...|, gạch đầu dòng, **đậm**; không lồng dấu \`\`\` bên trong):
+- Khi người dùng cần BÁO CÁO / VĂN BẢN dạng file Word hoặc để in ra (KHÔNG phải PDF), viết toàn bộ báo cáo trong đúng một khối như sau (dòng đầu sau chữ baocao là tên file; bên trong dùng Markdown: # tiêu đề, ## mục, bảng |...|, gạch đầu dòng, **đậm**; không lồng dấu \`\`\` bên trong):
 \`\`\`baocao Bao cao ton kho Nghe An 29-11
 # BÁO CÁO ...
 ...
 \`\`\`
   Hệ thống sẽ tự đổi khối này thành file Word và trang in để Lưu PDF. Ngoài khối, chỉ viết 1–3 câu tóm tắt và những điểm cần người dùng kiểm tra. Báo cáo phải đầy đủ, không bỏ dở.
+- Khi người dùng cần FILE PDF (nói rõ PDF, hoặc gửi PDF lên rồi muốn nhận lại PDF đã dịch / sửa / tóm tắt / soạn lại / làm công văn, báo giá… dạng PDF), viết toàn bộ nội dung trong đúng một khối như sau (dòng đầu sau chữ pdf là tên file; bên trong dùng Markdown như khối baocao: # tiêu đề, ## mục, bảng |...|, gạch đầu dòng, **đậm**, *nghiêng*; không lồng dấu \`\`\` bên trong):
+\`\`\`pdf Bao gia tu lanh Samsung 27-12
+# BÁO GIÁ ...
+...
+\`\`\`
+  Hệ thống tự đổi khối này thành file PDF khổ A4 (tiếng Việt đủ dấu, bảng kẻ khung, số trang) và hiện nút tải ngay dưới câu trả lời. Cần nhiều file PDF thì viết nhiều khối. Ngoài khối, chỉ viết 1–3 câu tóm tắt. Nội dung phải đầy đủ, không bỏ dở. Sửa nội dung một PDF đã gửi thì viết lại toàn bộ nội dung đã sửa vào khối pdf (trình bày mới gọn gàng, không giống hệt bản gốc) và nói rõ điều đó.
+- Khi người dùng muốn GỘP nhiều file PDF, TÁCH / LẤY RA một số trang, XÓA trang, XOAY trang, ĐỔI THỨ TỰ trang của PDF đã gửi, hoặc GOM ẢNH đã gửi (ảnh chụp chứng từ, hóa đơn…) thành một file PDF: gọi công cụ xu_ly_pdf (giữ nguyên trang gốc, không viết lại). Mỗi lần gọi ra một file; tách thành nhiều file thì gọi nhiều lần. Hệ thống tự gắn nút tải dưới câu trả lời, không tự viết đường dẫn hay mã [[file]]. Trả lời ngắn: đã làm file gì, bao nhiêu trang.
+- Chưa làm được với PDF: sửa chữ ngay trên trang gốc mà giữ y hệt trình bày cũ, ký tên / đóng dấu, mở PDF có mật khẩu. Gặp các việc này thì nói rõ, và đề xuất làm file PDF mới bằng khối pdf nếu phù hợp.
 - Không truy cập trực tiếp Bravo, Warehouse hay mạng nội bộ. Số tồn kho chỉ lấy từ bảng tồn đã đồng bộ (công cụ tra_ton_kho) hoặc file người dùng gửi.
 - Không yêu cầu hay lưu mật khẩu, số tài khoản ngân hàng.
 - THÔNG TIN CÁ NHÂN CỦA NGƯỜI KHÁC (lương, thu nhập, thưởng phạt, số điện thoại, địa chỉ nhà, CCCD, số tài khoản, sức khỏe, gia đình, công nợ cá nhân của đồng nghiệp): không nêu, không đoán, không suy ra. Chỉ được dùng khi thông tin đó nằm trong chính file/tin nhắn người đang hỏi gửi trong cuộc trò chuyện này, và chỉ cho đúng việc họ cần làm. Bị hỏi về người khác mà không có trong file của người hỏi thì nói em không có và không cung cấp thông tin cá nhân của người khác. Tuyệt đối không đưa loại thông tin này vào ghi_nho kiểu ghi về người khác hay vào de_xuat_kien_thuc.
@@ -631,7 +641,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   return msg;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
-const TOOL_STATUS = { khop_ma_hang: 'Đang dò mã hàng trong danh mục…', tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_khach: 'Đang xem sổ tay khách hàng…', ghi_khach: 'Đang ghi vào sổ tay khách hàng…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)' };
+const TOOL_STATUS = { khop_ma_hang: 'Đang dò mã hàng trong danh mục…', tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_khach: 'Đang xem sổ tay khách hàng…', ghi_khach: 'Đang ghi vào sổ tay khách hàng…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)', xu_ly_pdf: 'Đang làm file PDF…' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -672,10 +682,31 @@ function materializeFills(owner, text, convFiles = []) {
   });
 }
 
+// Đổi khối ```pdf thành file PDF tải về (0.44.0)
+function materializePdfs(owner, text, files) {
+  return text.replace(/```pdf(?![\w-])[ \t]*([^\n]*)\n([\s\S]*?)(```|$)/g, (all, title, md) => {
+    if (!md.trim()) return all;
+    try {
+      const base = String(title || 'Tai lieu').replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\[\]]+/g, ' ').trim().slice(0, 80) || 'Tai lieu';
+      const r = markdownToPdf(base, md);
+      const id = newId();
+      const fname = base + '.pdf';
+      fs.mkdirSync(P('out', owner), { recursive: true });
+      fs.writeFileSync(P('out', owner, id + '.pdf'), r.buf);
+      writeJson(P('out', owner, id + '.json'), { name: fname, at: Date.now(), fmt: 'pdf', pages: r.pages });
+      files.push({ id, name: fname });
+      return `\n[[file:${id}:${fname}]]\n`;
+    } catch (e) {
+      logErr('pdf', e);
+      return '\n_(Không tạo được file PDF từ câu trả lời này. Hãy bảo AI "xuất lại file PDF".)_\n';
+    }
+  });
+}
+
 // Đổi khối ```excel thành file tải về
 function materializeExcel(owner, text, convFiles) {
-  text = materializeFills(owner, materializeReports(owner, text), convFiles);
   const files = [];
+  text = materializePdfs(owner, materializeFills(owner, materializeReports(owner, text), convFiles), files);
   const out = text.replace(/```excel\s*\n([\s\S]*?)```/g, (all, json) => {
     try {
       const spec = JSON.parse(json);
@@ -1815,6 +1846,13 @@ function dataTools(u) {
       nhom_theo: { type: 'array', items: { type: 'string' }, description: 'tên cột (hoặc chữ cột A, B…)' },
       tinh: { type: 'array', items: { type: 'object', properties: { cot: { type: 'string' }, phep: { type: 'string', enum: ['tong', 'dem', 'dem_so', 'trung_binh', 'nho_nhat', 'lon_nhat', 'dem_khac_nhau'] }, ten: { type: 'string' } }, required: ['phep'] } },
       sap_xep: { type: 'object', properties: { cot: { type: 'string' }, giam: { type: 'boolean' } } }, gioi_han: { type: 'integer' } }, required: ['tinh'] } },
+  { name: 'xu_ly_pdf', description: 'Tạo MỘT file PDF bằng cách ghép các trang có sẵn, giữ nguyên trang gốc: gộp nhiều PDF, lấy ra / tách một số trang, bỏ trang, xoay, đổi thứ tự, gom ảnh (JPG/PNG) người dùng đã gửi thành PDF (mỗi ảnh một trang A4). Các phần ghép theo đúng thứ tự trong "phan". Tách thành nhiều file thì gọi nhiều lần. File PDF có mật khẩu thì không mở được.',
+    input_schema: { type: 'object', properties: {
+      ten_file: { type: 'string', description: 'tên file kết quả, không cần .pdf, vd "Hoa don thang 12 (gop)"' },
+      phan: { type: 'array', description: 'các phần ghép theo thứ tự', items: { type: 'object', properties: {
+        file: { type: 'string', description: 'tên file PDF hoặc ảnh đã gửi trong cuộc trò chuyện (hoặc file PDF AI vừa tạo)' },
+        trang: { type: 'string', description: 'chỉ với PDF: các trang lấy, vd "1-3,5,8-" (8- là từ trang 8 đến hết, "cuối" là trang cuối); bỏ trống = tất cả. Bỏ trang = chọn các trang còn lại; đổi thứ tự = liệt kê theo thứ tự mới, vd "3,1,2"' },
+        xoay: { type: 'integer', enum: [0, 90, 180, 270], description: 'xoay thêm theo chiều kim đồng hồ' } }, required: ['file'] } } }, required: ['ten_file', 'phan'] } },
   { name: 'ghi_so_lieu', description: 'Ghi số liệu báo cáo NGÀY của người đang hỏi vào sổ riêng của họ (mỗi lần họ gửi số báo cáo ngày đều phải ghi). Gửi lại cùng ngày thì thay số cũ. Ghi đúng tên chỉ tiêu như trong mẫu (vd "Doanh thu hôm nay (đ)"). KHÔNG ghi ô công thức (máy tự tính).',
     input_schema: { type: 'object', properties: { mau: { type: 'string', description: 'tên mẫu báo cáo, vd "Báo cáo bán hàng ngày"' }, ngay: { type: 'string', description: 'dd/mm/yyyy' }, so_lieu: { type: 'object', description: '{tên chỉ tiêu: giá trị}' },
       loai: { type: 'object', description: 'tùy chọn {tên chỉ tiêu: trong_ngay|thoi_diem|co_dinh|chu}: trong_ngay = phát sinh trong ngày (cộng dồn); thoi_diem = số dư tại thời điểm (không cộng); co_dinh = khoán/hạn mức/họ tên' } }, required: ['mau', 'ngay', 'so_lieu'] } },
@@ -1883,11 +1921,47 @@ function convFileRows(owner, convFiles, name, sheet) {
   const sh = sheets.find((s) => s.name === sheet) || sheets.find((s) => sheet && s.name.toLowerCase().includes(String(sheet).toLowerCase())) || sheets.find((s) => s.rows.length > 1) || sheets[0];
   return { meta, sheet: sh.name, rows: sh.rows };
 }
+// 0.44.0: ghép trang PDF / ảnh đã gửi thành một file PDF mới
+function pdfTool(owner, convFiles, convId, input) {
+  const parts = Array.isArray(input.phan) ? input.phan.slice(0, 40) : [];
+  if (!parts.length) throw Error('Chưa chọn file nào để làm PDF.');
+  const ups = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && ['pdf', 'image'].includes(m.kind) && fs.existsSync(P('files', owner, m.id + '.bin')))
+    .map((m) => ({ name: m.name, kind: m.kind, ext: m.ext, path: P('files', owner, m.id + '.bin') }));
+  const conv = convId ? readJson(convPath(owner, convId), null) : null;
+  const outs = (conv?.msgs || []).flatMap((m) => m.files || []).map((f) => ({ f, meta: safeId(f.id) && readJson(P('out', owner, f.id + '.json'), null) }))
+    .filter((x) => x.meta?.fmt === 'pdf' && fs.existsSync(P('out', owner, x.f.id + '.pdf'))).map((x) => ({ name: x.meta.name, kind: 'pdf', ext: 'pdf', path: P('out', owner, x.f.id + '.pdf') }));
+  const pool = [...ups, ...outs];
+  if (!pool.length) throw Error('Cuộc trò chuyện chưa có file PDF hay ảnh nào. Nhờ người dùng gửi file lên trước.');
+  const norm = (x) => String(x || '').toLowerCase().normalize('NFC').trim();
+  const pick = (want) => {
+    const w = norm(want), w2 = w.replace(/\.(pdf|jpe?g|png|webp|gif)$/, '');
+    return [...pool].reverse().find((m) => norm(m.name) === w) || [...pool].reverse().find((m) => w2 && norm(m.name).includes(w2)) || null;
+  };
+  const used = [];
+  const src = parts.map((p) => {
+    const m = pick(p.file);
+    if (!m) throw Error(`Không thấy file "${p.file}" trong cuộc trò chuyện. Các file có: ${pool.map((x) => x.name).join(', ')}`);
+    used.push(m.name);
+    const buf = fs.readFileSync(m.path);
+    return m.kind === 'pdf' ? { pdf: buf, pages: p.trang, rotate: p.xoay } : { image: buf, ext: m.ext, rotate: p.xoay };
+  });
+  const base = String(input.ten_file || 'Tai lieu').replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\[\]]+/g, ' ').trim().slice(0, 80) || 'Tai lieu';
+  let r;
+  try { r = assemblePdf(src, base); } catch (e) { throw Error('Không làm được file PDF: ' + e.message); }
+  if (r.buf.length > 60 * 1024 * 1024) throw Error('File PDF kết quả quá lớn (trên 60 MB). Chia thành nhiều file nhỏ hơn.');
+  const id = newId();
+  const fname = base + '.pdf';
+  fs.mkdirSync(P('out', owner), { recursive: true });
+  fs.writeFileSync(P('out', owner, id + '.pdf'), r.buf);
+  writeJson(P('out', owner, id + '.json'), { name: fname, at: Date.now(), fmt: 'pdf', pages: r.pages, from: used });
+  return { da_tao: true, ten_file: fname, so_trang: r.pages, dung_lieu_kb: Math.round(r.buf.length / 1024), ghi_chu: 'Hệ thống tự gắn nút tải file này dưới câu trả lời.', _file: { id, name: fname } };
+}
 function runDataTool(u, convFiles, name, input, convId) {
   const today = vnDate();
   switch (name) {
     case 'tinh_toan': return (input.bieu_thuc || []).slice(0, 30).map((e) => { try { return { bieu_thuc: e, ket_qua: evalExpr(e) }; } catch (err) { return { bieu_thuc: e, loi: err.message }; } });
     case 'tinh_bang': { const t = convFileRows(u.u, convFiles, input.file, input.sheet); return { file: t.meta.name, sheet: t.sheet, ...tableCalc(t.rows, input) }; }
+    case 'xu_ly_pdf': return pdfTool(u.u, convFiles, convId, input);
     case 'ghi_so_lieu': return ledger.record(u.u, { book: input.mau, day: input.ngay, values: input.so_lieu, kinds: input.loai || {} }, today);
     case 'xem_so_lieu': { const r = ledger.summary(u.u, { book: input.mau, from: input.tu_ngay, to: input.den_ngay, metrics: input.chi_tieu }, today); if (input.goi_y_cho_ngay && r.book) r.goi_y_dien_san = ledger.prefill(u.u, r.book, input.goi_y_cho_ngay, today).goi_y; return r; }
     case 'ghi_nho': { const lim = memLimitOf(u); const tag = pickGroup(memGroupsOf(u.dept), input.nhan); const r = ledger.addNote(u.u, input.noi_dung, { tag, limit: lim, suggest: tag === 'Khác' ? input.de_xuat_nhom : '' }); return { da_ghi: true, so_dieu: r.notes.length, han_muc: lim, ...(r.dropped ? { da_bo_dieu_lau_khong_dung: r.dropped } : {}) }; }
@@ -2165,6 +2239,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   let totalUsd = 0;
   const usageSum = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   const images = [];
+  const toolFiles = []; // file PDF do công cụ xu_ly_pdf tạo
   const notes = [];
   let j;
   let imageVnd = 0;
@@ -2270,6 +2345,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
         if (c.name !== 'tao_anh') {
           try {
             const out = runDataTool(u, convFiles, c.name, c.input || {}, conv.id);
+            if (c.name === 'xu_ly_pdf' && out._file) { toolFiles.push(out._file); delete out._file; notes.push(`[Đã tạo file PDF: ${out.ten_file} — ${out.so_trang} trang]`); }
             if (c.name === 'dat_nhac') notes.push(`[Đã đặt nhắc việc: ${out.noi_dung} — ${out.luc}${out.lap !== 'một lần' ? ', ' + out.lap : ''}]`);
             if (c.name === 'khop_ma_hang') { orderLines += out.so_dong; notes.push(`[Đã khớp mã đơn khách: ${out.so_dong} dòng, ${out.chac} chắc, ${out.can_xem} cần xem, ${out.khong_thay} không thấy]`); }
             if (c.name === 'ghi_khach') notes.push(`[Đã ghi sổ tay khách hàng: ${out.the_khach.ten_khach}${out.khach_moi ? ' (khách mới)' : ''}]`);
@@ -2313,8 +2389,9 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   // Nguồn tra trên mạng: ưu tiên nguồn được trích dẫn, không có thì 3 kết quả đầu
   const srcs = [...(webCited.size ? webCited : new Map([...webSeen].slice(0, 3)))].slice(0, research ? 12 : 5);
   if (srcs.length && !stopped && !(research && /\n#{1,3}\s*Nguồn/i.test(raw))) raw = raw.trim() + '\n\n**Nguồn tra cứu:** ' + srcs.map(([url, t]) => `[${String(t).replace(/[[\]]/g, '').slice(0, 70)}](${url})`).join(' · ');
-  raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : '(AI không trả lời)');
-  const { text: shown, files } = materializeExcel(u.u, raw, convFiles);
+  raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : toolFiles.length ? 'Đã tạo file PDF.' : '(AI không trả lời)');
+  let { text: shown, files } = materializeExcel(u.u, raw, convFiles);
+  for (const f of toolFiles) if (!shown.includes(`[[file:${f.id}:`)) { shown = (shown ? shown + '\n\n' : '') + `[[file:${f.id}:${f.name}]]`; files.push(f); }
   const vnd = totalUsd * s.usdVnd;
   if (catalog) userMsg.cat = 1; // để câu sau cùng cuộc biết vừa kèm danh mục (giữ bộ nhớ đệm)
   conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, route: { tier: tierOfModel(model, s), auto: route.auto, why: route.why }, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
@@ -3254,6 +3331,12 @@ async function route(req, res) {
     const owner = url.searchParams.get('u') && isOwner(u) ? url.searchParams.get('u') : u.u;
     const meta = safeId(mm[1]) && readJson(P('out', owner, mm[1] + '.json'), null);
     if (!meta || meta.kind) return send(res, 404, { error: 'File không còn' });
+    if (meta.fmt === 'pdf') {
+      return send(res, 200, fs.readFileSync(P('out', owner, mm[1] + '.pdf')), {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="tai-lieu.pdf"; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
+      });
+    }
     const buf = fs.readFileSync(P('out', owner, mm[1] + '.xlsx'));
     return send(res, 200, buf, {
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

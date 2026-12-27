@@ -15,7 +15,7 @@ Cuối lệnh in ra **địa chỉ cổng** (dạng `https://<ip>.sslip.io`) và
 - Xem nhật ký: `journalctl -u aigate -f`.
 
 ## Dữ liệu
-`/var/lib/aigate`: `users.json` (mật khẩu đã băm scrypt), `settings.json` (khóa API mã hóa AES-256-GCM bằng `secret.key`), `convs/` (trò chuyện), `files/` (file tải lên), `out/` (Excel AI tạo), `usage.jsonl` (chi phí từng lượt).
+`/var/lib/aigate`: `users.json` (mật khẩu đã băm scrypt), `settings.json` (khóa API mã hóa AES-256-GCM bằng `secret.key`), `convs/` (trò chuyện), `files/` (file tải lên), `out/` (Excel, PDF AI tạo), `usage.jsonl` (chi phí từng lượt).
 
 Sao lưu: xem mục **Sao lưu cuối ngày (0.16.0)** bên dưới; chép tay thì chép cả thư mục `/var/lib/aigate`.
 
@@ -110,6 +110,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Quản trị (quản trị và quản trị cao nhất): bật/tắt, giờ thu, ngưỡng %, tự hiện hay không, chỉ lấy mã khớp, hãng, danh sách trang, **ai được xem** theo vai trò, **Thu ngay**, bảng kết quả từng trang (đọc được bao nhiêu mã, trang nào bị robots.txt chặn, lỗi gì).
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
+
+## Tạo file PDF có nút tải (0.44.0)
+Cứ khi nào kết quả cần là file PDF, AI làm ra file và tin trả lời có nút **⬇ Tải tên-file.pdf** (như file Excel).
+- **Tạo PDF mới:** công văn, báo giá, báo cáo; hoặc dịch / sửa / tóm tắt một PDF đã gửi rồi xuất lại PDF. AI viết khối ` ```pdf Tên file ` (Markdown), máy chủ dựng file A4: tiếng Việt đủ dấu, tiêu đề, mục, gạch đầu dòng, chữ đậm/nghiêng, bảng kẻ khung (dòng tiêu đề lặp lại khi sang trang), số trang ở chân. Sửa nội dung thì AI làm lại thành file mới, trình bày gọn nhưng không giống hệt bản gốc.
+- **Xử lý PDF đã gửi, giữ nguyên trang gốc** (công cụ `xu_ly_pdf`): gộp nhiều file, tách / lấy vài trang, bỏ trang, xoay, đổi thứ tự, gom ảnh JPG/PNG (ảnh chụp điện thoại tự xoay đúng chiều) thành PDF. Ghép được cả file PDF AI vừa tạo trong cùng cuộc trò chuyện.
+- Chưa làm được: sửa chữ ngay trên trang gốc mà giữ y hệt trình bày, ký tên / đóng dấu, mở PDF có mật khẩu (AI sẽ nói rõ).
+- Không cần thư viện ngoài, không cài thêm gì lên máy chủ, không tốn thêm tiền AI (file dựng trên máy chủ). Phông nhúng: Liberation Serif (kiểu Times New Roman, giấy phép SIL OFL, thư mục `fonts/`), chỉ giữ các chữ đã dùng nên file nhẹ (báo cáo 2 trang ~50 KB).
+- Mã: `lib/pdf.mjs` (dựng PDF, ảnh → trang), `lib/ttf.mjs` (đọc và cắt bớt phông), `lib/pdfedit.mjs` (đọc PDF có sẵn: xref thường, xref dạng luồng, object stream, tự dò lại khi xref hỏng). File lưu ở `out/<người dùng>/<id>.pdf`.
+- Kiểm thử: `node test/v044.mjs` (máy có `pdftotext` thì kiểm cả chữ tiếng Việt và thứ tự trang).
 
 ## Giao diện kính kiểu liquid glass (0.43.0)
 

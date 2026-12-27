@@ -482,7 +482,7 @@ q.addEventListener('input', () => { try { localStorage.setItem(DRAFT_KEY(), q.va
 function restoreDraft() { try { const v = localStorage.getItem(DRAFT_KEY()); if (v && !q.value) { q.value = v; autoSize(); } } catch {} }
 function clearDraft() { try { localStorage.removeItem(DRAFT_KEY()); } catch {} }
 // ---------- Trả lời dạng stream: chữ hiện dần, trạng thái từng bước ----------
-const hideBlocks = (t) => t.replace(/`{1,3}[a-z]*$/, '').replace(/```(excel|baocao|dienfile|taoanh|bieudo)[\s\S]*?(```|$)/g, (all, kind, end) => (kind === 'taoanh' || kind === 'bieudo') && end ? all : `\n\n⏳ **${kind === 'baocao' ? 'Đang soạn file Word…' : kind === 'dienfile' ? 'Đang điền vào file mẫu…' : kind === 'taoanh' ? 'Đang chuẩn bị đề xuất ảnh…' : kind === 'bieudo' ? 'Đang vẽ biểu đồ…' : 'Đang tạo file Excel…'}**\n\n`);
+const hideBlocks = (t) => t.replace(/`{1,3}[a-z]*$/, '').replace(/```(excel|baocao|dienfile|taoanh|bieudo|pdf)(?![\w-])[\s\S]*?(```|$)/g, (all, kind, end) => (kind === 'taoanh' || kind === 'bieudo') && end ? all : `\n\n⏳ **${kind === 'baocao' ? 'Đang soạn file Word…' : kind === 'pdf' ? 'Đang tạo file PDF…' : kind === 'dienfile' ? 'Đang điền vào file mẫu…' : kind === 'taoanh' ? 'Đang chuẩn bị đề xuất ảnh…' : kind === 'bieudo' ? 'Đang vẽ biểu đồ…' : 'Đang tạo file Excel…'}**\n\n`);
 function streamUi(wait) {
   const bubble = $('.bubble', wait), st = $('.live-status', wait), tm = $('.live-time', wait);
   let text = '', raf = 0;
