@@ -111,6 +111,7 @@
           <button class="rp-item" id="btn-market" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Giá đối thủ</span><span id="mk-badge" class="badge" hidden></span></button>
           <button class="rp-item" id="btn-promo" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12v8H4v-8M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z"/></svg><span>Khuyến mãi hãng</span><span id="km-badge" class="badge" hidden></span></button>
           <button class="rp-item" id="btn-remind" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg><span>Nhắc việc</span><span id="rm-badge" class="badge" hidden></span></button>
+          <button class="rp-item" id="btn-calls"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg><span>Việc hôm nay</span><span class="badge" id="calls-badge" hidden></span></button>
           <button class="rp-item" id="btn-cust"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><circle cx="12" cy="8.5" r="2"/></svg><span>Sổ tay khách</span></button>
           <button class="rp-item" id="btn-ledger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg><span>Sổ số liệu</span></button>
           <button class="rp-item" id="btn-assets"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Tài sản</span><span id="as-badge" class="badge" hidden></span></button>
@@ -149,6 +150,26 @@
         <form id="f-note" class="row"><input name="t" placeholder="Thêm điều cần nhớ, vd: phụ trách Nghệ An – Hà Tĩnh" maxlength="300"><select name="tag" style="width:auto"></select><button class="btn">Thêm</button></form>
       </div>
       <div id="lg-books"></div>
+    </div>
+  </section>
+
+  <!-- Việc gọi hàng hôm nay (0.45.0) -->
+  <section id="v-calls" class="admin hidden">
+    <div class="admin-head">
+      <button class="btn" id="btn-calls-back">← Về trò chuyện</button>
+      <h1 id="ca-title">Việc hôm nay</h1>
+      <select id="ca-user" hidden style="width:auto"></select>
+      <select id="ca-day" style="width:auto"></select>
+    </div>
+    <div class="admin-body">
+      <div class="tab card ca-head">
+        <div class="ca-prog"><div class="ca-bar"><i id="ca-bar"></i></div><span id="ca-count"></span></div>
+        <p class="muted" id="ca-data"></p>
+        <div class="row ca-filters"><button class="btn on" data-caf="todo">Chưa xong</button><button class="btn" data-caf="all">Tất cả</button><button class="btn" data-caf="done">Đã xong</button><button class="btn" id="ca-find-btn">Lọc theo sản phẩm</button></div>
+        <form id="ca-find" class="row" hidden><input name="q" placeholder="Mã, nhóm hoặc hãng, vd RT234, máy sấy, Hitachi" autocomplete="off"><button class="btn">Tìm nhà hay lấy</button></form>
+        <div id="ca-find-out"></div>
+      </div>
+      <div id="ca-list" class="ca-list"></div>
     </div>
   </section>
 
@@ -295,6 +316,7 @@
         <button data-tab="t-users" data-grp="g-people">Tài khoản</button>
         <button data-tab="t-org" data-grp="g-people">Bộ phận &amp; vai trò</button>
         <button data-tab="t-zalo" data-grp="g-people">Zalo trực</button>
+        <button data-tab="t-calls" data-grp="g-people">Giao việc</button>
         <button data-tab="t-kb" data-grp="g-data">Kiến thức <span id="kb-badge" class="badge" hidden></span></button>
         <button data-tab="t-stock" data-grp="g-data">Hàng tồn <span id="st-badge" class="badge" hidden></span></button>
         <button data-tab="t-wx" data-grp="g-data">Vùng &amp; thời tiết</button>
@@ -498,6 +520,26 @@
         <p class="muted" id="kb-cat"></p>
         <table class="tbl" id="kb-docs"></table>
         </div>
+      </div>
+      <div id="t-calls" class="tab card hidden">
+        <h2>Giao việc gọi hàng</h2>
+        <p class="muted">Mỗi sáng AIGate giao cho mỗi nhân viên khoảng 50 cuộc gọi, xếp từ đại lý dễ lấy hàng nhất xuống, tính từ số bán hàng anh dán ở đây. Thu nợ tạm chưa làm.</p>
+        <div id="sl-state" class="muted"></div>
+        <h2>1. Dán số bán hàng</h2>
+        <p class="muted">Trên Warehouse mở <b>Báo cáo bán hàng</b>, bôi đen cả bảng từ dòng <b>Ngày</b> đến dòng <b>Tổng cộng</b>, chép (Ctrl+C) rồi dán vào ô dưới. Một ngày hay cả tháng đều được. Dán lại một ngày đã có thì AIGate thay cả ngày đó. Ghi chú đầu đơn (CCCD, số điện thoại) không được lưu.</p>
+        <textarea id="sl-paste" rows="6" placeholder="Dán báo cáo bán hàng vào đây…" style="font-family:monospace;font-size:12px"></textarea>
+        <div class="row"><button class="btn" id="sl-preview">Xem trước</button><button class="btn primary" id="sl-save" disabled>Lưu số này</button><span class="muted" id="sl-out"></span></div>
+        <div id="sl-prev"></div>
+        <h2>2. Nối tên nhân viên với tài khoản</h2>
+        <p class="muted">Báo cáo chỉ có tên người lên đơn. Nối một lần, các lần dán sau AIGate tự nhận.</p>
+        <div class="tblwrap"><table class="tbl" id="sl-staff"></table></div>
+        <h2>3. Giao khách cho tài khoản</h2>
+        <p class="muted">Tick khách rồi chọn người nhận, hoặc kéo khách thả vào tên người ở hàng dưới. Gợi ý là người lên đơn gần nhất, anh duyệt rồi mới giao.</p>
+        <div class="row"><input id="sl-q" placeholder="Tìm khách…" style="max-width:260px"><select id="sl-f" style="width:auto"><option value="none">Chưa ai giữ</option><option value="all">Tất cả khách</option><option value="other">Có đơn của người khác</option></select><select id="sl-to" style="width:auto"></select><button class="btn primary" id="sl-give">Giao khách đã tick</button><button class="btn" id="sl-suggest">Nhận cả nhóm theo gợi ý</button></div>
+        <div class="sl-people" id="sl-people"></div>
+        <div class="tblwrap sl-cust"><table class="tbl" id="sl-cust"></table></div>
+        <h2>4. Hôm nay từng người</h2>
+        <div class="tblwrap"><table class="tbl" id="sl-board"></table></div>
       </div>
       <div id="t-stock" class="tab card hidden">
         <h2>Hàng tồn</h2>

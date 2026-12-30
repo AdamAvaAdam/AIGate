@@ -101,7 +101,7 @@ function md(src) {
 
 // ---------- Màn hình ----------
 // 0.34.0: các trang phụ ghi một bước vào lịch sử, nên nút quay lại của điện thoại/trình duyệt đưa về khung trò chuyện thay vì thoát app
-const SUB_VIEWS = ['#v-admin', '#v-ledger', '#v-assets', '#v-cust', '#v-coach'];
+const SUB_VIEWS = ['#v-admin', '#v-ledger', '#v-assets', '#v-cust', '#v-coach', '#v-calls'];
 let viewPopping = false;
 if (history.state?.aigSub) history.replaceState(null, '', location.href); // tải lại trang khi đang ở trang phụ
 function show(id) {
@@ -1272,7 +1272,7 @@ $('#ar-save').onclick = async () => {
 
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-zalo'], admin: ['t-dash', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-promo', 't-wx'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-zalo', 't-calls'], admin: ['t-dash', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-calls'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -1397,7 +1397,7 @@ $$('#ad-groups button[data-grp]').forEach((gb) => (gb.onclick = () => {
 $$('.tabs button').forEach((b) => (b.onclick = () => {
   $$('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
   admGroups(); admSave(b.dataset.tab, b.dataset.grp);
-  $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
+  $$('#v-admin .tab[id^="t-"]').forEach((t) => t.classList.toggle('hidden', t.id !== b.dataset.tab));
   if (b.dataset.tab === 't-dash') loadDash();
   if (b.dataset.tab === 't-users') loadUsers();
   if (b.dataset.tab === 't-org') loadOrg();
@@ -1405,6 +1405,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-sys') { loadDiag(); loadDomain(); loadBackup(); loadUpd(); }
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
+  if (b.dataset.tab === 't-calls') loadCallsAdmin();
   if (b.dataset.tab === 't-market') loadMarketAdmin();
   if (b.dataset.tab === 't-promo') loadPromoAdmin();
   if (b.dataset.tab === 't-wx') { loadWxAdmin(); loadMvAdmin(); }
@@ -3610,3 +3611,186 @@ $('#f-og-dept').addEventListener('submit', async (e) => { e.preventDefault(); co
 $('#f-og-role').addEventListener('submit', async (e) => { e.preventDefault(); const n = e.target.name.value.trim(); if (n && await ogDo({ act: 'role-add', name: n, base: e.target.base.value }, 'Đã thêm vai trò')) e.target.reset(); });
 // Nút "Đổi ở Bộ phận & vai trò" ở thẻ Hàng tồn và Giá đối thủ
 document.addEventListener('click', (e) => { if (!e.target.closest('[data-org-open]')) return; const t = $('.tabs button[data-tab="t-org"]'); if (t && !t.hidden) { t.click(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+
+// ---------- Việc gọi hàng hôm nay (0.45.0) ----------
+let CA = { u: '', day: '', data: null, filter: 'todo', form: '', card: {} };
+const caDate = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '');
+const caTime = (ms) => new Date(ms).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+const caStatus = { todo: 'Chưa làm', retry: 'Gọi lại', later: 'Hẹn lại', done: 'Hoàn thành', unreachable: 'Không liên hệ được' };
+async function loadCalls() {
+  let r;
+  try { r = await api('/api/calls?' + new URLSearchParams({ ...(CA.u ? { u: CA.u } : {}), ...(CA.day ? { day: CA.day } : {}) })); } catch (e) { return toast(e.message); }
+  CA.data = r;
+  $('#ca-title').textContent = r.self ? 'Việc hôm nay' : `Việc của ${r.name}`;
+  const sel = $('#ca-user'); sel.hidden = !r.people;
+  if (r.people) sel.innerHTML = r.people.map((x) => `<option value="${esc(x.u)}"${x.u === r.u ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : '') + (x.owned ? ` (${x.owned} khách)` : ''))}</option>`).join('');
+  const days = [...new Set([...(r.days || []), r.today])].sort().reverse();
+  $('#ca-day').innerHTML = days.map((d) => `<option value="${d}"${d === r.day ? ' selected' : ''}>${d === r.today ? 'Hôm nay' : caDate(d)}</option>`).join('');
+  const s = r.summary || {};
+  $('#ca-count').textContent = r.items.length ? `${s.done}/${s.total} việc xong · ${s.co_don || 0} có đơn · ${s.hen_lay || 0} hẹn lấy` : '';
+  $('#ca-bar').style.width = r.items.length ? Math.round((s.done / s.total) * 100) + '%' : '0';
+  $('#ca-data').textContent = r.span ? `Số bán hàng đến ngày ${caDate(r.span.to)}${r.dataAt ? `, anh dán lúc ${caTime(r.dataAt)}` : ''}.` : 'Chưa có số bán hàng.';
+  renderCalls();
+}
+function caResultForm(x) {
+  const R = CA.data.results, W = CA.data.reasons;
+  return `<form class="ca-form" data-id="${esc(x.id)}">
+    <div class="ca-res">${Object.entries(R).map(([k, v]) => `<label><input type="radio" name="result" value="${k}" required> ${esc(v)}</label>`).join('')}</div>
+    <div class="ca-more" data-for="chua_can" hidden><label>Lý do <select name="why"><option value="">— chọn —</option>${Object.entries(W).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label><label data-for="gia_cao" hidden>Giá nơi khác <input name="price" inputmode="numeric" placeholder="vd 4.200.000"></label></div>
+    <div class="ca-more" data-for="hen_lay" hidden><label>Ngày hẹn <input type="date" name="follow" min="${CA.data.today}"></label><label>Mã hẹn lấy <input name="product" maxlength="120" placeholder="vd GR-RT234, 2 cái"></label></div>
+    <label>Khách nói gì <textarea name="note" rows="2" maxlength="600" required placeholder="vd Khách còn 3 tủ, hẹn đầu tuần sau gọi lại báo giá tủ 2 cánh"></textarea></label>
+    <div class="row"><button class="btn primary">Lưu kết quả</button><button class="btn" type="button" data-cancel>Thôi</button></div>
+  </form>`;
+}
+function caCardHtml(c) {
+  if (!c) return '<p class="muted">Đang mở thẻ khách…</p>';
+  if (c.error) return `<p class="muted">${esc(c.error)}</p>`;
+  const invite = c.items.filter((i) => i.since > 14).slice(0, 2).map((i) => i.name);
+  const zalo = `NPP Hương Anh kính chào Quý Đối Tác ${c.name}. ${invite.length ? `Hiện bên em có ${invite.join(' và ')} giá tốt, ` : ''}Quý Đối Tác cần lấy hàng em báo giá và giao ngay ạ.`;
+  return `<div class="ca-card">
+    <p><b>${c.times} lần lấy</b> trong 6 tháng${c.cadence ? `, thường ${c.cadence} ngày một lần` : ''}, lần gần nhất ${caDate(c.last)}.</p>
+    ${c.months.length ? `<div class="tblwrap"><table class="tbl"><tr><th>Tháng</th><th>Đơn</th><th>Số máy</th><th>Tiền</th></tr>${c.months.map((m) => `<tr><td>${m.month.slice(5)}/${m.month.slice(0, 4)}</td><td>${m.orders}</td><td>${m.qty}</td><td>${mkMoney(m.net)}</td></tr>`).join('')}</table></div>` : ''}
+    <p class="muted">Hay lấy</p><ul class="notes">${c.items.slice(0, 8).map((i) => `<li><span>${esc(i.name)} · ${i.times} lần, ${i.qty} máy · lần cuối ${caDate(i.last)}</span></li>`).join('')}</ul>
+    ${c.missing?.length ? `<p class="muted">Các nhà cùng danh sách đang lấy mà nhà này chưa lấy</p><ul class="notes">${c.missing.map((i) => `<li><span>${esc(i.name)} · ${i.shops} nhà</span></li>`).join('')}</ul>` : ''}
+    ${c.calls?.length ? `<p class="muted">Các lần gọi trước</p><ul class="notes">${c.calls.map((h) => `<li><span><span class="muted">${caDate(h.day)}</span> ${esc(CA.data.results[h.result] || h.result)}: ${esc(h.note)}</span></li>`).join('')}</ul>` : ''}
+    ${c.book?.log?.length ? `<p class="muted">Sổ tay khách</p><ul class="notes">${c.book.log.map((l) => `<li><span><span class="muted">${new Date(l.at).toLocaleDateString('vi-VN')}</span> ${esc(l.text)}</span></li>`).join('')}</ul>` : ''}
+    <p class="muted">Tin Zalo soạn sẵn</p><div class="ca-zalo">${esc(zalo)}</div><div class="row"><button class="btn" type="button" data-copy="${esc(zalo)}">Chép tin</button></div>
+  </div>`;
+}
+function renderCalls() {
+  const r = CA.data; if (!r) return;
+  const host = $('#ca-list');
+  if (!r.items.length) { host.innerHTML = `<div class="tab card"><p class="muted">${r.owned ? 'Hôm nay chưa có việc gọi hàng. Khách vừa lấy hàng trong 2 ngày thì chưa cần gọi.' : r.self ? 'Anh/chị chưa được giao khách nào. Quản trị giao khách ở Quản trị → Giao việc.' : 'Người này chưa được giao khách nào.'}</p></div>`; return; }
+  const list = r.items.filter((x) => CA.filter === 'all' || (CA.filter === 'done' ? x.done : !x.done));
+  const live = r.self && r.day === r.today;
+  host.innerHTML = list.map((x, i) => {
+    const last = (x.history || []).at(-1);
+    return `<div class="tab card ca-item${x.done ? ' ca-done' : ''}" data-id="${esc(x.id)}">
+      <div class="ca-top"><span class="ca-box" aria-hidden="true">${x.done ? '☑' : '☐'}</span><span class="ca-n">${r.items.indexOf(x) + 1}.</span><b class="ca-name">${esc(x.name)}</b><span class="tag">Gọi hàng</span>${x.status !== 'todo' ? `<span class="tag">${esc(x.auto || caStatus[x.status] || x.status)}</span>` : ''}</div>
+      ${x.carry ? `<p class="ca-carry">${esc(x.carry)}</p>` : ''}
+      <p class="ca-why">${esc(x.reason)}</p>
+      ${last ? `<p class="ca-note"><span class="muted">${caTime(last.at)} · ${esc(r.results[last.result] || last.result)}${last.follow ? ' ngày ' + caDate(last.follow) : ''}:</span> ${esc(last.note)}</p>` : ''}
+      <div class="row">${live && !x.done ? `<button class="btn primary" data-res>${x.status === 'retry' ? 'Gọi lại, ghi kết quả' : 'Đã gọi, ghi kết quả'}</button>` : ''}<button class="btn" data-card>${CA.card[x.id] !== undefined ? 'Ẩn thẻ khách' : 'Thẻ khách'}</button></div>
+      ${CA.form === x.id ? caResultForm(x) : ''}
+      ${CA.card[x.id] !== undefined ? caCardHtml(CA.card[x.id]) : ''}
+    </div>`;
+  }).join('') || '<div class="tab card"><p class="muted">Không còn việc nào ở mục này.</p></div>';
+  const idOf = (el) => el.closest('[data-id]').dataset.id;
+  $$('#ca-list [data-res]').forEach((b) => (b.onclick = () => { CA.form = idOf(b); renderCalls(); $(`#ca-list .ca-form textarea`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }));
+  $$('#ca-list [data-card]').forEach((b) => (b.onclick = async () => {
+    const id = idOf(b);
+    if (CA.card[id] !== undefined) { delete CA.card[id]; return renderCalls(); }
+    CA.card[id] = null; renderCalls();
+    try { CA.card[id] = await api('/api/calls/customer?' + new URLSearchParams({ key: id, ...(CA.u ? { u: CA.u } : {}) })); } catch (e) { CA.card[id] = { error: e.message }; }
+    renderCalls();
+  }));
+  $$('#ca-list [data-copy]').forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép tin.'); } catch { toast('Không chép được, bôi đen để chép.'); } }));
+  $$('#ca-list .ca-form').forEach((f) => {
+    const sync = () => {
+      const v = f.elements.result.value, why = f.elements.why.value;
+      $$('[data-for]', f).forEach((el) => { el.hidden = !(el.dataset.for === v || (el.dataset.for === 'gia_cao' && v === 'chua_can' && why === 'gia_cao')); });
+    };
+    f.onchange = sync; sync();
+    $('[data-cancel]', f).onclick = () => { CA.form = ''; renderCalls(); };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const E = f.elements;
+      try {
+        await api('/api/calls/result', { body: { id: f.dataset.id, result: E.result.value, why: E.why.value, price: E.price.value, follow: E.follow.value, product: E.product.value, note: E.note.value } });
+        CA.form = ''; toast('Đã ghi.'); loadCalls();
+      } catch (err) { toast(err.message); }
+    };
+  });
+}
+$$('[data-caf]').forEach((b) => (b.onclick = () => { CA.filter = b.dataset.caf; $$('[data-caf]').forEach((x) => x.classList.toggle('on', x === b)); renderCalls(); }));
+$('#ca-user').onchange = (e) => { CA.u = e.target.value; CA.card = {}; loadCalls(); };
+$('#ca-day').onchange = (e) => { CA.day = e.target.value; CA.card = {}; loadCalls(); };
+$('#ca-find-btn').onclick = () => { const f = $('#ca-find'); f.hidden = !f.hidden; if (!f.hidden) f.elements.q.focus(); };
+$('#ca-find').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/calls/filter?' + new URLSearchParams({ q: e.target.elements.q.value, ...(CA.u ? { u: CA.u } : {}) }));
+    $('#ca-find-out').innerHTML = r.list.length ? `<div class="tblwrap"><table class="tbl"><tr><th>Nhà</th><th>Số lần</th><th>Số máy</th><th>Lần cuối</th><th>Nhịp</th></tr>${r.list.map((x) => `<tr><td>${esc(x.name)}${x.overdue ? ' <span class="tag off">quá nhịp</span>' : ''}</td><td>${x.times}</td><td>${x.qty}</td><td>${caDate(x.last)} (${x.since} ngày)</td><td>${x.cadence ? x.cadence + ' ngày' : '—'}</td></tr>`).join('')}</table></div>` : '<p class="muted">Chưa nhà nào trong danh sách lấy mã này trong 6 tháng.</p>';
+  } catch (err) { toast(err.message); }
+};
+$('#btn-calls').onclick = () => { CA = { ...CA, u: '', day: '', form: '', card: {} }; show('#v-calls'); $('#v-main').classList.remove('open'); loadCalls(); };
+$('#btn-calls-back').onclick = () => show('#v-main');
+
+// ---------- Quản trị → Giao việc (0.45.0) ----------
+let SL = null, SLsel = new Set(), SLprev = '';
+async function loadCallsAdmin() {
+  try { SL = await api('/api/admin/sales'); } catch (e) { return toast(e.message); }
+  const last = SL.pastes?.[0];
+  $('#sl-state').textContent = SL.span ? `Đã có số từ ${caDate(SL.span.from)} đến ${caDate(SL.span.to)}.${last ? ` Lần dán gần nhất ${caTime(last.at)}: ${last.orders} đơn, ngày ${caDate(last.from)}${last.to !== last.from ? '–' + caDate(last.to) : ''}.` : ''}` : 'Chưa có số bán hàng. Lần đầu anh dán từ 01/10/2026, dài thì dán từng tháng.';
+  const opts = (cur) => `<option value="">— chưa nối —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}"${x.u === cur ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))}</option>`).join('');
+  $('#sl-staff').innerHTML = SL.staff.length ? `<tr><th>Tên trong báo cáo</th><th>Tài khoản AIGate</th></tr>` + SL.staff.map((s) => `<tr><td>${esc(s.name)}</td><td><select data-staff="${esc(s.key)}">${opts(s.u)}</select></td></tr>`).join('') : '<tr><td class="muted">Dán số trước, tên nhân viên sẽ hiện ở đây.</td></tr>';
+  $$('#sl-staff [data-staff]').forEach((el) => (el.onchange = async () => { try { await api('/api/admin/sales/staff', { body: { key: el.dataset.staff, u: el.value } }); toast('Đã nối.'); loadCallsAdmin(); } catch (e) { toast(e.message); } }));
+  $('#sl-to').innerHTML = `<option value="">— chọn người nhận —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}">${esc(x.name || x.u)}</option>`).join('') + '<option value="-">Bỏ giữ (chưa ai giữ)</option>';
+  renderSlCust();
+  const nm = (u) => SL.users.find((x) => x.u === u)?.name || u;
+  $('#sl-board').innerHTML = SL.board.length ? `<tr><th>Người</th><th>Khách</th><th>Việc</th><th>Đã gọi</th><th>Xong</th><th>Có đơn</th><th>Hẹn lấy</th><th>Không nghe</th><th>Chưa cần</th><th>Chỉ tiêu</th><th></th></tr>` + SL.board.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.owned}</td><td>${b.built ? b.total : '<span class="muted">chưa mở</span>'}</td><td>${b.called}</td><td>${b.done}</td><td>${b.co_don}</td><td>${b.hen_lay}</td><td>${b.khong_nghe}</td><td>${b.chua_can}</td><td><input type="number" min="5" max="150" value="${b.quota}" data-quota="${esc(b.u)}" style="width:70px"></td><td><button class="link" data-see="${esc(b.u)}">Xem từng dòng</button></td></tr>`).join('') : '<tr><td class="muted">Chưa giao khách cho ai.</td></tr>';
+  $$('#sl-board [data-see]').forEach((b) => (b.onclick = () => { CA = { ...CA, u: b.dataset.see, day: '', form: '', card: {} }; show('#v-calls'); loadCalls(); }));
+  $$('#sl-board [data-quota]').forEach((el) => (el.onchange = async () => { try { await api('/api/admin/sales/quota', { body: { u: el.dataset.quota, n: +el.value } }); toast(`Chỉ tiêu ${nm(el.dataset.quota)}: ${el.value} việc/ngày, áp dụng từ lần dựng việc sau.`); } catch (e) { toast(e.message); } }));
+}
+function renderSlCust() {
+  if (!SL) return;
+  const q = looseJs($('#sl-q').value.trim()), f = $('#sl-f').value;
+  const nm = (u) => SL.users.find((x) => x.u === u)?.name || u;
+  const all = SL.customers;
+  const list = all.filter((c) => (!q || looseJs(c.name).includes(q)) && (f === 'all' || (f === 'none' ? !c.owner : c.otherStaff)));
+  const owned = {}; for (const c of all) if (c.owner) owned[c.owner] = (owned[c.owner] || 0) + 1;
+  $('#sl-people').innerHTML = SL.users.map((x) => `<span class="sl-chip" data-drop="${esc(x.u)}">${esc(x.name || x.u)} <b>${owned[x.u] || 0}</b></span>`).join('') + `<span class="sl-chip" data-drop="-">Bỏ giữ</span>`;
+  $('#sl-cust').innerHTML = list.length ? `<tr><th><input type="checkbox" id="sl-all"></th><th>Khách</th><th>Đơn 6 tháng</th><th>Tiền</th><th>Lần cuối</th><th>Người lên đơn gần nhất</th><th>Gợi ý</th><th>Đang giữ</th></tr>` + list.slice(0, 500).map((c) => `<tr draggable="true" data-key="${esc(c.key)}"><td><input type="checkbox" data-pick${SLsel.has(c.key) ? ' checked' : ''}></td><td>${esc(c.name)}</td><td>${c.orders}</td><td>${mkShort(c.net)}</td><td>${caDate(c.last)}</td><td>${esc(c.lastStaff)}</td><td>${c.suggest ? esc(nm(c.suggest)) : '<span class="muted">chưa nối</span>'}</td><td>${c.owner ? esc(nm(c.owner)) : '<span class="muted">chưa ai</span>'}</td></tr>`).join('') + (list.length > 500 ? `<tr><td colspan="8" class="muted">Còn ${list.length - 500} khách, gõ tên để tìm.</td></tr>` : '') : `<tr><td class="muted">${all.length ? 'Không có khách nào ở mục này.' : 'Dán số trước, danh sách khách sẽ hiện ở đây.'}</td></tr>`;
+  $$('#sl-cust [data-pick]').forEach((el) => (el.onchange = () => { const k = el.closest('[data-key]').dataset.key; if (el.checked) SLsel.add(k); else SLsel.delete(k); }));
+  const allBox = $('#sl-all'); if (allBox) allBox.onchange = () => { for (const c of list.slice(0, 500)) { if (allBox.checked) SLsel.add(c.key); else SLsel.delete(c.key); } renderSlCust(); };
+  $$('#sl-cust [draggable]').forEach((tr) => (tr.ondragstart = (e) => { const k = tr.dataset.key; const keys = SLsel.has(k) ? [...SLsel] : [k]; e.dataTransfer.setData('text/plain', JSON.stringify(keys)); }));
+  $$('#sl-people [data-drop]').forEach((ch) => {
+    ch.ondragover = (e) => { e.preventDefault(); ch.classList.add('on'); };
+    ch.ondragleave = () => ch.classList.remove('on');
+    ch.ondrop = (e) => { e.preventDefault(); ch.classList.remove('on'); let keys = []; try { keys = JSON.parse(e.dataTransfer.getData('text/plain')); } catch {} slGive(keys, ch.dataset.drop); };
+  });
+}
+async function slGive(keys, to) {
+  if (!keys.length) return toast('Tick khách trước.');
+  if (!to) return toast('Chọn người nhận.');
+  try { const r = await api('/api/admin/sales/owner', { body: { keys, u: to === '-' ? '' : to } }); SLsel.clear(); toast(to === '-' ? `Đã bỏ giữ ${r.n} khách.` : `Đã giao ${r.n} khách.`); loadCallsAdmin(); } catch (e) { toast(e.message); }
+}
+$('#sl-q').oninput = renderSlCust;
+$('#sl-f').onchange = renderSlCust;
+$('#sl-give').onclick = () => slGive([...SLsel], $('#sl-to').value);
+$('#sl-suggest').onclick = async () => {
+  const groups = {};
+  for (const c of SL?.customers || []) if (!c.owner && c.suggest) (groups[c.suggest] ||= []).push(c.key);
+  const n = Object.values(groups).reduce((a, g) => a + g.length, 0);
+  if (!n) return toast('Không còn khách chưa giữ nào có gợi ý. Nối tên nhân viên ở mục 2 trước.');
+  if (!confirm(`Giao ${n} khách chưa ai giữ cho người lên đơn gần nhất?`)) return;
+  try { for (const [u, keys] of Object.entries(groups)) await api('/api/admin/sales/owner', { body: { keys, u } }); toast(`Đã giao ${n} khách theo gợi ý.`); loadCallsAdmin(); } catch (e) { toast(e.message); }
+};
+$('#sl-paste').oninput = () => { $('#sl-save').disabled = true; SLprev = ''; };
+$('#sl-preview').onclick = async () => {
+  const text = $('#sl-paste').value;
+  if (!text.trim()) return toast('Dán báo cáo vào ô trước.');
+  $('#sl-out').textContent = 'Đang đọc…';
+  try {
+    const r = await api('/api/admin/sales/preview', { raw: true, body: text, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    SLprev = text; $('#sl-save').disabled = false; $('#sl-out').textContent = '';
+    const unmatched = r.staff.filter((s) => !s.u).map((s) => s.name);
+    $('#sl-prev').innerHTML = `<div class="sl-prev">
+      <p><b>${r.orders} đơn</b>, ${r.qty} máy, ${mkMoney(r.net)}, ngày ${caDate(r.dates[0])}${r.dates.length > 1 ? ' đến ' + caDate(r.dates.at(-1)) : ''}, ${r.customers} khách.</p>
+      <p>${r.check.ok ? `✓ Khớp dòng ${esc(r.check.against)} của báo cáo.` : r.check.against ? `⚠ Lệch dòng ${esc(r.check.against)}: ${r.check.diffs.map((d) => `${d.k === 'qty' ? 'số máy' : 'tiền'} báo cáo ${d.report.toLocaleString('vi-VN')}, đọc được ${d.parsed.toLocaleString('vi-VN')}`).join('; ')}. Anh kiểm tra lại đã chép đủ bảng chưa.` : ''}</p>
+      ${r.transfers.orders ? `<p class="muted">Bỏ ${r.transfers.orders} đơn chuyển kho nội bộ (${r.transfers.qty} máy).</p>` : ''}
+      ${r.impact.replaced ? `<p>Lưu sẽ thay ${r.impact.replaced} đơn cũ của ${r.impact.days} ngày này.</p>` : ''}
+      ${unmatched.length ? `<p>Tên chưa nối tài khoản: ${unmatched.map(esc).join(', ')}.</p>` : ''}
+      ${r.warnings.length ? `<ul class="notes">${r.warnings.map((w) => `<li><span>${esc(w)}</span></li>`).join('')}</ul>` : ''}
+    </div>`;
+  } catch (e) { $('#sl-out').textContent = ''; $('#sl-prev').innerHTML = ''; toast(e.message); }
+};
+$('#sl-save').onclick = async () => {
+  if (!SLprev) return;
+  $('#sl-save').disabled = true; $('#sl-out').textContent = 'Đang lưu…';
+  try {
+    const r = await api('/api/admin/sales/import', { raw: true, body: SLprev, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    toast(`Đã lưu ${r.saved.orders} đơn${r.saved.replaced ? `, thay ${r.saved.replaced} đơn cũ` : ''}.`);
+    $('#sl-paste').value = ''; SLprev = ''; $('#sl-prev').innerHTML = ''; $('#sl-out').textContent = '';
+    loadCallsAdmin();
+  } catch (e) { $('#sl-out').textContent = ''; $('#sl-save').disabled = false; toast(e.message); }
+};

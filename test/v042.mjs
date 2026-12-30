@@ -18,14 +18,14 @@ assert.ok(!/ad-back-sp/.test(adm), 'không còn chỗ trống giả cho nút đ�
 // 2) Đủ 12 mục, mỗi mục thuộc đúng nhóm đã thống nhất; 5 nhóm có biểu tượng
 const want = {
   't-dash': 'g-dash',
-  't-users': 'g-people', 't-org': 'g-people', 't-zalo': 'g-people',
+  't-users': 'g-people', 't-org': 'g-people', 't-zalo': 'g-people', 't-calls': 'g-people',
   't-kb': 'g-data', 't-stock': 'g-data', 't-wx': 'g-data',
   't-market': 'g-market', 't-promo': 'g-market',
   't-usage': 'g-sys', 't-key': 'g-sys', 't-sys': 'g-sys',
 };
 const tabs = [...adm.matchAll(/<button data-tab="([^"]+)" data-grp="([^"]+)"/g)].map((m) => [m[1], m[2]]);
 assert.deepEqual(Object.fromEntries(tabs), want);
-assert.equal(tabs.length, 12);
+assert.equal(tabs.length, 13); // 0.45.0 thêm Giao việc
 const groups = [...adm.matchAll(/<button type="button" data-grp="([^"]+)"><svg/g)].map((m) => m[1]);
 assert.deepEqual(groups, ['g-dash', 'g-people', 'g-data', 'g-market', 'g-sys']);
 // mỗi mục có khung nội dung tương ứng
