@@ -27,6 +27,8 @@ import { appIcon } from './lib/icon.mjs';
 import { genVapid, sendPush, allowedEndpoint } from './lib/push.mjs';
 import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mjs';
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
+import { Sales, parseSalesPaste, MAX_PASTE as SALES_MAX } from './lib/sales.mjs';
+import { Calls, RESULTS as CALL_RESULTS, NO_REASONS as CALL_REASONS, DEFAULT_QUOTA as CALL_QUOTA, HISTORY_DAYS as CALL_HIST, addDays, vnToday as callToday, byProduct as callByProduct, byCustomer as callByCustomer } from './lib/calltasks.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { OrderIndex, matchOrder } from './lib/order.mjs';
 import { Weather, PROVINCES, PROVINCE, REGIONS, SOURCES as WX_SOURCES, cleanCodes as wxCodes, viewFor as weatherView } from './lib/weather.mjs';
@@ -36,7 +38,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.44.0';
+const VERSION = '0.45.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -963,6 +965,31 @@ const ledgerPeople = (u) => users().filter((x) => x.u === u.u || isOwner(u) || (
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
 const customers = new Customers(P('customers'));
+
+// ---------- Giao việc gọi hàng (0.45.0) ----------
+// Số bán hàng anh dán tay từ báo cáo Warehouse (Izi chặn API từ 30/12/2026); khách do quản trị giao cho từng tài khoản.
+const sales = new Sales(P('sales'));
+const calls = new Calls(P('calls'));
+const salesRecent = () => sales.orders(addDays(callToday(), -CALL_HIST));
+const ownedBy = (uname, cfg = sales.config()) => new Set(Object.entries(cfg.owners || {}).filter(([, v]) => v.u === uname).map(([k]) => k));
+const callQuota = (uname, cfg = sales.config()) => +(cfg.quota?.[uname]) || CALL_QUOTA;
+function callDay(uname, day = callToday(), orders = salesRecent()) {
+  const cfg = sales.config();
+  const owned = ownedBy(uname, cfg);
+  if (day !== callToday()) return calls.getDay(uname, day) || { day, items: [] };
+  if (!owned.size && !calls.getDay(uname, day)) return { day, items: [] };
+  return calls.build(uname, { day, orders, owned, quota: callQuota(uname, cfg), dataAt: cfg.pastes?.[0]?.at || 0 });
+}
+// Ai xem được việc của ai: chính mình, quản trị, trưởng bộ phận xem người trong bộ phận mình
+const canSeeCalls = (u, t) => !!t && (t.u === u.u || isAdmin(u) || (!isAdmin(t) && headOf(u, t.dept)));
+function salesPasteSummary(parsed) {
+  const cfg = sales.config();
+  const staff = parsed.staffNames.map((n) => { const k = parsed.orders.find((o) => o.staff === n)?.sKey; return { key: k, name: n, u: cfg.staff?.[k]?.u || '' }; });
+  const kept = parsed.orders.filter((o) => !o.transfer);
+  return { dates: parsed.dates, orders: kept.length, qty: parsed.sum.qty, net: parsed.sum.net, check: parsed.check, footer: parsed.footer, transfers: parsed.transfers, customers: parsed.customers,
+    staff, warnings: parsed.warnings, noteStripped: parsed.noteStripped, ignored: parsed.ignored, impact: sales.impact(parsed),
+    sample: kept.slice(0, 5).map((o) => ({ so: o.so, date: o.date, cust: o.cust, staff: o.staff, qty: o.qty, net: o.net, lines: o.lines.length })) };
+}
 const kb = new Knowledge(P('kb'));
 
 // ---------- Hàng tồn (0.18.0) ----------
@@ -3345,6 +3372,93 @@ async function route(req, res) {
   }
 
   if (p === '/api/assets' || p.startsWith('/api/assets/')) return assetRoutes(req, res, u, url);
+
+  // --- Giao việc gọi hàng (0.45.0) ---
+  if (p === '/api/calls' && m === 'GET') {
+    const who = String(url.searchParams.get('u') || '') || u.u;
+    const t = who === u.u ? u : users().find((x) => x.u === who);
+    if (!canSeeCalls(u, t)) return send(res, 403, { error: 'Chỉ xem được việc của mình' });
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('day') || '') ? url.searchParams.get('day') : callToday();
+    const d = callDay(who, day);
+    const cfg = sales.config();
+    const people = (isAdmin(u) || headDepts(u).length) ? users().filter((x) => x.active !== false && canSeeCalls(u, x)).map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '', owned: ownedBy(x.u, cfg).size })) : undefined;
+    return send(res, 200, { u: who, name: t.name || who, self: who === u.u, day, today: callToday(), items: d.items, quota: d.quota || callQuota(who, cfg), dataAt: d.dataAt || cfg.pastes?.[0]?.at || 0, span: sales.span(), owned: ownedBy(who, cfg).size, summary: calls.summary(d), days: calls.days(who).slice(-14),
+      results: Object.fromEntries(Object.entries(CALL_RESULTS).map(([k, v]) => [k, v.name])), reasons: CALL_REASONS, people }, { 'Cache-Control': 'no-store' });
+  }
+  if (p === '/api/calls/result' && m === 'POST') {
+    const b = await readJsonBody(req);
+    try {
+      const x = calls.result(u.u, callToday(), String(b.id || ''), b);
+      try { customers.upsert(u.u, { name: x.name, log: `Gọi hàng: ${CALL_RESULTS[x.result].name}${x.history.at(-1)?.follow ? ' ngày ' + x.history.at(-1).follow.split('-').reverse().join('/') : ''}. ${x.note}`, by: 'goi' }); } catch {}
+      return send(res, 200, { ok: true, item: x });
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if ((p === '/api/calls/customer' || p === '/api/calls/filter') && m === 'GET') {
+    const who = String(url.searchParams.get('u') || '') || u.u;
+    const t = who === u.u ? u : users().find((x) => x.u === who);
+    if (!canSeeCalls(u, t)) return send(res, 403, { error: 'Chỉ xem được khách của mình' });
+    const cfg = sales.config();
+    const owned = ownedBy(who, cfg);
+    const orders = salesRecent();
+    if (p === '/api/calls/customer') {
+      const key = String(url.searchParams.get('key') || '');
+      if (!owned.has(key) && !isAdmin(u)) return send(res, 403, { error: 'Khách này không thuộc danh sách của anh/chị' });
+      const card = callByCustomer(orders, key, callToday(), owned);
+      if (!card) return send(res, 404, { error: 'Chưa có đơn nào của khách này trong 6 tháng' });
+      const owner = cfg.owners?.[key]?.u || who;
+      const hist = (calls.log(owner)[key] || []).slice(-10).reverse();
+      let book = null; try { book = customers.search(owner, card.name, { n: 1, touch: false })?.[0] || null; } catch {}
+      return send(res, 200, { ...card, calls: hist, book: book ? { log: (book.log || []).slice(-6).reverse(), fields: CUST_FIELDS.filter(([k2]) => book[k2]).map(([k2, lab]) => [lab, book[k2]]) } : null });
+    }
+    const q = String(url.searchParams.get('q') || '').slice(0, 80);
+    const scope = url.searchParams.get('all') === '1' && isAdmin(u) ? null : owned;
+    return send(res, 200, { list: callByProduct(orders, q, callToday(), scope) });
+  }
+  if (p.startsWith('/api/admin/sales')) {
+    if (!isAdmin(u)) return send(res, 403, { error: 'Chỉ quản trị' });
+    if ((p === '/api/admin/sales/preview' || p === '/api/admin/sales/import') && m === 'POST') {
+      let text; try { text = (await readBody(req, SALES_MAX + 4096)).toString('utf8'); } catch (e) { return send(res, e.code || 400, { error: e.code === 413 ? 'Khối dán quá lớn, chia ra dán từng tháng' : 'Không đọc được khối dán' }); }
+      let parsed; try { parsed = parseSalesPaste(text); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
+      if (!parsed.orders.length) return send(res, 400, { error: 'Không thấy đơn nào. Anh chép cả bảng Báo cáo bán hàng trên Warehouse (từ dòng Ngày đến dòng Tổng cộng) rồi dán vào.', warnings: parsed.warnings });
+      const sum = salesPasteSummary(parsed);
+      if (p === '/api/admin/sales/preview') return send(res, 200, sum);
+      const r = sales.ingest(parsed, { by: u.u });
+      logErr('sales', `${u.u} dán ${r.orders} đơn ${r.from}..${r.to}, thay ${r.replaced}`);
+      return send(res, 200, { ok: true, ...sum, saved: r });
+    }
+    if (p === '/api/admin/sales' && m === 'GET') {
+      const cfg = sales.config();
+      const us = users().filter((x) => x.active !== false);
+      const list = sales.customers({ since: addDays(callToday(), -CALL_HIST) });
+      const board = us.map((x) => { const owned = ownedBy(x.u, cfg).size; if (!owned) return null; const d = calls.getDay(x.u, callToday()); return { u: x.u, name: x.name || x.u, dept: x.dept || '', owned, quota: callQuota(x.u, cfg), ...calls.summary(d), built: !!d }; }).filter(Boolean);
+      return send(res, 200, { span: sales.span(), pastes: (cfg.pastes || []).slice(0, 15), staff: Object.entries(cfg.staff || {}).map(([key, v]) => ({ key, name: v.name, u: v.u || '' })).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
+        users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '' })), customers: list, board, today: callToday() }, { 'Cache-Control': 'no-store' });
+    }
+    if (p === '/api/admin/sales/staff' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const to = String(b.u || '');
+      if (to && !users().some((x) => x.u === to)) return send(res, 400, { error: 'Không có tài khoản này' });
+      try { return send(res, 200, { ok: true, staff: sales.setStaff(String(b.key || ''), to) }); } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/sales/owner' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const to = String(b.u || '');
+      if (to && !users().some((x) => x.u === to && x.active !== false)) return send(res, 400, { error: 'Không có tài khoản này' });
+      const keys = (Array.isArray(b.keys) ? b.keys : []).map(String).slice(0, 5000);
+      if (!keys.length) return send(res, 400, { error: 'Chọn khách trước' });
+      const n = sales.setOwner(keys, to, u.u);
+      logErr('sales', `${u.u} giao ${n} khách cho ${to || '(bỏ giữ)'}`);
+      return send(res, 200, { ok: true, n });
+    }
+    if (p === '/api/admin/sales/quota' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const n = Math.round(+b.n);
+      if (!users().some((x) => x.u === b.u) || !(n >= 5 && n <= 150)) return send(res, 400, { error: 'Chỉ tiêu từ 5 đến 150 việc' });
+      const c = sales.config(); c.quota = { ...(c.quota || {}), [b.u]: n }; sales.saveConfig(c);
+      return send(res, 200, { ok: true });
+    }
+    return send(res, 404, { error: 'Không có' });
+  }
 
   // --- Quản trị ---
   if (p.startsWith('/api/admin/')) {
