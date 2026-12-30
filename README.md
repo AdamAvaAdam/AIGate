@@ -15,7 +15,7 @@ Cuối lệnh in ra **địa chỉ cổng** (dạng `https://<ip>.sslip.io`) và
 - Xem nhật ký: `journalctl -u aigate -f`.
 
 ## Dữ liệu
-`/var/lib/aigate`: `users.json` (mật khẩu đã băm scrypt), `settings.json` (khóa API mã hóa AES-256-GCM bằng `secret.key`), `convs/` (trò chuyện), `files/` (file tải lên), `out/` (Excel, PDF AI tạo), `usage.jsonl` (chi phí từng lượt).
+`/var/lib/aigate`: `users.json` (mật khẩu đã băm scrypt), `settings.json` (khóa API mã hóa AES-256-GCM bằng `secret.key`), `convs/` (trò chuyện), `files/` (file tải lên), `out/` (Excel, PDF AI tạo), `usage.jsonl` (chi phí từng lượt), `giaoviec.db` (Giao việc, SQLite, từ 0.46.0).
 
 Sao lưu: xem mục **Sao lưu cuối ngày (0.16.0)** bên dưới; chép tay thì chép cả thư mục `/var/lib/aigate`.
 
@@ -110,6 +110,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Quản trị (quản trị và quản trị cao nhất): bật/tắt, giờ thu, ngưỡng %, tự hiện hay không, chỉ lấy mã khớp, hãng, danh sách trang, **ai được xem** theo vai trò, **Thu ngay**, bảng kết quả từng trang (đọc được bao nhiêu mã, trang nào bị robots.txt chặn, lỗi gì).
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
+
+## Giao việc lưu bằng SQLite (0.46.0)
+- Dữ liệu Giao việc (đơn hàng dán tay, danh sách khách, nối tên nhân viên, người giữ khách và lịch sử, việc gọi và kết quả) nằm trong **một file SQLite** `/var/lib/aigate/giaoviec.db` trên chính máy chủ. Không cài thêm máy chủ cơ sở dữ liệu nào: Node.js 22.13 trở lên có sẵn `node:sqlite`. Ghi trong giao dịch (chế độ WAL), nhiều người ghi kết quả gọi cùng lúc không đè nhau.
+- **Lần đầu chạy 0.46.0** AIGate tự chép dữ liệu file JSON của 0.45.0 (`sales/`, `calls/`) sang SQLite, ghi vào nhật ký số đơn, khách, ngày việc đã chép. File cũ giữ nguyên làm bản dự phòng (có tệp `DA_CHUYEN_SANG_SQLITE.txt`), AIGate không đọc nữa.
+- Máy chủ chạy Node cũ hơn 22.13 thì vẫn lưu bằng file JSON như 0.45.0; Quản trị → Giao việc ghi rõ đang lưu kiểu nào.
+- **Sao lưu:** trước khi đóng gói, AIGate chụp SQLite đang chạy ra `giaoviec-saoluu.db` (cách chụp an toàn khi đang ghi) và chỉ đóng gói bản chụp. **Khôi phục:** giải nén bản sao lưu vào `/var/lib/aigate`; khi khởi động thấy chỉ có `giaoviec-saoluu.db` thì tự chép thành `giaoviec.db`.
+- Mã: `lib/gvstore.mjs` (hai cách lưu cùng một bộ hàm, chép dữ liệu cũ sang). Kiểm thử: `node test/v046.mjs` (chép dữ liệu, 30 người ghi cùng lúc, sao lưu, khôi phục); `GV_STORE=sqlite node test/sales.mjs`, `GV_STORE=sqlite node test/calltasks.mjs`.
 
 ## Giao việc gọi hàng hằng ngày (0.45.0)
 Mỗi nhân viên mở **Việc hôm nay** (thanh trái) thấy khoảng 50 đại lý cần gọi, xếp từ nhà dễ lấy hàng nhất xuống, tính từ số bán hàng quản trị dán vào. Thu nợ chưa làm (chưa lấy được số công nợ).

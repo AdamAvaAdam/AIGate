@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { SqlStore } from '../lib/gvstore.mjs';
 import { parseSalesPaste, parseVnNum, parseVnDate, splitProduct, cleanCustomer, productKey, Sales, parseCustomerList, nameCore, nameBare } from '../lib/sales.mjs';
 
 const T = '\t';
@@ -85,7 +86,7 @@ const parsed = parseSalesPaste(paste);
 // --- lưu, dán lại thay cả ngày, nối tên nhân viên, gợi ý người giữ khách ---
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-sales-'));
-  const s = new Sales(dir);
+  const s = new Sales(dir, process.env.GV_STORE === 'sqlite' ? new SqlStore(path.join(dir, 'gv.db'), (await import('node:sqlite')).DatabaseSync) : undefined);
   const r1 = s.ingest(parsed, { by: 'dung' });
   assert.equal(r1.orders, 3, 'không lưu đơn chuyển kho');
   assert.equal(r1.replaced, 0);
@@ -110,7 +111,7 @@ const parsed = parseSalesPaste(paste);
   s.ingest(other);
   assert.equal(s.orders().length, 5);
   assert.equal(s.orders('2026-12-30').length, 3);
-  const raw = fs.readFileSync(path.join(dir, 'orders-2026-12.json'), 'utf8');
+  const raw = s.storage === 'sqlite' ? JSON.stringify(s.orders()) + JSON.stringify(s.config()) : fs.readFileSync(path.join(dir, 'orders-2026-12.json'), 'utf8');
   assert.ok(!raw.includes('0900') && !raw.includes('CCCD'), 'tệp lưu không có ghi chú');
   // nhân viên
   const cfg = s.config();
@@ -165,6 +166,6 @@ const parsed = parseSalesPaste(paste);
   assert.equal(ks2.orders, 2, 'đơn của tên cũ tính vào mã'); assert.equal(ks2.owner, 'binh');
   assert.ok(!s.customers().some((x) => x.name === 'Kỹ Sư Điện Máy Mẫu' && !x.code));
   assert.throws(() => s.setAlias('x', '9999'), /Không có mã/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  s.st.close?.(); fs.rmSync(dir, { recursive: true, force: true });
   console.log('✓ lưu theo tháng, dán lại thay cả ngày, danh mục khách có mã, nhận khách theo đơn, đảo tuyến tự đổi có lịch sử, gắn tên vào mã');
 }

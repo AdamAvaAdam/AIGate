@@ -3721,6 +3721,7 @@ async function loadCallsAdmin() {
   try { SL = await api('/api/admin/sales'); } catch (e) { return toast(e.message); }
   const last = SL.pastes?.[0];
   $('#sl-state').textContent = SL.span ? `Số bán hàng từ ${caDate(SL.span.from)} đến ${caDate(SL.span.to)}.${last ? ` Lần dán gần nhất ${caTime(last.at)}: ${last.orders} đơn, ngày ${caDate(last.from)}${last.to !== last.from ? '–' + caDate(last.to) : ''}.` : ''}` : 'Chưa có số bán hàng. Lần đầu anh dán từ 01/10/2026, dài thì dán từng tháng.';
+  if (SL.storage) $('#sl-state').textContent += SL.storage.kind === 'sqlite' ? ` Lưu trong cơ sở dữ liệu SQLite trên máy chủ (giaoviec.db).` : ` ${SL.storage.note || 'Đang lưu bằng file JSON trên máy chủ'}.`;
   const opts = (cur) => `<option value="">— chưa nối —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}"${x.u === cur ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))}</option>`).join('');
   $('#sl-staff').innerHTML = SL.staff.length ? `<tr><th>Tên trong báo cáo</th><th>Tài khoản AIGate</th></tr>` + SL.staff.map((s) => `<tr><td>${esc(s.name)}</td><td><select data-staff="${esc(s.key)}">${opts(s.u)}</select></td></tr>`).join('') : '<tr><td class="muted">Dán số trước, tên nhân viên sẽ hiện ở đây.</td></tr>';
   $$('#sl-staff [data-staff]').forEach((el) => (el.onchange = async () => { try { await api('/api/admin/sales/staff', { body: { key: el.dataset.staff, u: el.value } }); toast('Đã nối.'); loadCallsAdmin(); } catch (e) { toast(e.message); } }));

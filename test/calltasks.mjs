@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { SqlStore } from '../lib/gvstore.mjs';
 import { profiles, score, reason, Calls, byProduct, byCustomer, addDays } from '../lib/calltasks.mjs';
 
 const today = '2026-12-30';
@@ -34,7 +35,7 @@ orders.sort((a, b) => (a.date < b.date ? -1 : 1));
 
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-calls-'));
-  const c = new Calls(dir);
+  const c = new Calls(dir, process.env.GV_STORE === 'sqlite' ? new SqlStore(path.join(dir, 'gv.db'), (await import('node:sqlite')).DatabaseSync) : undefined);
   const owned = new Set(['hoa', 'minh', 'lan']);
   const d = c.build('a', { day: today, orders, owned, quota: 50 });
   assert.deepEqual(d.items.map((x) => x.id), ['hoa', 'lan']);
@@ -67,7 +68,7 @@ orders.sort((a, b) => (a.date < b.date ? -1 : 1));
   assert.equal(d5.items[0].id, 'hoa', 'việc hẹn lên đầu');
   assert.equal(c.summary(c.getDay('a', today)).hen_lay, 1);
   assert.ok(c.log('a').hoa.length === 2);
-  fs.rmSync(dir, { recursive: true, force: true });
+  c.st.close?.(); fs.rmSync(dir, { recursive: true, force: true });
   console.log('✓ dựng việc, note bắt buộc, gọi lại một lần, hẹn quay lại đúng ngày, có đơn trong ngày tự gạch');
 }
 
