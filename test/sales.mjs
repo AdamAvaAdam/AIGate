@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { parseSalesPaste, parseVnNum, parseVnDate, splitProduct, cleanCustomer, productKey, Sales, parseCustomerList, nameCore } from '../lib/sales.mjs';
+import { parseSalesPaste, parseVnNum, parseVnDate, splitProduct, cleanCustomer, productKey, Sales, parseCustomerList, nameCore, nameBare } from '../lib/sales.mjs';
 
 const T = '\t';
 const row = (...c) => c.join(T) + T + T + T;
@@ -127,6 +127,8 @@ const parsed = parseSalesPaste(paste);
   assert.equal(cs.find((x) => x.code === '0321.003').orders, 0, 'khách chưa có đơn vẫn có trong danh sách');
   assert.equal(nameCore('Điện Lạnh TH Thịnh Phát HN'), nameCore('Điện Lạnh Thịnh Phát HN'));
   assert.equal(s.idOf('dien lanh th thinh phat hn', 'Điện Lạnh TH Thịnh Phát HN'), '0321.004', 'tên lệch chữ chung chung vẫn khớp mã');
+  // lõi tên bỏ loại hình công ty và tỉnh: khớp khi cùng tỉnh hoặc một bên không ghi tỉnh
+  assert.equal(nameBare('Công TY CP Điện Máy DTL Đại Dương HN'), nameBare('Công Ty Cổ Phần Điện Máy DTL Đại Dương'));
   // đơn mới của khách chưa có trong danh mục: tự tạo và giao cho người lên đơn
   const fresh = parseSalesPaste(paste.replace(/Điện Máy Hòa An HN/g, 'Điện Máy Mới Mở HN').replace(/29\/12\/26/g, '28/12/26').replace(/SO12\/26-0000/g, 'SO12/26-2000'));
   const r3 = s.ingest(fresh);
