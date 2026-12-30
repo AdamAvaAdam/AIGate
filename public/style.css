@@ -1147,3 +1147,13 @@ dialog#dlg-area .mk-card{display:flex;flex-direction:column}
 .gv-hint .mk-hint-h .ic{color:var(--accent)}
 .gv-hint .mk-hint-s{margin-top:4px}
 .ca-done .ca-invite{text-decoration:line-through;opacity:.6}
+.gv-head{display:inline-flex;align-items:center;gap:7px;flex:none;border:0;border-radius:999px;padding:7px 8px 7px 13px;font:inherit;font-weight:600;font-size:14px;cursor:pointer;color:#fff;position:relative;
+  background:linear-gradient(135deg,#0f8fd6,#0a6aa8);box-shadow:0 4px 12px rgba(10,106,168,.35);transition:transform .15s,box-shadow .15s}
+.gv-head[hidden]{display:none}
+.gv-head:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(10,106,168,.45)}
+.gv-head .ic{width:17px;height:17px;color:#fff;fill:none;stroke:currentColor}
+.gv-head-n{background:rgba(255,255,255,.2);border-radius:999px;padding:2px 9px;font-size:13px}
+.gv-head-dot{position:absolute;top:-6px;right:-4px;min-width:19px;height:19px;padding:0 4px;border-radius:10px;background:#e0412c;color:#fff;font-style:normal;font-weight:700;font-size:11px;line-height:19px;text-align:center;box-shadow:0 0 0 2px var(--bg)}
+.gv-head-dot[hidden]{display:none}
+.gv-head.done{background:linear-gradient(135deg,#2e9e6a,#1f7a50);box-shadow:0 4px 12px rgba(31,122,80,.35)}
+@media (max-width:820px){.gv-head-t{display:none}.gv-head{padding:6px 7px 6px 10px}}

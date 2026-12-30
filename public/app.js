@@ -987,13 +987,41 @@ function wxDayName(d, today) {
 const wxRain = (d) => (d.rain >= 0.5 ? `${d.rain >= 10 ? Math.round(d.rain) : d.rain} mm` : d.pop != null && d.pop >= 30 ? `${d.pop}% mưa` : '');
 // 0.47.0: dải Việc hôm nay, nằm trên ô thời tiết ở khung chat chính
 let GVB = null;
+// 0.47.1: nút Việc hôm nay ở đầu khung chat (anh chọn kiểu 2 ngày 30/12): luôn thấy khi đang trò chuyện, chấm đỏ là số khách hẹn lấy hôm nay
+function renderGvHead(m, t) {
+  const b = $('#gv-head'); if (!b) return;
+  const n = (x) => x.toLocaleString('vi-VN');
+  if (m && m.total) {
+    b.hidden = false; b.dataset.go = 'me';
+    $('#gv-head-t').textContent = 'Việc hôm nay';
+    $('#gv-head-n').textContent = `${n(m.called)}/${n(m.total)}`;
+    const left = m.total - m.done;
+    b.title = left ? `Việc hôm nay: đã gọi ${n(m.called)} trên ${n(m.total)} khách${m.follow ? `, ${n(m.follow)} khách hẹn lấy hôm nay` : ''}` : `Đã gọi xong ${n(m.total)} khách hôm nay`;
+    b.classList.toggle('done', !left);
+    const d = $('#gv-head-dot'); d.hidden = !m.follow; d.textContent = m.follow || '';
+  } else if (t) {
+    b.hidden = false; b.dataset.go = t.admin ? 'admin' : 'me';
+    $('#gv-head-t').textContent = 'Giao việc';
+    $('#gv-head-n').textContent = `${n(t.called)}/${n(t.total)}`;
+    b.title = `Hôm nay ${n(t.people)} người: đã gọi ${n(t.called)} trên ${n(t.total)} khách${t.notOpened ? `, ${n(t.notOpened)} người chưa mở` : ''}`;
+    b.classList.remove('done');
+    const d = $('#gv-head-dot'); d.hidden = !t.notOpened; d.textContent = t.notOpened || '';
+  } else { b.hidden = true; return; }
+  b.setAttribute('aria-label', b.title);
+}
+$('#gv-head').onclick = () => {
+  if ($('#gv-head').dataset.go !== 'admin') return $('#btn-calls').click();
+  $('#btn-admin').click(); const t = $('.tabs button[data-tab="t-calls"]'); if (t && !t.hidden) t.click();
+};
+setInterval(() => { if (!document.hidden && me && !$('#v-main').classList.contains('hidden')) loadGvBrief(); }, 5 * 60000);
 async function loadGvBrief() {
   try { GVB = await api('/api/calls/brief'); } catch { GVB = null; }
   renderGvHint();
 }
 function renderGvHint() {
-  const el = $('#gv-hint'); if (!el) return;
   const m = GVB?.mine, t = GVB?.team;
+  renderGvHead(m, t);
+  const el = $('#gv-hint'); if (!el) return;
   if (!m && !t) { el.innerHTML = ''; return; }
   const n = (x) => x.toLocaleString('vi-VN');
   let html = '';

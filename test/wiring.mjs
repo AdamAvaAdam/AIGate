@@ -28,6 +28,8 @@ for (const sec of ['t-calls', 'v-calls']) {
   }
 }
 const BUILTIN = new Set(['toLowerCase', 'toUpperCase', 'toLocaleLowerCase', 'toLocaleUpperCase', 'setPointerCapture', 'releasePointerCapture']);
+// Nút Việc hôm nay ở đầu khung chat (0.47.1)
+if (!/['"]#gv-head['"]\)\.onclick/.test(js) || !html.includes('id="gv-head"')) problems.push('nút #gv-head ở đầu khung chat chưa có hoặc chưa có hàm bấm');
 const called = new Set([...js.matchAll(/(?<![.\w])((?:sl|ca)[A-Z]\w*|\w+(?:Sl|Ca)[A-Z]?\w*)\s*\(/g)].map((m) => m[1]).filter((f) => !BUILTIN.has(f)));
 for (const f of called) if (!new RegExp(`(function\\s+${f}\\b|\\b(const|let|var)\\s+${f}\\s*=|\\b${f}\\s*=\\s*(async\\s*)?\\()`).test(js)) problems.push(`hàm ${f} được gọi nhưng chưa định nghĩa`);
 assert.deepEqual(problems, [], problems.join('\n'));

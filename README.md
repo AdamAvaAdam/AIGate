@@ -111,6 +111,9 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Nút Việc hôm nay ở đầu khung chat (0.47.1)
+- Anh chọn kiểu 2 ngày 30/12/2026: nút xanh ở góc trên khung chat, cạnh nút Công cụ, luôn thấy khi đang trò chuyện. Nhân viên thấy "Việc hôm nay 12/50" (đã gọi trên tổng), chấm đỏ là số khách hẹn lấy hôm nay; gọi xong hết thì nút chuyển màu xanh lá. Quản trị không giữ khách thì thấy "Giao việc" (cả nhóm), chấm đỏ là số người chưa mở, bấm mở Quản trị → Giao việc. Trên điện thoại nút gọn lại còn biểu tượng và số. Số tự cập nhật 5 phút một lần và khi quay về từ Việc hôm nay. Nút trong khung Công cụ vẫn giữ.
+
 ## Gợi ý gọi hàng theo nhịp, thời tiết, mùa vụ (0.47.0)
 Quy tắc anh chốt ngày 30/12/2026 (`lib/calltasks.mjs`):
 - **Đầu danh sách:** khách hẹn lấy đã đến ngày, khách hôm trước chưa gọi xong.
