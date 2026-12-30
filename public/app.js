@@ -3772,6 +3772,15 @@ function renderSlMeta() {
   dl.innerHTML = SL.customers.filter((c) => c.code).slice(0, 4000).map((c) => `<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('');
   $('#sl-log').innerHTML = SL.ownerLog?.length ? `<tr><th>Lúc</th><th>Khách</th><th>Từ</th><th>Sang</th><th>Lý do</th></tr>` + SL.ownerLog.slice(0, 300).map((x) => `<tr><td>${caTime(x.at)}</td><td>${esc(x.name)}</td><td>${esc(nm(x.from))}</td><td>${esc(nm(x.to))}</td><td>${esc(x.why)}</td></tr>`).join('') : '<tr><td class="muted">Chưa có lần đổi nào.</td></tr>';
 }
+async function slGive(keys, to) {
+  if (!keys.length) return toast('Tick khách trước.');
+  if (!to) return toast('Chọn người nhận.');
+  const btn = $('#sl-give'); btn.disabled = true;
+  try { const r = await api('/api/admin/sales/owner', { body: { keys, u: to === '-' ? '' : to } }); SLsel.clear(); toast(to === '-' ? `Đã bỏ giữ ${r.n} khách.` : `Đã giao ${r.n} khách cho ${SL.users.find((x) => x.u === to)?.name || to}.`); await loadCallsAdmin(); } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+}
+$('#sl-give').onclick = () => slGive([...SLsel], $('#sl-to').value);
+$('#sl-q').oninput = renderSlCust;
+$('#sl-f').onchange = renderSlCust;
 $('#sl-area').onchange = renderSlCust;
 $('#sl-own').onchange = renderSlCust;
 $('#sl-cl').oninput = () => { $('#sl-cl-save').disabled = true; };

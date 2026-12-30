@@ -111,6 +111,9 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Sửa nút Giao khách (0.46.1)
+- Quản trị → Giao việc → Khách hàng: nút **Giao khách đã tick**, kéo thả khách vào tên người, ô tìm tên/mã và ô lọc loại khách bị sót hàm từ bản 0.45.0 nên bấm không có tác dụng; nay chạy lại. Thêm `test/wiring.mjs` kiểm tra mọi nút ở mục Giao việc đều có hàm bấm.
+
 ## Giao việc lưu bằng SQLite (0.46.0)
 - Dữ liệu Giao việc (đơn hàng dán tay, danh sách khách, nối tên nhân viên, người giữ khách và lịch sử, việc gọi và kết quả) nằm trong **một file SQLite** `/var/lib/aigate/giaoviec.db` trên chính máy chủ. Không cài thêm máy chủ cơ sở dữ liệu hay gói npm nào: AIGate gắn kèm thư viện SQLite dựng bằng WebAssembly (`lib/vendor/node-sqlite3-wasm`, MIT, SQLite 3.55.0), chạy với mọi bản Node.js từ 20, nút Cập nhật kéo về là chạy. Mỗi lần ghi là một giao dịch (nhật ký rollback, `synchronous=FULL`); Node chạy một tiến trình nên nhiều người ghi kết quả gọi cùng lúc được xếp lần lượt, không đè nhau.
 - **Lần đầu chạy 0.46.0** AIGate tự chép dữ liệu file JSON của 0.45.0 (`sales/`, `calls/`) sang SQLite trong một giao dịch, ghi vào nhật ký số đơn, khách, ngày việc đã chép. File cũ giữ nguyên làm bản dự phòng (có tệp `DA_CHUYEN_SANG_SQLITE.txt`), AIGate không đọc nữa.
