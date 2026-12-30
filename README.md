@@ -111,6 +111,17 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Gợi ý gọi hàng theo nhịp, thời tiết, mùa vụ (0.47.0)
+Quy tắc anh chốt ngày 30/12/2026 (`lib/calltasks.mjs`):
+- **Đầu danh sách:** khách hẹn lấy đã đến ngày, khách hôm trước chưa gọi xong.
+- **Chính là nhịp lấy hàng.** Một *lần lấy* gộp các đơn cách ngày bắt đầu lần đó dưới 3 ngày (đại lý lên nhiều đơn sát nhau). Nhịp = số ngày ở giữa trong các khoảng cách giữa hai lần lấy, cần ít nhất 3 lần lấy và 30 ngày số liệu, không dưới 3 ngày. Khách qua 80% nhịp mới vào danh sách; điểm 80 đến 400 theo số lần quá nhịp.
+- **Cộng thêm:** thời tiết 5 ngày tới ở tỉnh của khách hợp mặt hàng khách hay lấy (+30; nắng nóng, rét, mưa theo câu gợi ý mặt hàng ở Quản trị → Vùng & thời tiết), tỉnh của khách đang hoặc sắp vào mùa thu hoạch theo lịch mùa vụ (+20), đang giảm mua (+15).
+- **Không vào điểm:** số lần lấy và tiền mua, chỉ dùng xếp khi bằng điểm. Chương trình khuyến mãi chưa dùng.
+- **Khách chưa đủ 3 lần lấy:** chỉ gọi khi đã 30 ngày chưa lấy, điểm luôn dưới 80 nên đứng sau mọi khách đến nhịp. Vừa có đơn 2 ngày, báo ngừng bán thì bỏ; vừa báo chưa cần thì 3 ngày chưa gọi lại.
+- **Tỉnh của khách:** theo chữ cuối tên (HY, TH, NA, QN…, đã đối chiếu với tọa độ danh sách khách thật); không có thì lấy tỉnh có tỉnh lỵ gần tọa độ nhất. AIGate tự thu thời tiết thêm cho tỉnh của các khách đang có người giữ.
+- **Câu gợi ý:** số ngày chưa nhập, nhịp, 2 mặt hàng hay lấy, câu giảm mua, câu thời tiết (khi hợp hàng khách lấy), câu mùa vụ. Dòng riêng in đậm: **Mời lấy:** tối đa 2 mặt hàng hay lấy mà 14 ngày nay chưa lấy, hàng hợp thời tiết lên trước.
+- **Dải trên khung chat chính** (trên ô thời tiết): nhân viên thấy "Việc hôm nay: 50 khách cần gọi, đã gọi 12, có 3 khách hẹn lấy hôm nay"; quản trị, trưởng bộ phận thấy "Hôm nay 3 người: đã gọi 40 trên 150 khách, 1 người chưa mở". API `GET /api/calls/brief`. Kiểm thử: `node test/v047.mjs`.
+
 ## Sửa nút Giao khách (0.46.1)
 - Quản trị → Giao việc → Khách hàng: nút **Giao khách đã tick**, kéo thả khách vào tên người, ô tìm tên/mã và ô lọc loại khách bị sót hàm từ bản 0.45.0 nên bấm không có tác dụng; nay chạy lại. Thêm `test/wiring.mjs` kiểm tra mọi nút ở mục Giao việc đều có hàm bấm.
 

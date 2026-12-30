@@ -27,20 +27,20 @@ import { appIcon } from './lib/icon.mjs';
 import { genVapid, sendPush, allowedEndpoint } from './lib/push.mjs';
 import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mjs';
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
-import { Sales, parseSalesPaste, parseCustomerList, MAX_PASTE as SALES_MAX } from './lib/sales.mjs';
+import { Sales, parseSalesPaste, parseCustomerList, MAX_PASTE as SALES_MAX, areaOf } from './lib/sales.mjs';
 import { SqlStore, migrateFromFiles } from './lib/gvstore.mjs';
 import { WasmDatabaseSync } from './lib/sqlite.mjs';
 import { Calls, RESULTS as CALL_RESULTS, NO_REASONS as CALL_REASONS, DEFAULT_QUOTA as CALL_QUOTA, HISTORY_DAYS as CALL_HIST, addDays, vnToday as callToday, byProduct as callByProduct, byCustomer as callByCustomer } from './lib/calltasks.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { OrderIndex, matchOrder } from './lib/order.mjs';
-import { Weather, PROVINCES, PROVINCE, REGIONS, SOURCES as WX_SOURCES, cleanCodes as wxCodes, viewFor as weatherView } from './lib/weather.mjs';
-import { Season, viewFor as seasonView, rowStatus as seasonStatus, monthsLabel as seasonMonths, vnToday as seasonToday } from './lib/season.mjs';
+import { Weather, PROVINCES, PROVINCE, REGIONS, SOURCES as WX_SOURCES, cleanCodes as wxCodes, viewFor as weatherView, provinceHint as wxProvinceHint } from './lib/weather.mjs';
+import { Season, viewFor as seasonView, rowStatus as seasonStatus, monthsLabel as seasonMonths, vnToday as seasonToday, remindersFor as seasonReminders } from './lib/season.mjs';
 import { Promo, promoBulletin, catalogIndex, sumPrompt as promoPrompt, parseSummary as promoParse, SUM_SYSTEM as PROMO_SYSTEM } from './lib/promo.mjs';
 import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES, siteName as marketSiteName, siteOf as marketSiteOf } from './lib/market.mjs';
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.46.1';
+const VERSION = '0.47.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1003,12 +1003,54 @@ const calls = new Calls(P('calls'), gvSql || undefined);
 const salesRecent = () => sales.orders(addDays(callToday(), -CALL_HIST));
 const ownedBy = (uname, cfg = sales.config()) => new Set(Object.entries(cfg.owners || {}).filter(([, v]) => v.u === uname).map(([k]) => k));
 const callQuota = (uname, cfg = sales.config()) => +(cfg.quota?.[uname]) || CALL_QUOTA;
+// 0.47.0: tỉnh của khách để cân thời tiết và mùa vụ. Chữ cuối tên (HY, TH…) có trong bảng thì theo chữ đó (đã đối chiếu với tọa độ
+// danh sách khách thật); không thì lấy tỉnh có tỉnh lỵ gần tọa độ nhất (vùng giáp ranh có thể lệch sang tỉnh bên cạnh).
+const AREA_PROV = { TH: 'thanh-hoa', NA: 'nghe-an', QN: 'quang-ninh', HD: 'hai-duong', HN: 'ha-noi', HP: 'hai-phong', HT: 'ha-tinh', HY: 'hung-yen', TQ: 'tuyen-quang', SL: 'son-la', LC: 'lao-cai', BG: 'bac-giang', YB: 'yen-bai', PT: 'phu-tho', HB: 'hoa-binh', TN: 'thai-nguyen', BN: 'bac-ninh', HG: 'ha-giang', CB: 'cao-bang', ND: 'nam-dinh', 'NĐ': 'nam-dinh', NDH: 'nam-dinh', 'NĐH': 'nam-dinh', 'ĐB': 'dien-bien', QB: 'quang-binh', LS: 'lang-son', BK: 'bac-kan', QT: 'quang-tri', ST: 'ha-noi', 'ĐA': 'ha-noi', SS: 'ha-noi' };
+let provCache = { ver: -1, map: new Map() };
+function provOfCust(key) {
+  const ver = sales.st.catalogVersion?.() ?? 0;
+  if (provCache.ver !== ver) provCache = { ver, map: new Map() };
+  if (provCache.map.has(key)) return provCache.map.get(key);
+  const c = sales.catalog().list[key];
+  let prov = '';
+  const ab = AREA_PROV[areaOf(c?.name || '')];
+  if (ab) prov = ab;
+  else if (c && c.lat != null && c.lng != null && c.lat > 8 && c.lat < 24 && c.lng > 102 && c.lng < 110) {
+    const k = Math.cos((c.lat * Math.PI) / 180); let best = Infinity;
+    for (const x of PROVINCES) { const d = (x.lat - c.lat) ** 2 + ((x.lon - c.lng) * k) ** 2; if (d < best) { best = d; prov = x.code; } }
+  }
+  provCache.map.set(key, prov);
+  return prov;
+}
+const WDL = ['Chủ nhật', 'thứ Hai', 'thứ Ba', 'thứ Tư', 'thứ Năm', 'thứ Sáu', 'thứ Bảy'];
+const wxWhen = (d, today) => (d <= today ? 'hôm nay' : d === addDays(today, 1) ? 'từ mai' : `từ ${WDL[new Date(d + 'T00:00:00Z').getUTCDay()]}`);
+function wxSentence(prov, h, today) {
+  const n = PROVINCE[prov]?.name || prov;
+  if (h.type === 'nong') return `${n} nắng nóng ${wxWhen(h.from, today)}, cao nhất ${Math.round(h.peak)}°C`;
+  if (h.type === 'ret') return `${n} rét đậm ${wxWhen(h.from, today)}, thấp nhất ${Math.round(h.peak)}°C`;
+  return `${n} mưa nhiều, ${h.n} ngày mưa trong 5 ngày tới`;
+}
+// Thời tiết 5 ngày tới và mùa vụ ở tỉnh của từng khách, tính một lần cho mỗi tỉnh trong lượt dựng việc
+function callCtx(today = callToday()) {
+  const wc = weather.config(), sc = season.config(), wd = wc.on ? weather.data() : null, rows = sc.on ? season.rows() : [];
+  const byProv = new Map();
+  return (key) => {
+    const prov = provOfCust(key); if (!prov) return {};
+    if (!byProv.has(prov)) {
+      const out = { prov, wx: [], season: '' };
+      if (wd) out.wx = wxProvinceHint(wd.items?.[prov], wc, today).map((h) => ({ type: h.type, text: wxSentence(prov, h, today), words: String(wc.tips?.[h.type] || '').split(/[,;]/).map((x) => x.trim()).filter(Boolean) }));
+      if (sc.on) out.season = seasonReminders([prov], rows, sc, today)[0]?.text || '';
+      byProv.set(prov, out);
+    }
+    return byProv.get(prov);
+  };
+}
 function callDay(uname, day = callToday(), orders = salesRecent()) {
   const cfg = sales.config();
   const owned = ownedBy(uname, cfg);
   if (day !== callToday()) return calls.getDay(uname, day) || { day, items: [] };
   if (!owned.size && !calls.getDay(uname, day)) return { day, items: [] };
-  return calls.build(uname, { day, orders, owned, quota: callQuota(uname, cfg), dataAt: cfg.pastes?.[0]?.at || 0 });
+  return calls.build(uname, { day, orders, owned, quota: callQuota(uname, cfg), dataAt: cfg.pastes?.[0]?.at || 0, ctxFor: callCtx(day) });
 }
 // Ai xem được việc của ai: chính mình, quản trị, trưởng bộ phận xem người trong bộ phận mình
 const canSeeCalls = (u, t) => !!t && (t.u === u.u || isAdmin(u) || (!isAdmin(t) && headOf(u, t.dept)));
@@ -1313,6 +1355,8 @@ function areasOf(x, o = org()) {
 function areasInUse() {
   const o = org(), set = new Set();
   for (const x of users()) if (x.active !== false) for (const c of areasOf(x, o).all) set.add(c);
+  // 0.47.0: thêm tỉnh của các khách đang có người giữ, để việc gọi hàng cân được thời tiết tỉnh khách
+  try { for (const k of Object.keys(sales.config().owners || {})) { const pr = provOfCust(k); if (pr) set.add(pr); } } catch {}
   return [...set];
 }
 function weatherFetchJson(url, { userAgent }) {
@@ -3404,6 +3448,23 @@ async function route(req, res) {
   if (p === '/api/assets' || p.startsWith('/api/assets/')) return assetRoutes(req, res, u, url);
 
   // --- Giao việc gọi hàng (0.45.0) ---
+  // 0.47.0: dải Việc hôm nay trên khung chat chính — nhân viên thấy việc của mình, quản trị và trưởng bộ phận thấy cả nhóm
+  if (p === '/api/calls/brief' && m === 'GET') {
+    const cfg = sales.config(), today = callToday(), out = { today };
+    if (ownedBy(u.u, cfg).size || calls.getDay(u.u, today)) {
+      const d = callDay(u.u, today), it = d.items || [];
+      out.mine = { total: it.length, called: it.filter((x) => x.called).length, done: it.filter((x) => x.done).length, follow: it.filter((x) => /^Hẹn lấy/.test(x.carry || '') && !x.done).length };
+    }
+    if (isAdmin(u) || headDepts(u).length) {
+      const team = users().filter((x) => x.active !== false && x.u !== u.u && canSeeCalls(u, x) && ownedBy(x.u, cfg).size);
+      if (team.length) {
+        let total = 0, called = 0, notOpened = 0;
+        for (const x of team) { const d = calls.getDay(x.u, today); if (!d) { notOpened++; total += callQuota(x.u, cfg); continue; } total += d.items.length; called += d.items.filter((i) => i.called).length; }
+        out.team = { people: team.length, total, called, notOpened, admin: isAdmin(u) };
+      }
+    }
+    return send(res, 200, out, { 'Cache-Control': 'no-store' });
+  }
   if (p === '/api/calls' && m === 'GET') {
     const who = String(url.searchParams.get('u') || '') || u.u;
     const t = who === u.u ? u : users().find((x) => x.u === who);
@@ -3494,6 +3555,7 @@ async function route(req, res) {
       if (!keys.length) return send(res, 400, { error: 'Chọn khách trước' });
       const n = sales.setOwner(keys, to, u.u);
       logErr('sales', `${u.u} giao ${n} khách cho ${to || '(bỏ giữ)'}`);
+      setTimeout(weatherTick, 2000).unref(); // tỉnh mới của khách: thu thời tiết sớm
       return send(res, 200, { ok: true, n });
     }
     if (p === '/api/admin/sales/quota' && m === 'POST') {

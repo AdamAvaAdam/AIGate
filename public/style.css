@@ -1141,3 +1141,9 @@ dialog#dlg-area .mk-card{display:flex;flex-direction:column}
 .sl-log{margin:12px 0}
 .sl-log summary{cursor:pointer;font-weight:600;padding:6px 0}
 .sl-alias{flex-wrap:nowrap}
+
+/* 0.47.0: dòng Mời lấy in đậm, dòng riêng */
+.ca-invite{margin:.25rem 0 0;font-size:.95rem}
+.gv-hint .mk-hint-h .ic{color:var(--accent)}
+.gv-hint .mk-hint-s{margin-top:4px}
+.ca-done .ca-invite{text-decoration:line-through;opacity:.6}

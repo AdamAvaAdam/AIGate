@@ -199,6 +199,7 @@ function enterMain() {
   loadPromo();
   loadWeather();
   loadSeason();
+  loadGvBrief();
   const ts = takeDeepLink(); // quét tem QR trên máy → mở thẳng máy đó
   if (ts) openAssets(ts);
   else if (new URLSearchParams(location.search).has('taisan')) { history.replaceState(null, '', '/'); openAssets(); } // bấm thông báo kiểm kê / biên bản
@@ -356,13 +357,14 @@ function welcomeHtml() {
   const h = new Date().getHours();
   const hello = h < 11 ? 'Chào buổi sáng' : h < 14 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
   return `<div class="welcome" id="welcome"><h2>${hello}${first ? ', ' + esc(first) : ''}.</h2><p>Gửi file Excel, Word, PDF, ảnh chụp phiếu — hoặc cứ hỏi thẳng. Em tính số bằng máy, nhớ số liệu từng ngày và điền thẳng vào mẫu của sếp.</p>
+    <div id="gv-hint"></div>
     <div id="wx-hint"></div>
     <div id="mv-hint"></div>
     <div id="mk-hint"></div>
     <div id="km-hint"></div>
     <div class="chips">${SUGGEST[key].map(([t, q]) => `<button class="chip" data-q="${esc(q)}"><b>${esc(t)}</b><span>${esc(q)}</span></button>`).join('')}</div></div>`;
 }
-function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); renderKmHint(); renderWxHint(); renderMvHint(); }
+function bindChips() { $$('.chip').forEach((c) => (c.onclick = () => { $('#q').value = c.dataset.q || c.textContent; autoSize(); $('#q').focus(); })); renderMkHint(); renderKmHint(); renderGvHint(); renderWxHint(); renderMvHint(); }
 
 async function openConv(id, owner, archKey) {
   const c = await api(archKey ? `/api/admin/archived/${encodeURIComponent(archKey)}/convs/${id}` : owner ? `/api/admin/convs/${encodeURIComponent(owner)}/${id}` : '/api/convs/' + id);
@@ -983,6 +985,34 @@ function wxDayName(d, today) {
   return ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][t.getUTCDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7);
 }
 const wxRain = (d) => (d.rain >= 0.5 ? `${d.rain >= 10 ? Math.round(d.rain) : d.rain} mm` : d.pop != null && d.pop >= 30 ? `${d.pop}% mưa` : '');
+// 0.47.0: dải Việc hôm nay, nằm trên ô thời tiết ở khung chat chính
+let GVB = null;
+async function loadGvBrief() {
+  try { GVB = await api('/api/calls/brief'); } catch { GVB = null; }
+  renderGvHint();
+}
+function renderGvHint() {
+  const el = $('#gv-hint'); if (!el) return;
+  const m = GVB?.mine, t = GVB?.team;
+  if (!m && !t) { el.innerHTML = ''; return; }
+  const n = (x) => x.toLocaleString('vi-VN');
+  let html = '';
+  if (m && m.total) {
+    const left = m.total - m.done;
+    const line = left ? `${n(m.total)} khách cần gọi, đã gọi ${n(m.called)}${m.follow ? `, có ${n(m.follow)} khách hẹn lấy hôm nay` : ''}.` : `Đã gọi xong ${n(m.total)} khách hôm nay.`;
+    html += `<button type="button" class="wx-hint gv-hint" id="gv-hint-me"><div class="mk-hint-h"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg><b>Việc hôm nay</b><span class="mk-hint-more">Mở việc hôm nay</span></div><div class="mk-hint-s">${line}</div></button>`;
+  }
+  if (t) {
+    const line = `Hôm nay ${n(t.people)} người: đã gọi ${n(t.called)} trên ${n(t.total)} khách${t.notOpened ? `, ${n(t.notOpened)} người chưa mở` : ''}.`;
+    html += `<button type="button" class="wx-hint gv-hint" id="gv-hint-team"><div class="mk-hint-h"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg><b>Giao việc</b><span class="mk-hint-more">${t.admin ? 'Mở Giao việc' : 'Xem từng người'}</span></div><div class="mk-hint-s">${line}</div></button>`;
+  }
+  el.innerHTML = html;
+  const me = $('#gv-hint-me'); if (me) me.onclick = () => $('#btn-calls').click();
+  const tm = $('#gv-hint-team'); if (tm) tm.onclick = () => {
+    if (!t.admin) return $('#btn-calls').click();
+    $('#btn-admin').click(); const b = $('.tabs button[data-tab="t-calls"]'); if (b && !b.hidden) b.click();
+  };
+}
 async function loadWeather() {
   let r;
   try { r = await api('/api/weather'); } catch { return; }
@@ -3668,7 +3698,7 @@ function renderCalls() {
     return `<div class="tab card ca-item${x.done ? ' ca-done' : ''}" data-id="${esc(x.id)}">
       <div class="ca-top"><span class="ca-box" aria-hidden="true">${x.done ? '☑' : '☐'}</span><span class="ca-n">${r.items.indexOf(x) + 1}.</span><b class="ca-name">${esc(x.name)}</b><span class="tag">Gọi hàng</span>${x.status !== 'todo' ? `<span class="tag">${esc(x.auto || caStatus[x.status] || x.status)}</span>` : ''}</div>
       ${x.carry ? `<p class="ca-carry">${esc(x.carry)}</p>` : ''}
-      <p class="ca-why">${esc(x.reason)}</p>
+      <p class="ca-why">${esc(x.reason)}</p>${x.invite ? `<p class="ca-invite"><b>${esc(x.invite)}</b></p>` : ''}
       ${last ? `<p class="ca-note"><span class="muted">${caTime(last.at)} · ${esc(r.results[last.result] || last.result)}${last.follow ? ' ngày ' + caDate(last.follow) : ''}:</span> ${esc(last.note)}</p>` : ''}
       <div class="row">${live && !x.done ? `<button class="btn primary" data-res>${x.status === 'retry' ? 'Gọi lại, ghi kết quả' : 'Đã gọi, ghi kết quả'}</button>` : ''}<button class="btn" data-card>${CA.card[x.id] !== undefined ? 'Ẩn thẻ khách' : 'Thẻ khách'}</button></div>
       ${CA.form === x.id ? caResultForm(x) : ''}
@@ -3713,7 +3743,7 @@ $('#ca-find').onsubmit = async (e) => {
   } catch (err) { toast(err.message); }
 };
 $('#btn-calls').onclick = () => { CA = { ...CA, u: '', day: '', form: '', card: {} }; show('#v-calls'); $('#v-main').classList.remove('open'); loadCalls(); };
-$('#btn-calls-back').onclick = () => show('#v-main');
+$('#btn-calls-back').onclick = () => { show('#v-main'); loadGvBrief(); };
 
 // ---------- Quản trị → Giao việc (0.45.0) ----------
 let SL = null, SLsel = new Set(), SLprev = '';

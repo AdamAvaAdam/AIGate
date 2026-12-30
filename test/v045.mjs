@@ -83,7 +83,7 @@ try {
   r = await call('/api/calls');
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(r.j.items.map((x) => x.name), ['Điện Máy Hòa An HY']);
-  assert.match(r.j.items[0].reason, /Đã 18 ngày không nhập hàng, thường 12 ngày lấy một lần/);
+  assert.match(r.j.items[0].reason, /Đã 18 ngày chưa nhập hàng, thường 12 ngày lấy một lần/);
   assert.equal((await call('/api/calls?u=cuc')).status, 403);
   const id = r.j.items[0].id;
   assert.equal((await call('/api/calls/result', { id, result: 'co_don', note: 'ok' })).status, 400);

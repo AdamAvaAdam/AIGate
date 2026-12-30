@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { SqlStore } from '../lib/gvstore.mjs';
-import { profiles, score, reason, Calls, byProduct, byCustomer, addDays } from '../lib/calltasks.mjs';
+import { profiles, score, reason, invite, Calls, byProduct, byCustomer, addDays } from '../lib/calltasks.mjs';
 
 const today = '2026-12-30';
 const o = (cKey, date, items, staff = 'A') => ({ so: cKey + date, date, cust: 'Điện máy ' + cKey, cKey, staff, sKey: staff, lines: items.map(([name, qty, net]) => ({ pKey: name.toLowerCase().replace(/[^a-z0-9]/g, ''), name, qty, net, free: !net, outdoor: false })), net: items.reduce((a, x) => a + x[2], 0), qty: 0 });
@@ -14,8 +14,8 @@ const orders = [];
 for (const d of ['2026-10-10', '2026-10-22', '2026-11-03', '2026-11-15', '2026-11-27', '2026-12-12']) orders.push(o('hoa', d, [['Tủ lạnh Toshiba GR-RT234', 2, 8700000], ['Máy giặt Panasonic NA-F90', 1, 5250000]]));
 // "minh": vừa lấy hôm qua → không vào
 for (const d of ['2026-11-01', '2026-11-20', '2026-12-29']) orders.push(o('minh', d, [['Tủ lạnh Toshiba GR-RT234', 1, 4350000]]));
-// "lan": 20 ngày một lần, mới 8 ngày → chưa tới nhịp
-for (const d of ['2026-10-20', '2026-11-10', '2026-12-01', '2026-12-22']) orders.push(o('lan', d, [['Máy sấy Electrolux EDV804', 1, 7300000]]));
+// "lan": 20 ngày một lần, đã 17 ngày (85% nhịp) → vào danh sách nhưng đứng sau "hoa"
+for (const d of ['2026-10-14', '2026-11-03', '2026-11-23', '2026-12-13']) orders.push(o('lan', d, [['Máy sấy Electrolux EDV804', 1, 7300000]]));
 orders.sort((a, b) => (a.date < b.date ? -1 : 1));
 
 {
@@ -24,13 +24,48 @@ orders.sort((a, b) => (a.date < b.date ? -1 : 1));
   assert.equal(hoa.cadence, 12);
   assert.equal(hoa.since, 18);
   const r = reason(hoa);
-  assert.match(r, /Đã 18 ngày không nhập hàng, thường 12 ngày lấy một lần\./);
-  assert.match(r, /hay lấy Tủ lạnh Toshiba GR-RT234 \(6 lần\)/);
-  assert.match(r, /Mời lấy/);
+  assert.match(r, /^Đã 18 ngày chưa nhập hàng, thường 12 ngày lấy một lần\./);
+  assert.match(r, /Hay lấy Tủ lạnh Toshiba GR-RT234 \(6 lần\)/);
+  assert.ok(!/Mời lấy/.test(r), 'mời lấy nằm dòng riêng');
+  assert.equal(invite(hoa), 'Mời lấy: Tủ lạnh Toshiba GR-RT234 hoặc Máy giặt Panasonic NA-F90');
   assert.equal(score(pf.get('minh'), []), null, 'vừa có đơn 1 ngày trước');
   assert.ok(score(hoa, []) > score(pf.get('lan'), []), 'quá nhịp đứng trên chưa tới nhịp');
   assert.equal(score(hoa, [{ result: 'ngung_ban', day: '2026-12-01' }]), null, 'ngừng bán thì bỏ');
   console.log('✓ nhịp lấy hàng, câu gợi ý, điểm: quá nhịp lên trước, vừa có đơn và ngừng bán thì bỏ');
+}
+
+// 0.47.0: lần lấy gộp đơn sát ngày, nhịp cần 30 ngày số liệu, chưa tới 80% nhịp thì chưa gọi, thời tiết và mùa vụ
+{
+  const O = [];
+  // "big": tuần nào cũng lấy, mỗi lần lên 2 đơn liền ngày → nhịp 7, không phải 1
+  for (const d of ['2026-11-02', '2026-11-03', '2026-11-09', '2026-11-10', '2026-11-16', '2026-11-17', '2026-11-23', '2026-11-24', '2026-11-30', '2026-12-01', '2026-12-07', '2026-12-08', '2026-12-14', '2026-12-15', '2026-12-21', '2026-12-22']) O.push(o('big', d, [['Điều hòa Toshiba RAS-H10', 3, 21000000], ['Tủ lạnh Toshiba GR-RT234', 1, 4350000]]));
+  // "moi": 3 lần trong 3 tuần (chưa đủ 30 ngày số liệu) → chưa tính nhịp, mới 9 ngày → chưa gọi
+  for (const d of ['2026-12-07', '2026-12-14', '2026-12-21']) O.push(o('moi', d, [['Máy giặt Toshiba AW-M1100JV', 1, 5000000]]));
+  // "it": 2 lần, lần cuối 40 ngày trước → gọi, xếp sau khách đến nhịp
+  for (const d of ['2026-10-01', '2026-11-20']) O.push(o('it', d, [['Máy giặt Toshiba AW-DM1600LV', 1, 9000000], ['Máy giặt Toshiba AW-DM1100JV', 1, 7000000]]));
+  O.sort((a, b) => (a.date < b.date ? -1 : 1));
+  const pf = profiles(O, today);
+  const big = pf.get('big'), moi = pf.get('moi'), it = pf.get('it');
+  for (const p of pf.values()) p.today = Math.round(Date.parse(today + 'T00:00:00Z') / 86400000);
+  assert.equal(big.times, 8, '16 đơn là 8 lần lấy'); assert.equal(big.cadence, 7); assert.equal(big.since, 8);
+  assert.equal(moi.cadence, null, 'chưa đủ 30 ngày số liệu'); assert.equal(score(moi, []), null, 'chưa đủ nhịp, mới 9 ngày thì chưa gọi');
+  assert.equal(it.cadence, null); const sIt = score(it, []); assert.ok(sIt > 0 && sIt < 80, 'chưa đủ lịch sử: điểm dưới mọi khách đến nhịp');
+  const sBig = score(big, []); assert.ok(sBig >= 100 && sBig > sIt);
+  assert.equal(invite(it), 'Mời lấy: Máy giặt Toshiba AW-DM1600LV hoặc AW-DM1100JV');
+  // thời tiết hợp mặt hàng khách hay lấy: cộng điểm, có câu thời tiết, mặt hàng hợp thời tiết lên đầu dòng mời
+  const wx = { wx: [{ type: 'nong', text: 'Hưng Yên nắng nóng từ thứ Sáu, cao nhất 37°C', words: ['điều hòa', 'quạt'] }] };
+  assert.equal(score(big, [], wx), sBig + 30);
+  assert.match(reason(big, wx), /Hưng Yên nắng nóng từ thứ Sáu, cao nhất 37°C\./);
+  const wet = { wx: [{ type: 'mua', text: 'Hưng Yên mưa nhiều ngày', words: ['máy sấy'] }] };
+  assert.equal(score(big, [], wet), sBig, 'thời tiết không hợp hàng khách lấy thì không cộng'); assert.ok(!/mưa/.test(reason(big, wet)));
+  const ss = { season: 'Hưng Yên đang mùa lúa vụ xuân, đến hết tháng 6' };
+  assert.equal(score(big, [], ss), sBig + 20); assert.match(reason(big, ss), /đang mùa lúa vụ xuân, đến hết tháng 6\.$/);
+  // vừa báo chưa cần 2 ngày trước: tạm chưa gọi; 3 ngày trước thì gọi lại
+  assert.equal(score(big, [{ result: 'chua_can', day: '2026-12-28' }]), null);
+  assert.ok(score(big, [{ result: 'chua_can', day: '2026-12-27' }]) > 0);
+  // khách gần đến nhịp (dưới 80%) chưa gọi
+  const near = { ...big, since: 5 }; assert.equal(score(near, []), null);
+  console.log('✓ 0.47.0: đơn sát ngày gộp một lần lấy, nhịp cần 30 ngày số liệu, qua 80% nhịp mới gọi, thời tiết và mùa vụ cộng điểm, dòng mời lấy riêng');
 }
 
 {
