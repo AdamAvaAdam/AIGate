@@ -525,20 +525,28 @@
         <h2>Giao việc gọi hàng</h2>
         <p class="muted">Mỗi sáng AIGate giao cho mỗi nhân viên khoảng 50 cuộc gọi, xếp từ đại lý dễ lấy hàng nhất xuống, tính từ số bán hàng anh dán ở đây. Thu nợ tạm chưa làm.</p>
         <div id="sl-state" class="muted"></div>
-        <h2>1. Dán số bán hàng</h2>
+        <h2>1. Danh sách khách</h2>
+        <p class="muted">Dán một lần cả danh sách khách đang có (Mã điểm, Tên điểm, Địa chỉ, Kinh độ, Vĩ độ). Dán lại thì cập nhật theo mã, không nhân đôi. Khách mới xuất hiện trên đơn hàng mà chưa có trong danh sách thì AIGate tự thêm.</p>
+        <p class="muted" id="sl-cl-state"></p>
+        <textarea id="sl-cl" rows="4" placeholder="Dán danh sách khách vào đây…" style="font-family:monospace;font-size:12px"></textarea>
+        <div class="row"><button class="btn" id="sl-cl-preview">Xem trước</button><button class="btn primary" id="sl-cl-save" disabled>Lưu danh sách</button><span class="muted" id="sl-cl-out"></span></div>
+        <div id="sl-cl-prev"></div>
+        <h2>2. Dán số bán hàng</h2>
         <p class="muted">Trên Warehouse mở <b>Báo cáo bán hàng</b>, bôi đen cả bảng từ dòng <b>Ngày</b> đến dòng <b>Tổng cộng</b>, chép (Ctrl+C) rồi dán vào ô dưới. Một ngày hay cả tháng đều được. Dán lại một ngày đã có thì AIGate thay cả ngày đó. Ghi chú đầu đơn (CCCD, số điện thoại) không được lưu.</p>
-        <textarea id="sl-paste" rows="6" placeholder="Dán báo cáo bán hàng vào đây…" style="font-family:monospace;font-size:12px"></textarea>
+        <textarea id="sl-paste" rows="5" placeholder="Dán báo cáo bán hàng vào đây…" style="font-family:monospace;font-size:12px"></textarea>
         <div class="row"><button class="btn" id="sl-preview">Xem trước</button><button class="btn primary" id="sl-save" disabled>Lưu số này</button><span class="muted" id="sl-out"></span></div>
         <div id="sl-prev"></div>
-        <h2>2. Nối tên nhân viên với tài khoản</h2>
-        <p class="muted">Báo cáo chỉ có tên người lên đơn. Nối một lần, các lần dán sau AIGate tự nhận.</p>
+        <h2>3. Nối tên nhân viên với tài khoản</h2>
+        <p class="muted">Báo cáo chỉ có tên người lên đơn. Nối một lần: từ đó khách tự về người lên đơn mới nhất, và khi đảo tuyến (đơn mới của khách do người khác lên) thì tự đổi người giữ, có ghi lịch sử.</p>
         <div class="tblwrap"><table class="tbl" id="sl-staff"></table></div>
-        <h2>3. Giao khách cho tài khoản</h2>
-        <p class="muted">Tick khách rồi chọn người nhận, hoặc kéo khách thả vào tên người ở hàng dưới. Gợi ý là người lên đơn gần nhất, anh duyệt rồi mới giao.</p>
-        <div class="row"><input id="sl-q" placeholder="Tìm khách…" style="max-width:260px"><select id="sl-f" style="width:auto"><option value="none">Chưa ai giữ</option><option value="all">Tất cả khách</option><option value="other">Có đơn của người khác</option></select><select id="sl-to" style="width:auto"></select><button class="btn primary" id="sl-give">Giao khách đã tick</button><button class="btn" id="sl-suggest">Nhận cả nhóm theo gợi ý</button></div>
+        <h2>4. Khách hàng của từng người</h2>
+        <p class="muted">Khách chưa có đơn hoặc cần chuyển tay: lọc, tick rồi chọn người nhận, hoặc kéo khách thả vào tên người. Anh giao tay thì giữ nguyên cho đến khi khách có đơn mới do người khác lên.</p>
+        <div class="row sl-filters"><input id="sl-q" placeholder="Tìm tên hoặc mã khách…" style="max-width:240px"><select id="sl-area" style="width:auto"></select><select id="sl-own" style="width:auto"></select><select id="sl-f" style="width:auto"><option value="all">Mọi khách</option><option value="orders">Có đơn 6 tháng</option><option value="noorder">Chưa có đơn 6 tháng</option><option value="new">Mới từ đơn hàng, chưa có mã</option><option value="other">Có đơn của nhiều người</option></select></div>
+        <div class="row"><select id="sl-to" style="width:auto"></select><button class="btn primary" id="sl-give">Giao khách đã tick</button><span class="muted" id="sl-count"></span></div>
         <div class="sl-people" id="sl-people"></div>
         <div class="tblwrap sl-cust"><table class="tbl" id="sl-cust"></table></div>
-        <h2>4. Hôm nay từng người</h2>
+        <details class="sl-log"><summary>Lịch sử đổi người giữ khách</summary><div class="tblwrap"><table class="tbl" id="sl-log"></table></div></details>
+        <h2>5. Hôm nay từng người</h2>
         <div class="tblwrap"><table class="tbl" id="sl-board"></table></div>
       </div>
       <div id="t-stock" class="tab card hidden">

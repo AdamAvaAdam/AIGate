@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { parseSalesPaste, parseVnNum, parseVnDate, splitProduct, cleanCustomer, productKey, Sales } from '../lib/sales.mjs';
+import { parseSalesPaste, parseVnNum, parseVnDate, splitProduct, cleanCustomer, productKey, Sales, parseCustomerList, nameCore } from '../lib/sales.mjs';
 
 const T = '\t';
 const row = (...c) => c.join(T) + T + T + T;
@@ -106,15 +106,54 @@ const parsed = parseSalesPaste(paste);
   // nhân viên
   const cfg = s.config();
   assert.deepEqual(Object.values(cfg.staff).map((x) => x.name).sort(), ['Lê Thị Cúc', 'Trần Văn Bình']);
-  s.setStaff('tran van binh', 'binh');
+  // chưa có danh mục: mọi khách là khách mới từ đơn hàng, nối tên nhân viên thì tự giao cho người đó
+  assert.equal(s.setStaff('tran van binh', 'binh').autoOwned, 2);
   assert.throws(() => s.setStaff('khong co', 'x'), /Không có/);
-  const cs = s.customers();
+  let cs = s.customers();
   const hoaAn = cs.find((x) => x.name === 'Điện Máy Hòa An HN');
-  assert.equal(hoaAn.suggest, 'binh', 'gợi ý người lên đơn gần nhất');
-  assert.equal(hoaAn.owner, '', 'chưa tự gán');
-  s.setOwner([hoaAn.key], 'binh', 'dung');
-  assert.equal(s.customers().find((x) => x.key === hoaAn.key).owner, 'binh');
+  assert.equal(hoaAn.owner, 'binh'); assert.equal(hoaAn.auto, true); assert.equal(hoaAn.src, 'don');
+  assert.equal(cs.find((x) => x.name === 'Điện Máy Bắc Sơn HY').owner, '', 'người lên đơn chưa nối thì chưa giao');
   assert.equal(s.config().pastes.length, 3);
+  // dán danh mục khách: có mã thì khách tạm từ đơn hàng gộp vào mã, giữ người giữ
+  const list = parseCustomerList(['Mã điểm\tTên điểm\tĐịa chỉ\tKinh độ\tVĩ độ', '0321.001\tĐiện Máy Hòa An HN\t\t105.81\t21.02', '0321.002\tĐiện Máy Bắc Sơn HY 0900000003\t\t106.05\t20.65', '0321.003\tCửa hàng Kiên Hằng HY\t\t106.0\t20.6', '0321.003\tCửa hàng Kiên Hằng HY\t\t106.0\t20.6', '0321.004\tĐiện Lạnh Thịnh Phát HN\t\t1\t2'].join('\n'));
+  assert.equal(list.list.length, 4); assert.deepEqual(list.dup, ['0321.003']);
+  assert.equal(list.list[1].name, 'Điện Máy Bắc Sơn HY', 'bỏ số điện thoại trong tên');
+  assert.equal(list.list[1].area, 'HY'); assert.equal(list.list[3].lat, null, 'tọa độ ngoài Việt Nam bỏ');
+  const im = s.importCustomers(list, { by: 'dung' });
+  assert.equal(im.added, 4); assert.equal(im.merged, 2);
+  cs = s.customers();
+  const h2 = cs.find((x) => x.code === '0321.001');
+  assert.equal(h2.owner, 'binh', 'người giữ chuyển sang mã'); assert.equal(h2.orders, 2);
+  assert.equal(cs.find((x) => x.code === '0321.003').orders, 0, 'khách chưa có đơn vẫn có trong danh sách');
+  assert.equal(nameCore('Điện Lạnh TH Thịnh Phát HN'), nameCore('Điện Lạnh Thịnh Phát HN'));
+  assert.equal(s.idOf('dien lanh th thinh phat hn', 'Điện Lạnh TH Thịnh Phát HN'), '0321.004', 'tên lệch chữ chung chung vẫn khớp mã');
+  // đơn mới của khách chưa có trong danh mục: tự tạo và giao cho người lên đơn
+  const fresh = parseSalesPaste(paste.replace(/Điện Máy Hòa An HN/g, 'Điện Máy Mới Mở HN').replace(/29\/12\/26/g, '28/12/26').replace(/SO12\/26-0000/g, 'SO12/26-2000'));
+  const r3 = s.ingest(fresh);
+  assert.equal(r3.created, 1); assert.equal(r3.autoOwned, 1);
+  assert.equal(s.customers().find((x) => x.name === 'Điện Máy Mới Mở HN').owner, 'binh');
+  // đảo tuyến: Cúc nối tài khoản thì nhận Bắc Sơn theo đơn; anh giao tay cho Bình; đơn sau đó của Cúc thì tự đổi lại, có lịch sử
+  const bs = cs.find((x) => x.code === '0321.002');
+  assert.equal(bs.owner, '');
+  s.setStaff('le thi cuc', 'cuc');
+  assert.equal(s.customers().find((x) => x.key === bs.key).owner, 'cuc');
+  s.setOwner([bs.key], 'binh', 'dung');
+  assert.equal(s.customers().find((x) => x.key === bs.key).owner, 'binh', 'anh giao tay thì giữ');
+  s.syncOwners(); assert.equal(s.customers().find((x) => x.key === bs.key).owner, 'binh', 'đơn cũ không đè lên việc anh giao');
+  const later = parseSalesPaste(paste.split('\n').filter((l) => !/00001|00003|00004/.test(l)).join('\n').replace(/29\/12\/26/g, '05/01/99').replace(/SO12\/26-0000/g, 'SO12/26-3000'));
+  s.ingest(later);
+  assert.equal(s.customers().find((x) => x.key === bs.key).owner, 'cuc', 'đơn mới của người khác: tự đổi người giữ');
+  const lg = s.config().ownerLog;
+  assert.match(lg[0].why, /Đảo tuyến: đơn SO12\/26-30002 ngày 05\/01\/2099 do Lê Thị Cúc lên/); assert.equal(lg[0].from, 'binh'); assert.equal(lg[0].to, 'cuc');
+  assert.ok(lg.some((x) => x.why === 'Anh giao'));
+  // gắn tên trên đơn chưa khớp vào mã có sẵn
+  const ks = s.customers().find((x) => x.name === 'Kỹ Sư Điện Máy Mẫu');
+  assert.equal(ks.code, ''); assert.equal(ks.nameKey, ks.key);
+  s.setAlias(ks.key, '0321.003');
+  const ks2 = s.customers().find((x) => x.code === '0321.003');
+  assert.equal(ks2.orders, 2, 'đơn của tên cũ tính vào mã'); assert.equal(ks2.owner, 'binh');
+  assert.ok(!s.customers().some((x) => x.name === 'Kỹ Sư Điện Máy Mẫu' && !x.code));
+  assert.throws(() => s.setAlias('x', '9999'), /Không có mã/);
   fs.rmSync(dir, { recursive: true, force: true });
-  console.log('✓ lưu theo tháng, dán lại thay cả ngày, nối nhân viên, gợi ý chứ không tự gán người giữ khách');
+  console.log('✓ lưu theo tháng, dán lại thay cả ngày, danh mục khách có mã, nhận khách theo đơn, đảo tuyến tự đổi có lịch sử, gắn tên vào mã');
 }

@@ -1138,3 +1138,6 @@ dialog#dlg-area .mk-card{display:flex;flex-direction:column}
 .sl-cust{max-height:480px;overflow:auto}
 .sl-cust tr[draggable]{cursor:grab}
 .sl-prev{margin:8px 0;padding:8px 12px;border:1px solid var(--line);border-radius:8px}
+.sl-log{margin:12px 0}
+.sl-log summary{cursor:pointer;font-weight:600;padding:6px 0}
+.sl-alias{flex-wrap:nowrap}

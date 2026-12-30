@@ -62,11 +62,21 @@ try {
   for (const s of st.staff) assert.equal((await call('/api/admin/sales/staff', { key: s.key, u: s.name.startsWith('Trần') ? 'binh' : 'cuc' })).status, 200);
   st = (await call('/api/admin/sales')).j;
   assert.equal(st.customers.length, 3);
-  assert.ok(st.customers.every((c) => !c.owner && c.suggest), 'gợi ý nhưng chưa gán');
-  const byS = {}; for (const c of st.customers) (byS[c.suggest] ||= []).push(c.key);
-  for (const [uu, keys] of Object.entries(byS)) assert.equal((await call('/api/admin/sales/owner', { keys, u: uu })).j.n, keys.length);
+  assert.ok(st.customers.every((c) => c.owner && c.auto), 'nhận khách theo đơn');
   assert.equal((await call('/api/admin/sales/owner', { keys: ['x'], u: 'khongco' })).status, 400);
-  console.log('✓ nối tên nhân viên với tài khoản, giao khách theo gợi ý');
+  // danh sách khách có mã: dán một lần, khách trên đơn gộp vào mã, khách chưa có đơn vẫn hiện để giao tay
+  const list = ['Mã điểm\tTên điểm\tĐịa chỉ\tKinh độ\tVĩ độ', '0321.001\tĐiện Máy Hòa An HY\t\t106.05\t20.65', '0321.002\tĐiện Máy Ngọc Lan HY\t\t106.1\t20.7'].join('\n');
+  r = await call('/api/admin/sales/custlist/preview', list, true);
+  assert.equal(r.j.n, 2); assert.equal(r.j.isNew, 2);
+  r = await call('/api/admin/sales/custlist/import', list, true);
+  assert.equal(r.j.saved.merged, 1);
+  st = (await call('/api/admin/sales')).j;
+  assert.equal(st.customers.find((c) => c.code === '0321.001').owner, 'binh');
+  const ngocLan = st.customers.find((c) => c.code === '0321.002');
+  assert.equal(ngocLan.orders, 0); assert.equal(ngocLan.owner, '');
+  assert.equal((await call('/api/admin/sales/owner', { keys: [ngocLan.key], u: 'binh' })).j.n, 1);
+  assert.ok(st.ownerLog.some((x) => /Nhận theo đơn/.test(x.why)));
+  console.log('✓ nối tên nhân viên, nhận khách theo đơn, danh sách khách có mã, giao tay khách chưa có đơn');
 
   // Bình mở Việc hôm nay: Hòa An quá nhịp, Bắc Sơn vừa lấy nên không có, không thấy khách của Cúc
   await as('binh', 'nhanvien1a');
@@ -83,7 +93,7 @@ try {
   assert.match(book[0].log.at(-1).text, /Gọi hàng: Hẹn lấy ngày 01\/01\/2099\. khách hẹn thứ Hai lấy 2 tủ/);
   r = await call('/api/calls/customer?key=' + encodeURIComponent(id));
   assert.equal(r.j.times, 7); assert.equal(r.j.calls.length, 1);
-  const thuHa = st.customers.find((c) => c.name.startsWith('Điện Máy Thu Hà')).key;
+  const thuHa = (await (async () => { who = 'dung'; await as('dung', 'matkhau123'); const x = (await call('/api/admin/sales')).j.customers.find((c) => c.name.startsWith('Điện Máy Thu Hà')).key; await as('binh', 'nhanvien1a'); return x; })());
   assert.equal((await call('/api/calls/customer?key=' + encodeURIComponent(thuHa))).status, 403, 'không xem thẻ khách người khác');
   r = await call('/api/calls/filter?q=RT234');
   assert.deepEqual(r.j.list.map((x) => x.name), ['Điện Máy Hòa An HY']);

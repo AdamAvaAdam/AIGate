@@ -3720,12 +3720,12 @@ let SL = null, SLsel = new Set(), SLprev = '';
 async function loadCallsAdmin() {
   try { SL = await api('/api/admin/sales'); } catch (e) { return toast(e.message); }
   const last = SL.pastes?.[0];
-  $('#sl-state').textContent = SL.span ? `Đã có số từ ${caDate(SL.span.from)} đến ${caDate(SL.span.to)}.${last ? ` Lần dán gần nhất ${caTime(last.at)}: ${last.orders} đơn, ngày ${caDate(last.from)}${last.to !== last.from ? '–' + caDate(last.to) : ''}.` : ''}` : 'Chưa có số bán hàng. Lần đầu anh dán từ 01/10/2026, dài thì dán từng tháng.';
+  $('#sl-state').textContent = SL.span ? `Số bán hàng từ ${caDate(SL.span.from)} đến ${caDate(SL.span.to)}.${last ? ` Lần dán gần nhất ${caTime(last.at)}: ${last.orders} đơn, ngày ${caDate(last.from)}${last.to !== last.from ? '–' + caDate(last.to) : ''}.` : ''}` : 'Chưa có số bán hàng. Lần đầu anh dán từ 01/10/2026, dài thì dán từng tháng.';
   const opts = (cur) => `<option value="">— chưa nối —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}"${x.u === cur ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))}</option>`).join('');
   $('#sl-staff').innerHTML = SL.staff.length ? `<tr><th>Tên trong báo cáo</th><th>Tài khoản AIGate</th></tr>` + SL.staff.map((s) => `<tr><td>${esc(s.name)}</td><td><select data-staff="${esc(s.key)}">${opts(s.u)}</select></td></tr>`).join('') : '<tr><td class="muted">Dán số trước, tên nhân viên sẽ hiện ở đây.</td></tr>';
   $$('#sl-staff [data-staff]').forEach((el) => (el.onchange = async () => { try { await api('/api/admin/sales/staff', { body: { key: el.dataset.staff, u: el.value } }); toast('Đã nối.'); loadCallsAdmin(); } catch (e) { toast(e.message); } }));
   $('#sl-to').innerHTML = `<option value="">— chọn người nhận —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}">${esc(x.name || x.u)}</option>`).join('') + '<option value="-">Bỏ giữ (chưa ai giữ)</option>';
-  renderSlCust();
+  renderSlMeta(); renderSlCust();
   const nm = (u) => SL.users.find((x) => x.u === u)?.name || u;
   $('#sl-board').innerHTML = SL.board.length ? `<tr><th>Người</th><th>Khách</th><th>Việc</th><th>Đã gọi</th><th>Xong</th><th>Có đơn</th><th>Hẹn lấy</th><th>Không nghe</th><th>Chưa cần</th><th>Chỉ tiêu</th><th></th></tr>` + SL.board.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.owned}</td><td>${b.built ? b.total : '<span class="muted">chưa mở</span>'}</td><td>${b.called}</td><td>${b.done}</td><td>${b.co_don}</td><td>${b.hen_lay}</td><td>${b.khong_nghe}</td><td>${b.chua_can}</td><td><input type="number" min="5" max="150" value="${b.quota}" data-quota="${esc(b.u)}" style="width:70px"></td><td><button class="link" data-see="${esc(b.u)}">Xem từng dòng</button></td></tr>`).join('') : '<tr><td class="muted">Chưa giao khách cho ai.</td></tr>';
   $$('#sl-board [data-see]').forEach((b) => (b.onclick = () => { CA = { ...CA, u: b.dataset.see, day: '', form: '', card: {} }; show('#v-calls'); loadCalls(); }));
@@ -3733,15 +3733,25 @@ async function loadCallsAdmin() {
 }
 function renderSlCust() {
   if (!SL) return;
-  const q = looseJs($('#sl-q').value.trim()), f = $('#sl-f').value;
+  const q = looseJs($('#sl-q').value.trim()), f = $('#sl-f').value, area = $('#sl-area').value, own = $('#sl-own').value;
   const nm = (u) => SL.users.find((x) => x.u === u)?.name || u;
   const all = SL.customers;
-  const list = all.filter((c) => (!q || looseJs(c.name).includes(q)) && (f === 'all' || (f === 'none' ? !c.owner : c.otherStaff)));
+  const list = all.filter((c) => (!q || looseJs(c.name).includes(q) || c.code.includes(q))
+    && (!area || (c.area || '') === area) && (!own || (own === '-' ? !c.owner : c.owner === own))
+    && (f === 'all' || (f === 'orders' ? c.orders > 0 : f === 'noorder' ? !c.orders : f === 'new' ? !c.code : c.otherStaff)));
   const owned = {}; for (const c of all) if (c.owner) owned[c.owner] = (owned[c.owner] || 0) + 1;
+  $('#sl-count').textContent = `${list.length.toLocaleString('vi-VN')} khách${SLsel.size ? `, đã tick ${SLsel.size}` : ''}`;
   $('#sl-people').innerHTML = SL.users.map((x) => `<span class="sl-chip" data-drop="${esc(x.u)}">${esc(x.name || x.u)} <b>${owned[x.u] || 0}</b></span>`).join('') + `<span class="sl-chip" data-drop="-">Bỏ giữ</span>`;
-  $('#sl-cust').innerHTML = list.length ? `<tr><th><input type="checkbox" id="sl-all"></th><th>Khách</th><th>Đơn 6 tháng</th><th>Tiền</th><th>Lần cuối</th><th>Người lên đơn gần nhất</th><th>Gợi ý</th><th>Đang giữ</th></tr>` + list.slice(0, 500).map((c) => `<tr draggable="true" data-key="${esc(c.key)}"><td><input type="checkbox" data-pick${SLsel.has(c.key) ? ' checked' : ''}></td><td>${esc(c.name)}</td><td>${c.orders}</td><td>${mkShort(c.net)}</td><td>${caDate(c.last)}</td><td>${esc(c.lastStaff)}</td><td>${c.suggest ? esc(nm(c.suggest)) : '<span class="muted">chưa nối</span>'}</td><td>${c.owner ? esc(nm(c.owner)) : '<span class="muted">chưa ai</span>'}</td></tr>`).join('') + (list.length > 500 ? `<tr><td colspan="8" class="muted">Còn ${list.length - 500} khách, gõ tên để tìm.</td></tr>` : '') : `<tr><td class="muted">${all.length ? 'Không có khách nào ở mục này.' : 'Dán số trước, danh sách khách sẽ hiện ở đây.'}</td></tr>`;
-  $$('#sl-cust [data-pick]').forEach((el) => (el.onchange = () => { const k = el.closest('[data-key]').dataset.key; if (el.checked) SLsel.add(k); else SLsel.delete(k); }));
+  const map = (c) => (c.lat != null ? ` <a class="link" href="https://www.google.com/maps?q=${+c.lat},${+c.lng}" target="_blank" rel="noopener">bản đồ</a>` : '');
+  $('#sl-cust').innerHTML = list.length ? `<tr><th><input type="checkbox" id="sl-all" aria-label="Tick cả trang"></th><th>Mã</th><th>Khách</th><th>Tỉnh</th><th>Đơn 6 tháng</th><th>Tiền</th><th>Lần cuối</th><th>Người lên đơn gần nhất</th><th>Đang giữ</th></tr>` + list.slice(0, 500).map((c) => `<tr draggable="true" data-key="${esc(c.key)}"><td><input type="checkbox" data-pick${SLsel.has(c.key) ? ' checked' : ''}></td><td>${c.code ? esc(c.code) : `<span class="tag off">chưa có mã</span> <button class="link" data-alias>Gắn mã</button>`}</td><td>${esc(c.name)}${map(c)}</td><td>${esc(c.area || '')}</td><td>${c.orders || ''}</td><td>${c.net ? mkShort(c.net) : ''}</td><td>${caDate(c.last)}</td><td>${esc(c.lastStaff)}</td><td>${c.owner ? `${esc(nm(c.owner))} <span class="tag">${c.manual ? 'anh giao' : 'theo đơn'}</span>` : '<span class="muted">chưa ai</span>'}</td></tr>`).join('') + (list.length > 500 ? `<tr><td colspan="9" class="muted">Còn ${(list.length - 500).toLocaleString('vi-VN')} khách, lọc hoặc gõ tên để thu hẹp.</td></tr>` : '') : `<tr><td class="muted">${all.length ? 'Không có khách nào khớp bộ lọc.' : 'Dán danh sách khách hoặc số bán hàng trước, khách sẽ hiện ở đây.'}</td></tr>`;
+  $$('#sl-cust [data-pick]').forEach((el) => (el.onchange = () => { const k = el.closest('[data-key]').dataset.key; if (el.checked) SLsel.add(k); else SLsel.delete(k); $('#sl-count').textContent = `${list.length.toLocaleString('vi-VN')} khách, đã tick ${SLsel.size}`; }));
   const allBox = $('#sl-all'); if (allBox) allBox.onchange = () => { for (const c of list.slice(0, 500)) { if (allBox.checked) SLsel.add(c.key); else SLsel.delete(c.key); } renderSlCust(); };
+  $$('#sl-cust [data-alias]').forEach((b) => (b.onclick = () => {
+    const td = b.closest('td'), key = b.closest('[data-key]').dataset.key;
+    td.innerHTML = `<form class="row sl-alias"><input name="code" placeholder="Mã điểm" style="width:110px" list="sl-codes"><button class="btn">Gắn</button></form>`;
+    const fm = $('form', td); fm.elements.code.focus();
+    fm.onsubmit = async (e) => { e.preventDefault(); try { await api('/api/admin/sales/alias', { body: { key, code: fm.elements.code.value } }); toast('Đã gắn vào mã ' + fm.elements.code.value + '.'); loadCallsAdmin(); } catch (err) { toast(err.message); } };
+  }));
   $$('#sl-cust [draggable]').forEach((tr) => (tr.ondragstart = (e) => { const k = tr.dataset.key; const keys = SLsel.has(k) ? [...SLsel] : [k]; e.dataTransfer.setData('text/plain', JSON.stringify(keys)); }));
   $$('#sl-people [data-drop]').forEach((ch) => {
     ch.ondragover = (e) => { e.preventDefault(); ch.classList.add('on'); };
@@ -3749,21 +3759,33 @@ function renderSlCust() {
     ch.ondrop = (e) => { e.preventDefault(); ch.classList.remove('on'); let keys = []; try { keys = JSON.parse(e.dataTransfer.getData('text/plain')); } catch {} slGive(keys, ch.dataset.drop); };
   });
 }
-async function slGive(keys, to) {
-  if (!keys.length) return toast('Tick khách trước.');
-  if (!to) return toast('Chọn người nhận.');
-  try { const r = await api('/api/admin/sales/owner', { body: { keys, u: to === '-' ? '' : to } }); SLsel.clear(); toast(to === '-' ? `Đã bỏ giữ ${r.n} khách.` : `Đã giao ${r.n} khách.`); loadCallsAdmin(); } catch (e) { toast(e.message); }
+function renderSlMeta() {
+  const nm = (u) => (u ? SL.users.find((x) => x.u === u)?.name || u : 'chưa ai');
+  const areas = {}; for (const c of SL.customers) if (c.area) areas[c.area] = (areas[c.area] || 0) + 1;
+  const keep = (id, html) => { const el = $(id), v = el.value; el.innerHTML = html; if ([...el.options].some((o) => o.value === v)) el.value = v; };
+  keep('#sl-area', '<option value="">Mọi tỉnh</option>' + Object.entries(areas).sort((a, b) => b[1] - a[1]).map(([a, n]) => `<option value="${esc(a)}">${esc(a)} (${n})</option>`).join(''));
+  keep('#sl-own', '<option value="">Mọi người giữ</option><option value="-">Chưa ai giữ</option>' + SL.users.map((x) => `<option value="${esc(x.u)}">${esc(x.name || x.u)}</option>`).join(''));
+  const ci = SL.custImports?.[0], total = SL.customers.filter((c) => c.code).length, fresh = SL.customers.filter((c) => !c.code).length;
+  $('#sl-cl-state').textContent = total ? `Đang có ${total.toLocaleString('vi-VN')} khách có mã${fresh ? `, ${fresh} khách mới từ đơn hàng chưa có mã` : ''}.${ci ? ` Lần dán gần nhất ${caTime(ci.at)}: ${ci.n.toLocaleString('vi-VN')} khách.` : ''}` : 'Chưa có danh sách khách.';
+  let dl = $('#sl-codes'); if (!dl) { dl = document.createElement('datalist'); dl.id = 'sl-codes'; document.body.append(dl); }
+  dl.innerHTML = SL.customers.filter((c) => c.code).slice(0, 4000).map((c) => `<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('');
+  $('#sl-log').innerHTML = SL.ownerLog?.length ? `<tr><th>Lúc</th><th>Khách</th><th>Từ</th><th>Sang</th><th>Lý do</th></tr>` + SL.ownerLog.slice(0, 300).map((x) => `<tr><td>${caTime(x.at)}</td><td>${esc(x.name)}</td><td>${esc(nm(x.from))}</td><td>${esc(nm(x.to))}</td><td>${esc(x.why)}</td></tr>`).join('') : '<tr><td class="muted">Chưa có lần đổi nào.</td></tr>';
 }
-$('#sl-q').oninput = renderSlCust;
-$('#sl-f').onchange = renderSlCust;
-$('#sl-give').onclick = () => slGive([...SLsel], $('#sl-to').value);
-$('#sl-suggest').onclick = async () => {
-  const groups = {};
-  for (const c of SL?.customers || []) if (!c.owner && c.suggest) (groups[c.suggest] ||= []).push(c.key);
-  const n = Object.values(groups).reduce((a, g) => a + g.length, 0);
-  if (!n) return toast('Không còn khách chưa giữ nào có gợi ý. Nối tên nhân viên ở mục 2 trước.');
-  if (!confirm(`Giao ${n} khách chưa ai giữ cho người lên đơn gần nhất?`)) return;
-  try { for (const [u, keys] of Object.entries(groups)) await api('/api/admin/sales/owner', { body: { keys, u } }); toast(`Đã giao ${n} khách theo gợi ý.`); loadCallsAdmin(); } catch (e) { toast(e.message); }
+$('#sl-area').onchange = renderSlCust;
+$('#sl-own').onchange = renderSlCust;
+$('#sl-cl').oninput = () => { $('#sl-cl-save').disabled = true; };
+let SLcl = '';
+$('#sl-cl-preview').onclick = async () => {
+  const text = $('#sl-cl').value; if (!text.trim()) return toast('Dán danh sách khách vào ô trước.');
+  try {
+    const r = await api('/api/admin/sales/custlist/preview', { raw: true, body: text, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    SLcl = text; $('#sl-cl-save').disabled = false;
+    $('#sl-cl-prev').innerHTML = `<div class="sl-prev"><p><b>${r.n.toLocaleString('vi-VN')} khách</b>, ${r.isNew.toLocaleString('vi-VN')} khách mới, ${r.geo.toLocaleString('vi-VN')} có tọa độ.</p><p class="muted">Nhiều nhất: ${r.areas.map(([a, n]) => `${esc(a)} ${n}`).join(', ')}.</p>${r.warnings.length ? `<ul class="notes">${r.warnings.map((w) => `<li><span>${esc(w)}</span></li>`).join('')}</ul>` : ''}</div>`;
+  } catch (e) { $('#sl-cl-prev').innerHTML = ''; toast(e.message); }
+};
+$('#sl-cl-save').onclick = async () => {
+  if (!SLcl) return; $('#sl-cl-save').disabled = true;
+  try { const r = await api('/api/admin/sales/custlist/import', { raw: true, body: SLcl, headers: { 'content-type': 'text/plain; charset=utf-8' } }); toast(`Đã lưu: thêm ${r.saved.added}, cập nhật ${r.saved.updated}${r.saved.merged ? `, gộp ${r.saved.merged} khách từ đơn hàng vào mã` : ''}.`); $('#sl-cl').value = ''; $('#sl-cl-prev').innerHTML = ''; SLcl = ''; loadCallsAdmin(); } catch (e) { $('#sl-cl-save').disabled = false; toast(e.message); }
 };
 $('#sl-paste').oninput = () => { $('#sl-save').disabled = true; SLprev = ''; };
 $('#sl-preview').onclick = async () => {

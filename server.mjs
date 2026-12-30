@@ -27,7 +27,7 @@ import { appIcon } from './lib/icon.mjs';
 import { genVapid, sendPush, allowedEndpoint } from './lib/push.mjs';
 import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mjs';
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
-import { Sales, parseSalesPaste, MAX_PASTE as SALES_MAX } from './lib/sales.mjs';
+import { Sales, parseSalesPaste, parseCustomerList, MAX_PASTE as SALES_MAX } from './lib/sales.mjs';
 import { Calls, RESULTS as CALL_RESULTS, NO_REASONS as CALL_REASONS, DEFAULT_QUOTA as CALL_QUOTA, HISTORY_DAYS as CALL_HIST, addDays, vnToday as callToday, byProduct as callByProduct, byCustomer as callByCustomer } from './lib/calltasks.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { OrderIndex, matchOrder } from './lib/order.mjs';
@@ -3426,13 +3426,29 @@ async function route(req, res) {
       logErr('sales', `${u.u} dán ${r.orders} đơn ${r.from}..${r.to}, thay ${r.replaced}`);
       return send(res, 200, { ok: true, ...sum, saved: r });
     }
+    if ((p === '/api/admin/sales/custlist/preview' || p === '/api/admin/sales/custlist/import') && m === 'POST') {
+      let text; try { text = (await readBody(req, SALES_MAX + 4096)).toString('utf8'); } catch (e) { return send(res, e.code || 400, { error: e.code === 413 ? 'Danh sách quá lớn' : 'Không đọc được khối dán' }); }
+      let parsed; try { parsed = parseCustomerList(text); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
+      if (!parsed.list.length) return send(res, 400, { error: 'Không thấy khách nào. Anh chép bảng danh sách khách (Mã điểm, Tên điểm, Địa chỉ, Kinh độ, Vĩ độ) rồi dán vào.' });
+      const cat = sales.catalog().list;
+      const sum = { n: parsed.list.length, dup: parsed.dup.length, warnings: parsed.warnings, isNew: parsed.list.filter((x) => !cat[x.code]).length, geo: parsed.list.filter((x) => x.lat != null).length,
+        areas: Object.entries(parsed.list.reduce((a, x) => ((a[x.area || 'khác'] = (a[x.area || 'khác'] || 0) + 1), a), {})).sort((a, b) => b[1] - a[1]).slice(0, 12), sample: parsed.list.slice(0, 5) };
+      if (p.endsWith('/preview')) return send(res, 200, sum);
+      const r = sales.importCustomers(parsed, { by: u.u });
+      logErr('sales', `${u.u} dán danh sách ${parsed.list.length} khách: thêm ${r.added}, sửa ${r.updated}, gộp ${r.merged}`);
+      return send(res, 200, { ok: true, ...sum, saved: r });
+    }
+    if (p === '/api/admin/sales/alias' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { return send(res, 200, { ok: true, code: sales.setAlias(String(b.key || ''), String(b.code || '').trim()) }); } catch (e) { return send(res, 400, { error: e.message }); }
+    }
     if (p === '/api/admin/sales' && m === 'GET') {
       const cfg = sales.config();
       const us = users().filter((x) => x.active !== false);
       const list = sales.customers({ since: addDays(callToday(), -CALL_HIST) });
       const board = us.map((x) => { const owned = ownedBy(x.u, cfg).size; if (!owned) return null; const d = calls.getDay(x.u, callToday()); return { u: x.u, name: x.name || x.u, dept: x.dept || '', owned, quota: callQuota(x.u, cfg), ...calls.summary(d), built: !!d }; }).filter(Boolean);
       return send(res, 200, { span: sales.span(), pastes: (cfg.pastes || []).slice(0, 15), staff: Object.entries(cfg.staff || {}).map(([key, v]) => ({ key, name: v.name, u: v.u || '' })).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
-        users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '' })), customers: list, board, today: callToday() }, { 'Cache-Control': 'no-store' });
+        users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '' })), customers: list, board, today: callToday(), ownerLog: (cfg.ownerLog || []).slice(0, 300), custImports: (cfg.custImports || []).slice(0, 5) }, { 'Cache-Control': 'no-store' });
     }
     if (p === '/api/admin/sales/staff' && m === 'POST') {
       const b = await readJsonBody(req);
