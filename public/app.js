@@ -3800,7 +3800,8 @@ $('#sl-preview').onclick = async () => {
       <p><b>${r.orders} đơn</b>, ${r.qty} máy, ${mkMoney(r.net)}, ngày ${caDate(r.dates[0])}${r.dates.length > 1 ? ' đến ' + caDate(r.dates.at(-1)) : ''}, ${r.customers} khách.</p>
       <p>${r.check.ok ? `✓ Khớp dòng ${esc(r.check.against)} của báo cáo.` : r.check.against ? `⚠ Lệch dòng ${esc(r.check.against)}: ${r.check.diffs.map((d) => `${d.k === 'qty' ? 'số máy' : 'tiền'} báo cáo ${d.report.toLocaleString('vi-VN')}, đọc được ${d.parsed.toLocaleString('vi-VN')}`).join('; ')}. Anh kiểm tra lại đã chép đủ bảng chưa.` : ''}</p>
       ${r.transfers.orders ? `<p class="muted">Bỏ ${r.transfers.orders} đơn chuyển kho nội bộ (${r.transfers.qty} máy).</p>` : ''}
-      ${r.impact.replaced ? `<p>Lưu sẽ thay ${r.impact.replaced} đơn cũ của ${r.impact.days} ngày này.</p>` : ''}
+      <p>${r.impact.replaced ? `${r.impact.replaced} đơn đã có sẽ được cập nhật theo bản này (không cộng dồn), ` : ''}${r.impact.added} đơn mới.</p>
+      ${r.impact.missingCount ? `<p>⚠ ${r.impact.missingCount} đơn đã lưu của các ngày này không có trong lần dán: có thể đã hủy, hoặc anh chép thiếu.</p><ul class="notes">${r.impact.missing.slice(0, 10).map((x) => `<li><span>${esc(x.so)} · ${caDate(x.date)} · ${esc(x.cust)} · ${mkMoney(x.net)}</span></li>`).join('')}</ul>${r.impact.missingCount > 10 ? `<p class="muted">Còn ${r.impact.missingCount - 10} đơn nữa.</p>` : ''}<label class="row"><input type="checkbox" id="sl-drop"> Xóa ${r.impact.missingCount} đơn này khi lưu (chỉ tick khi chắc đã hủy)</label>` : ''}
       ${unmatched.length ? `<p>Tên chưa nối tài khoản: ${unmatched.map(esc).join(', ')}.</p>` : ''}
       ${r.warnings.length ? `<ul class="notes">${r.warnings.map((w) => `<li><span>${esc(w)}</span></li>`).join('')}</ul>` : ''}
     </div>`;
@@ -3810,8 +3811,8 @@ $('#sl-save').onclick = async () => {
   if (!SLprev) return;
   $('#sl-save').disabled = true; $('#sl-out').textContent = 'Đang lưu…';
   try {
-    const r = await api('/api/admin/sales/import', { raw: true, body: SLprev, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-    toast(`Đã lưu ${r.saved.orders} đơn${r.saved.replaced ? `, thay ${r.saved.replaced} đơn cũ` : ''}.`);
+    const r = await api('/api/admin/sales/import' + ($('#sl-drop')?.checked ? '?drop=1' : ''), { raw: true, body: SLprev, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    toast(`Đã lưu: ${r.saved.added} đơn mới, cập nhật ${r.saved.replaced} đơn${r.saved.dropped ? `, xóa ${r.saved.dropped} đơn hủy` : r.saved.kept ? `, giữ ${r.saved.kept} đơn không có trong lần dán` : ''}.`);
     $('#sl-paste').value = ''; SLprev = ''; $('#sl-prev').innerHTML = ''; $('#sl-out').textContent = '';
     loadCallsAdmin();
   } catch (e) { $('#sl-out').textContent = ''; $('#sl-save').disabled = false; toast(e.message); }

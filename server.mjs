@@ -987,7 +987,7 @@ function salesPasteSummary(parsed) {
   const staff = parsed.staffNames.map((n) => { const k = parsed.orders.find((o) => o.staff === n)?.sKey; return { key: k, name: n, u: cfg.staff?.[k]?.u || '' }; });
   const kept = parsed.orders.filter((o) => !o.transfer);
   return { dates: parsed.dates, orders: kept.length, qty: parsed.sum.qty, net: parsed.sum.net, check: parsed.check, footer: parsed.footer, transfers: parsed.transfers, customers: parsed.customers,
-    staff, warnings: parsed.warnings, noteStripped: parsed.noteStripped, ignored: parsed.ignored, impact: sales.impact(parsed),
+    staff, warnings: parsed.warnings, noteStripped: parsed.noteStripped, ignored: parsed.ignored, impact: (({ missing, ...x }) => ({ ...x, missingCount: missing.length, missing: missing.slice(0, 50) }))(sales.impact(parsed)),
     sample: kept.slice(0, 5).map((o) => ({ so: o.so, date: o.date, cust: o.cust, staff: o.staff, qty: o.qty, net: o.net, lines: o.lines.length })) };
 }
 const kb = new Knowledge(P('kb'));
@@ -3422,8 +3422,8 @@ async function route(req, res) {
       if (!parsed.orders.length) return send(res, 400, { error: 'Không thấy đơn nào. Anh chép cả bảng Báo cáo bán hàng trên Warehouse (từ dòng Ngày đến dòng Tổng cộng) rồi dán vào.', warnings: parsed.warnings });
       const sum = salesPasteSummary(parsed);
       if (p === '/api/admin/sales/preview') return send(res, 200, sum);
-      const r = sales.ingest(parsed, { by: u.u });
-      logErr('sales', `${u.u} dán ${r.orders} đơn ${r.from}..${r.to}, thay ${r.replaced}`);
+      const r = sales.ingest(parsed, { by: u.u, drop: url.searchParams.get('drop') === '1' });
+      logErr('sales', `${u.u} dán ${r.orders} đơn ${r.from}..${r.to}: thay ${r.replaced}, thêm ${r.added}, xóa ${r.dropped}, giữ ${r.kept} đơn cũ không có trong lần dán`);
       return send(res, 200, { ok: true, ...sum, saved: r });
     }
     if ((p === '/api/admin/sales/custlist/preview' || p === '/api/admin/sales/custlist/import') && m === 'POST') {

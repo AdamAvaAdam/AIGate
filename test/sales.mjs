@@ -90,12 +90,21 @@ const parsed = parseSalesPaste(paste);
   assert.equal(r1.orders, 3, 'không lưu đơn chuyển kho');
   assert.equal(r1.replaced, 0);
   assert.equal(s.orders().length, 3);
-  // dán lại ngày 29 chỉ còn 2 đơn (một đơn đã hủy): thay cả ngày
+  // dán lại ngày 29 thiếu một đơn (đã hủy hoặc chép thiếu): mỗi mã đơn lấy bản mới, đơn thiếu chỉ báo, không tự xóa
   const again = parseSalesPaste(paste.split('\n').filter((l) => !l.includes('00003')).join('\n'));
-  assert.deepEqual(s.impact(again), { replaced: 3, days: 1 });
-  const r2 = s.ingest(again, { by: 'dung' });
-  assert.equal(r2.replaced, 3);
-  assert.equal(s.orders().length, 2, 'đơn hủy không còn sau khi dán lại');
+  const im1 = s.impact(again);
+  assert.equal(im1.replaced, 2); assert.equal(im1.added, 0); assert.deepEqual(im1.missing.map((x) => x.so), ['SO12/26-00003']);
+  assert.ok(!JSON.stringify(im1.missing).includes('CCCD'));
+  let r2 = s.ingest(again, { by: 'dung' });
+  assert.equal(r2.replaced, 2); assert.equal(r2.kept, 1); assert.equal(s.orders().length, 3, 'không tự xóa');
+  r2 = s.ingest(again, { by: 'dung', drop: true });
+  assert.equal(r2.dropped, 1);
+  assert.equal(s.orders().length, 2, 'anh chọn xóa thì mới xóa');
+  // sửa số lượng sau khi đã dán: thay, không cộng dồn
+  const edited = parseSalesPaste(paste.split('\n').filter((l) => !l.includes('00003')).join('\n').replace(/\t1\t5\.250\.000\.00\t5\.630\.000/, '\t2\t5.250.000.00\t11.260.000'));
+  s.ingest(edited); s.ingest(edited);
+  assert.equal(s.orders().filter((o) => o.so === 'SO12/26-00001').length, 1, 'dán hai lần không nhân đôi');
+  assert.equal(s.orders().find((o) => o.so === 'SO12/26-00001').qty, 2, 'lấy số lượng mới');
   // ngày khác giữ nguyên
   const other = parseSalesPaste(paste.replace(/29\/12\/26/g, '30/12/26').replace(/SO12\/26-0000/g, 'SO12/26-1000'));
   s.ingest(other);
@@ -113,7 +122,7 @@ const parsed = parseSalesPaste(paste);
   const hoaAn = cs.find((x) => x.name === 'Điện Máy Hòa An HN');
   assert.equal(hoaAn.owner, 'binh'); assert.equal(hoaAn.auto, true); assert.equal(hoaAn.src, 'don');
   assert.equal(cs.find((x) => x.name === 'Điện Máy Bắc Sơn HY').owner, '', 'người lên đơn chưa nối thì chưa giao');
-  assert.equal(s.config().pastes.length, 3);
+  assert.equal(s.config().pastes.length, 6);
   // dán danh mục khách: có mã thì khách tạm từ đơn hàng gộp vào mã, giữ người giữ
   const list = parseCustomerList(['Mã điểm\tTên điểm\tĐịa chỉ\tKinh độ\tVĩ độ', '0321.001\tĐiện Máy Hòa An HN\t\t105.81\t21.02', '0321.002\tĐiện Máy Bắc Sơn HY 0900000003\t\t106.05\t20.65', '0321.003\tCửa hàng Kiên Hằng HY\t\t106.0\t20.6', '0321.003\tCửa hàng Kiên Hằng HY\t\t106.0\t20.6', '0321.004\tĐiện Lạnh Thịnh Phát HN\t\t1\t2'].join('\n'));
   assert.equal(list.list.length, 4); assert.deepEqual(list.dup, ['0321.003']);
