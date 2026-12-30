@@ -35,7 +35,7 @@ orders.sort((a, b) => (a.date < b.date ? -1 : 1));
 
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-calls-'));
-  const c = new Calls(dir, process.env.GV_STORE === 'sqlite' ? new SqlStore(path.join(dir, 'gv.db'), (await import('node:sqlite')).DatabaseSync) : undefined);
+  const c = new Calls(dir, process.env.GV_STORE === 'sqlite' ? new SqlStore(path.join(dir, 'gv.db'), (await import('../lib/sqlite.mjs')).WasmDatabaseSync) : undefined);
   const owned = new Set(['hoa', 'minh', 'lan']);
   const d = c.build('a', { day: today, orders, owned, quota: 50 });
   assert.deepEqual(d.items.map((x) => x.id), ['hoa', 'lan']);

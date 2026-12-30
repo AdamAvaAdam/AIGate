@@ -112,11 +112,11 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Kiểm thử: `node test/market.mjs`.
 
 ## Giao việc lưu bằng SQLite (0.46.0)
-- Dữ liệu Giao việc (đơn hàng dán tay, danh sách khách, nối tên nhân viên, người giữ khách và lịch sử, việc gọi và kết quả) nằm trong **một file SQLite** `/var/lib/aigate/giaoviec.db` trên chính máy chủ. Không cài thêm máy chủ cơ sở dữ liệu nào: Node.js 22.13 trở lên có sẵn `node:sqlite`. Ghi trong giao dịch (chế độ WAL), nhiều người ghi kết quả gọi cùng lúc không đè nhau.
-- **Lần đầu chạy 0.46.0** AIGate tự chép dữ liệu file JSON của 0.45.0 (`sales/`, `calls/`) sang SQLite, ghi vào nhật ký số đơn, khách, ngày việc đã chép. File cũ giữ nguyên làm bản dự phòng (có tệp `DA_CHUYEN_SANG_SQLITE.txt`), AIGate không đọc nữa.
-- Máy chủ chạy Node cũ hơn 22.13 thì vẫn lưu bằng file JSON như 0.45.0; Quản trị → Giao việc ghi rõ đang lưu kiểu nào.
+- Dữ liệu Giao việc (đơn hàng dán tay, danh sách khách, nối tên nhân viên, người giữ khách và lịch sử, việc gọi và kết quả) nằm trong **một file SQLite** `/var/lib/aigate/giaoviec.db` trên chính máy chủ. Không cài thêm máy chủ cơ sở dữ liệu hay gói npm nào: AIGate gắn kèm thư viện SQLite dựng bằng WebAssembly (`lib/vendor/node-sqlite3-wasm`, MIT, SQLite 3.55.0), chạy với mọi bản Node.js từ 20, nút Cập nhật kéo về là chạy. Mỗi lần ghi là một giao dịch (nhật ký rollback, `synchronous=FULL`); Node chạy một tiến trình nên nhiều người ghi kết quả gọi cùng lúc được xếp lần lượt, không đè nhau.
+- **Lần đầu chạy 0.46.0** AIGate tự chép dữ liệu file JSON của 0.45.0 (`sales/`, `calls/`) sang SQLite trong một giao dịch, ghi vào nhật ký số đơn, khách, ngày việc đã chép. File cũ giữ nguyên làm bản dự phòng (có tệp `DA_CHUYEN_SANG_SQLITE.txt`), AIGate không đọc nữa.
+- Nếu đã chuyển sang SQLite mà về sau không mở được `giaoviec.db`, mục Giao việc tạm khóa và báo lỗi, không quay về file JSON cũ (số đã cũ). Chỉ khi chưa từng có `giaoviec.db` mà không mở được SQLite thì mới lưu bằng file JSON như 0.45.0. Quản trị → Giao việc ghi rõ đang lưu kiểu nào.
 - **Sao lưu:** trước khi đóng gói, AIGate chụp SQLite đang chạy ra `giaoviec-saoluu.db` (cách chụp an toàn khi đang ghi) và chỉ đóng gói bản chụp. **Khôi phục:** giải nén bản sao lưu vào `/var/lib/aigate`; khi khởi động thấy chỉ có `giaoviec-saoluu.db` thì tự chép thành `giaoviec.db`.
-- Mã: `lib/gvstore.mjs` (hai cách lưu cùng một bộ hàm, chép dữ liệu cũ sang). Kiểm thử: `node test/v046.mjs` (chép dữ liệu, 30 người ghi cùng lúc, sao lưu, khôi phục); `GV_STORE=sqlite node test/sales.mjs`, `GV_STORE=sqlite node test/calltasks.mjs`.
+- Mã: `lib/gvstore.mjs` (hai cách lưu cùng một bộ hàm, chép dữ liệu cũ sang), `lib/sqlite.mjs` (mở thư viện gắn kèm). Kiểm thử: `node test/v046.mjs` (chép dữ liệu, 30 người ghi cùng lúc, sao lưu, khôi phục); `GV_STORE=sqlite node test/sales.mjs`, `GV_STORE=sqlite node test/calltasks.mjs`.
 
 ## Giao việc gọi hàng hằng ngày (0.45.0)
 Mỗi nhân viên mở **Việc hôm nay** (thanh trái) thấy khoảng 50 đại lý cần gọi, xếp từ nhà dễ lấy hàng nhất xuống, tính từ số bán hàng quản trị dán vào. Thu nợ chưa làm (chưa lấy được số công nợ).

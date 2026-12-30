@@ -1,4 +1,4 @@
-// 0.46.0: dữ liệu Giao việc chuyển sang SQLite một file (DATA_DIR/giaoviec.db).
+// 0.46.0: dữ liệu Giao việc chuyển sang SQLite một file (DATA_DIR/giaoviec.db), thư viện SQLite gắn kèm chạy với mọi bản Node.js.
 // Kiểm: tự chép dữ liệu file JSON của 0.45.0 sang, không mất gì, giữ file cũ; 30 người ghi kết quả gọi cùng lúc;
 // sao lưu chụp SQLite an toàn khi đang chạy; khôi phục từ bản chụp.
 import fs from 'node:fs';
@@ -12,8 +12,7 @@ import { Calls } from '../lib/calltasks.mjs';
 import { SqlStore } from '../lib/gvstore.mjs';
 import { makeBackup, decryptBackup, deriveKey } from '../lib/backup.mjs';
 
-let DatabaseSync;
-try { ({ DatabaseSync } = await import('node:sqlite')); } catch { console.log('BỎ QUA (Node.js chưa có node:sqlite)'); process.exit(0); }
+import { WasmDatabaseSync as DatabaseSync } from '../lib/sqlite.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-v046-'));

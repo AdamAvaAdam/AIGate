@@ -86,7 +86,7 @@ const parsed = parseSalesPaste(paste);
 // --- lưu, dán lại thay cả ngày, nối tên nhân viên, gợi ý người giữ khách ---
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-sales-'));
-  const s = new Sales(dir, process.env.GV_STORE === 'sqlite' ? new SqlStore(path.join(dir, 'gv.db'), (await import('node:sqlite')).DatabaseSync) : undefined);
+  const s = new Sales(dir, process.env.GV_STORE === 'sqlite' ? new SqlStore(path.join(dir, 'gv.db'), (await import('../lib/sqlite.mjs')).WasmDatabaseSync) : undefined);
   const r1 = s.ingest(parsed, { by: 'dung' });
   assert.equal(r1.orders, 3, 'không lưu đơn chuyển kho');
   assert.equal(r1.replaced, 0);

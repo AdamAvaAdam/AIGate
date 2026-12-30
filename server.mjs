@@ -29,6 +29,7 @@ import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mj
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { Sales, parseSalesPaste, parseCustomerList, MAX_PASTE as SALES_MAX } from './lib/sales.mjs';
 import { SqlStore, migrateFromFiles } from './lib/gvstore.mjs';
+import { WasmDatabaseSync } from './lib/sqlite.mjs';
 import { Calls, RESULTS as CALL_RESULTS, NO_REASONS as CALL_REASONS, DEFAULT_QUOTA as CALL_QUOTA, HISTORY_DAYS as CALL_HIST, addDays, vnToday as callToday, byProduct as callByProduct, byCustomer as callByCustomer } from './lib/calltasks.mjs';
 import { Coach, TOPICS, TOPIC_NAME, SCENARIOS, SCENARIO, MAX_TURNS, END_MARK, QUIZ_SYSTEM, quizPrompt, parseJsonLoose, validateQuestions, shuffleOptions, priceQuestions, customerSystem, GRADE_SYSTEM, gradePrompt, parseGrade, passagesFrom, pickPassages, statsOf, loose as looseCoach } from './lib/coach.mjs';
 import { OrderIndex, matchOrder } from './lib/order.mjs';
@@ -110,7 +111,7 @@ function runBackup(by) {
   const t0 = Date.now();
   bkRunning = makeBackup({ dataDir: DATA, outDir: BK_DIR, key: Buffer.from(dec(c.keyEnc), 'hex'), salt: Buffer.from(c.salt, 'hex'), keep: c.keep,
     // 0.46.0: SQLite Giao việc đang chạy thì chụp ra giaoviec-saoluu.db (an toàn khi đang ghi) rồi đóng gói bản chụp, không đóng gói file đang chạy
-    prepare: () => { if (gvSql) gvSql.snapshot(P(GV_SNAP)); }, exclude: gvSql ? [GV_DB, GV_DB + '-wal', GV_DB + '-shm'] : [] })
+    prepare: () => { if (gvSql && !gvBroken) gvSql.snapshot(P(GV_SNAP)); }, exclude: gvSql && !gvBroken ? [GV_DB, GV_DB + '-journal', GV_DB + '-wal', GV_DB + '-shm'] : [] })
     .then((r) => {
       const c2 = bkCfg(); c2.last = { at: Date.now(), ok: true, name: r.name, size: r.size, ms: Date.now() - t0, by }; c2.lastDay = vnDate(); saveBkCfg(c2);
       logErr('backup', `${by}: tạo ${r.name} ${Math.round(r.size / 1048576)} MB trong ${Math.round((Date.now() - t0) / 1000)} giây`);
@@ -971,23 +972,29 @@ const customers = new Customers(P('customers'));
 
 // ---------- Giao việc gọi hàng (0.45.0) ----------
 // Số bán hàng anh dán tay từ báo cáo Warehouse (Izi chặn API từ 30/12/2026); khách do quản trị giao cho từng tài khoản.
-// 0.46.0: lưu bằng SQLite một file (DATA_DIR/giaoviec.db) khi Node.js có sẵn node:sqlite (22.13 trở lên), không thì dùng file JSON như 0.45.0.
+// 0.46.0: lưu bằng SQLite một file (DATA_DIR/giaoviec.db), dùng thư viện SQLite gắn kèm (lib/vendor, WebAssembly) nên chạy với mọi bản Node.js.
 // Lần đầu chạy SQLite tự chép dữ liệu file cũ sang, giữ file cũ làm dự phòng. Khôi phục từ sao lưu: chỉ có giaoviec-saoluu.db thì chép thành giaoviec.db.
+// Chỉ khi không mở được SQLite mới lưu bằng file JSON như 0.45.0 (Quản trị → Giao việc ghi rõ).
 const GV_DB = 'giaoviec.db', GV_SNAP = 'giaoviec-saoluu.db';
-let gvSql = null, gvNote = '';
+let gvSql = null, gvNote = '', gvBroken = false;
 {
-  let DatabaseSync = null;
-  const quiet = (w) => w?.name === 'ExperimentalWarning' && /SQLite/i.test(w.message);
-  const old = process.listeners('warning'); process.removeAllListeners('warning');
-  process.on('warning', (w) => { if (!quiet(w)) for (const f of old) f(w); });
-  try { ({ DatabaseSync } = await import('node:sqlite')); } catch { gvNote = `Node.js ${process.versions.node} chưa có SQLite sẵn (cần 22.13 trở lên), dữ liệu Giao việc đang lưu bằng file JSON`; }
-  if (DatabaseSync) {
-    try {
-      if (!fs.existsSync(P(GV_DB)) && fs.existsSync(P(GV_SNAP))) { fs.copyFileSync(P(GV_SNAP), P(GV_DB)); logErr('giaoviec', `khôi phục ${GV_DB} từ ${GV_SNAP}`); }
-      gvSql = new SqlStore(P(GV_DB), DatabaseSync);
-      const r = migrateFromFiles(gvSql, { salesDir: P('sales'), callsDir: P('calls') });
-      if (!r.skipped && (r.orders || r.customers || r.callDays)) logErr('giaoviec', `chuyển dữ liệu file sang SQLite: ${r.orders} đơn, ${r.customers} khách, ${r.owners} người giữ, ${r.callDays} ngày việc của ${r.users} người`);
-    } catch (e) { gvSql = null; gvNote = 'Không mở được SQLite (' + e.message + '), dữ liệu Giao việc đang lưu bằng file JSON'; logErr('giaoviec', gvNote); }
+  let hadDb = false;
+  try {
+    if (!fs.existsSync(P(GV_DB)) && fs.existsSync(P(GV_SNAP))) { fs.copyFileSync(P(GV_SNAP), P(GV_DB)); logErr('giaoviec', `khôi phục ${GV_DB} từ ${GV_SNAP}`); }
+    hadDb = fs.existsSync(P(GV_DB)) && fs.statSync(P(GV_DB)).size > 0;
+    gvSql = new SqlStore(P(GV_DB), WasmDatabaseSync);
+    const r = migrateFromFiles(gvSql, { salesDir: P('sales'), callsDir: P('calls') });
+    if (!r.skipped && (r.orders || r.customers || r.callDays)) logErr('giaoviec', `chuyển dữ liệu file sang SQLite: ${r.orders} đơn, ${r.customers} khách, ${r.owners} người giữ, ${r.callDays} ngày việc của ${r.users} người`);
+  } catch (e) {
+    try { gvSql?.close(); } catch {}
+    gvSql = null;
+    // Đã chuyển sang SQLite rồi mà nay không mở được: không quay về file JSON cũ (số đã cũ), báo lỗi để quản trị sửa, không ghi lẫn.
+    if (hadDb) {
+      gvNote = `Không mở được ${GV_DB} (${e.message}). Dữ liệu Giao việc vẫn nằm trong file đó, chưa mất; mục Giao việc tạm khóa cho tới khi sửa.`;
+      const stop = () => { throw new Error(gvNote); };
+      gvSql = new Proxy({}, { get: (t, k) => (k === 'kind' ? 'error' : k === 'then' ? undefined : stop) });
+      gvBroken = true;
+    } else gvNote = 'Không mở được SQLite (' + e.message + '), dữ liệu Giao việc đang lưu bằng file JSON';
   }
   if (gvNote) logErr('giaoviec', gvNote);
 }
@@ -3471,7 +3478,7 @@ async function route(req, res) {
       const list = sales.customers({ since: addDays(callToday(), -CALL_HIST) });
       const board = us.map((x) => { const owned = ownedBy(x.u, cfg).size; if (!owned) return null; const d = calls.getDay(x.u, callToday()); return { u: x.u, name: x.name || x.u, dept: x.dept || '', owned, quota: callQuota(x.u, cfg), ...calls.summary(d), built: !!d }; }).filter(Boolean);
       return send(res, 200, { span: sales.span(), pastes: (cfg.pastes || []).slice(0, 15), staff: Object.entries(cfg.staff || {}).map(([key, v]) => ({ key, name: v.name, u: v.u || '' })).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
-        users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '' })), customers: list, board, today: callToday(), ownerLog: (cfg.ownerLog || []).slice(0, 300), custImports: (cfg.custImports || []).slice(0, 5), storage: { kind: sales.storage, note: gvNote, ...(gvSql ? { counts: gvSql.counts() } : {}) } }, { 'Cache-Control': 'no-store' });
+        users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '' })), customers: list, board, today: callToday(), ownerLog: (cfg.ownerLog || []).slice(0, 300), custImports: (cfg.custImports || []).slice(0, 5), storage: { kind: sales.storage, note: gvNote, ...(gvSql && !gvBroken ? { counts: gvSql.counts() } : {}) } }, { 'Cache-Control': 'no-store' });
     }
     if (p === '/api/admin/sales/staff' && m === 'POST') {
       const b = await readJsonBody(req);
