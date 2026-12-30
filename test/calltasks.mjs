@@ -54,6 +54,10 @@ orders.sort((a, b) => (a.date < b.date ? -1 : 1));
   const more = [...orders, o('lan', today, [['Máy sấy Electrolux EDV804', 1, 7300000]])];
   const d3 = c.build('a', { day: today, orders: more, owned });
   assert.equal(d3.items.find((i) => i.id === 'lan').auto, 'Đã có đơn');
+  // khách chuyển sang người khác giữa ngày: dòng tự gạch, ghi rõ
+  const d3b = c.build('b', { day: today, orders, owned: new Set(['hoa', 'lan']) });
+  const d3c = c.build('b', { day: today, orders, owned: new Set(['hoa']) });
+  assert.equal(d3c.items.find((i) => i.id === 'lan').auto, 'Khách đã chuyển người giữ'); void d3b;
   // hôm sau: việc chưa xong sang hôm sau; đến 02/01 thì hẹn lấy quay lại
   const d4 = c.build('a', { day: '2026-12-31', orders, owned });
   assert.ok(!d4.items.some((i) => i.id === 'hoa' && i.carry), 'chưa tới ngày hẹn');
