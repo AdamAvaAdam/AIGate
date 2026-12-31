@@ -46,7 +46,7 @@ function Show-Settings {
   if (Test-Path $IconFile) { $f.Icon = New-Object System.Drawing.Icon($IconFile) }
   $f.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
   $intro = New-Object System.Windows.Forms.Label
-  $intro.Text = "Chương trình chỉ đọc Warehouse và chép về thư mục Warehouse trên Desktop của anh. Chỉ loại dữ liệu anh tick trên bảng điều khiển mới được đẩy lên AIGate. Hai khóa được Windows mã hóa, chỉ tài khoản Windows của anh đọc được."
+  $intro.Text = "Chương trình chỉ đọc Warehouse và chép về thư mục dữ liệu trên máy anh (xem trên bảng điều khiển). Chỉ loại dữ liệu anh tick trên bảng điều khiển mới được đẩy lên AIGate. Hai khóa được Windows mã hóa, chỉ tài khoản Windows của anh đọc được."
   $intro.SetBounds(16, 14, 520, 54); $f.Controls.Add($intro)
   $script:y = 76
   $mk = {

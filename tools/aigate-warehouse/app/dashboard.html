@@ -33,7 +33,7 @@ label.tick { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; b
 label.tick small { display: block; color: var(--muted); }
 .tblwrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 8px; }
 .tblwrap td { white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
-input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); min-width: 260px; }
+input[type=search], input[type=password], input[type=text] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); min-width: 260px; }
 .link { background: none; border: 0; color: var(--blue); padding: 0; }
 .log { max-height: 260px; overflow: auto; font-size: 13px; }
 .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; background: var(--bg); border: 1px solid var(--line); }
@@ -42,8 +42,16 @@ input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--l
 </head>
 <body>
 <header><div class="logo">A</div><h1>AIGate Warehouse</h1><span id="run-state">Đang mở…</span>
-  <button class="primary" id="b-sync">Lấy số ngay</button><button id="b-push">Đẩy ngay</button></header>
+  <button class="primary" id="b-sync">Lấy số ngay</button><button id="b-push">Đẩy ngay</button><button id="b-key">Khóa</button></header>
 <main>
+  <section class="wide" id="s-key" hidden>
+    <h2>Khóa</h2>
+    <p class="muted" id="key-note"></p>
+    <div class="row"><label style="min-width:150px">Khóa API Warehouse</label><input type="password" id="k-wh" autocomplete="off" placeholder="dán khóa Warehouse"></div>
+    <div class="row"><label style="min-width:150px">Khóa gửi AIGate</label><input type="password" id="k-push" autocomplete="off" placeholder="để trống nếu chưa có"></div>
+    <div class="row"><label style="min-width:150px">Địa chỉ AIGate</label><input type="text" id="k-url" autocomplete="off"></div>
+    <div class="row"><button class="primary" id="k-save">Lưu khóa</button><button id="k-close">Đóng</button><span id="k-res" class="muted"></span></div>
+  </section>
   <section class="wide" id="s-err" hidden><b class="bad">Bảng điều khiển cần mở từ biểu tượng chữ A cạnh đồng hồ.</b> <span class="muted">Bấm chuột phải chữ A, chọn Mở bảng điều khiển.</span></section>
   <section>
     <h2>Trên máy anh</h2>

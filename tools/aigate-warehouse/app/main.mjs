@@ -12,7 +12,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
-const VERSION = '2.1.2';
+const VERSION = '2.1.3';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
 const HOME = process.env.AIGW_HOME || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local'), 'AIGateWarehouse');
@@ -85,13 +85,38 @@ function say(t) {
 }
 
 // ---------- khóa: lưu mã hóa DPAPI bởi biểu tượng cạnh đồng hồ; ở đây chỉ giải mã khi cần, không giữ lâu ----------
+// Khóa lưu mã hóa Windows (DPAPI), chỉ tài khoản Windows của anh giải được. Đọc/ghi qua PowerShell, khóa đi qua stdin/stdout, không nằm trên dòng lệnh.
+const PS_EXE = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'powershell.exe';
+const keyErr = {};
+function runPs(script, input) {
+  const enc = Buffer.from(script, 'utf16le').toString('base64');
+  return spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { encoding: 'utf8', input: input ?? '', windowsHide: true, timeout: 20000 });
+}
 function readKey(name) {
   if (process.env.AIGW_KEYS_JSON) return JSON.parse(process.env.AIGW_KEYS_JSON)[name] || '';
   const f = path.join(HOME, name + '.khoa');
+  keyErr[name] = '';
   if (!fs.existsSync(f) || !WIN) return '';
-  const ps = '$s = Get-Content -LiteralPath $env:AIGW_K -Raw | ConvertTo-SecureString; $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); [Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p)); [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p)';
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', env: { ...process.env, AIGW_K: f }, windowsHide: true });
-  return r.status === 0 ? r.stdout.trim() : '';
+  // Trim: file khóa có dấu xuống dòng ở cuối; bản 2.0–2.1.2 không bỏ nên giải mã hỏng (lỗi "chưa có khóa" dù đã cài)
+  const r = runPs("$ErrorActionPreference='Stop'; $t=[IO.File]::ReadAllText([Console]::In.ReadToEnd().Trim()).Trim(); $s=ConvertTo-SecureString $t; $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { [Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p)) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p) }", f);
+  const k = r.status === 0 ? String(r.stdout || '').trim() : '';
+  if (!k) keyErr[name] = 'Có file khóa nhưng Windows không giải mã được' + (r.error ? ` (${r.error.code || r.error.message})` : r.stderr ? ` (${String(r.stderr).split(/\r?\n/).find((l) => l.trim()) || ''})`.slice(0, 160) : '') + '. Dán lại khóa ở ô Khóa trên bảng điều khiển.';
+  return k;
+}
+function saveKey(name, value) {
+  const f = path.join(HOME, name + '.khoa');
+  if (!WIN) { if (process.env.AIGW_KEYS_FILE_TEST) fs.writeFileSync(f, 'test'); return ''; }
+  const r = runPs("$ErrorActionPreference='Stop'; $l=[Console]::In.ReadToEnd() -split \"`n\",2; $s=ConvertTo-SecureString $l[1].Trim() -AsPlainText -Force; [IO.File]::WriteAllText($l[0].Trim(), (ConvertFrom-SecureString $s))", f + '\n' + value);
+  return r.status === 0 ? '' : 'Không lưu được khóa' + (r.stderr ? ': ' + String(r.stderr).split(/\r?\n/).find((l) => l.trim()) : '');
+}
+// trạng thái khóa (giải mã thử một lần, nhớ lại; đọc lại khi file khóa đổi)
+const keyCache = {};
+function keyState(name) {
+  if (process.env.AIGW_KEYS_JSON) return readKey(name) ? 'ok' : 'none';
+  const f = path.join(HOME, name + '.khoa');
+  let m = 0; try { m = fs.statSync(f).mtimeMs; } catch { return 'none'; }
+  if (keyCache[name]?.m !== m) keyCache[name] = { m, st: readKey(name) ? 'ok' : 'bad', err: keyErr[name] };
+  return keyCache[name].st;
 }
 const aigateUrl = () => { const f = path.join(HOME, 'aigate.txt'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().replace(/\/+$/, '') : ''; };
 
@@ -192,7 +217,7 @@ function findToken(o) {
 }
 async function loginWarehouse() {
   let key = readKey('warehouse');
-  if (!key) throw Object.assign(Error('Chưa có khóa Warehouse: bấm chuột phải chữ A cạnh đồng hồ, chọn Cài đặt khóa'), { kind: 'key' });
+  if (!key) throw Object.assign(Error(keyErr.warehouse || 'Chưa có khóa Warehouse: dán khóa ở ô Khóa trên bảng điều khiển'), { kind: 'key' });
   let r;
   try { r = await fetch(WH + '/auth/api_key_login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ secretKey: key }), signal: AbortSignal.timeout(30000) }); }
   catch (e) { throw Object.assign(Error('Không vào được Warehouse (chưa bật VPN hoặc mạng yếu)'), { kind: 'vpn' }); }
@@ -436,7 +461,7 @@ function status() {
   const cfg = loadCfg();
   const sync = new Map(db.prepare('SELECT * FROM _sync').all().map((r) => [r.name, r]));
   return {
-    version: VERSION, data: DATA, db: DB_FILE, warn: dataWarn, carried, dbBytes: (() => { try { return fs.statSync(DB_FILE).size; } catch { return 0; } })(), lock: lockState, hasWh: !!(process.env.AIGW_KEYS_JSON ? readKey('warehouse') : fs.existsSync(path.join(HOME, 'warehouse.khoa'))), hasPush: !!(process.env.AIGW_KEYS_JSON ? readKey('aigate') : fs.existsSync(path.join(HOME, 'aigate.khoa'))), aigate: aigateUrl(),
+    version: VERSION, data: DATA, db: DB_FILE, warn: dataWarn, carried, dbBytes: (() => { try { return fs.statSync(DB_FILE).size; } catch { return 0; } })(), lock: lockState, whKey: keyState('warehouse'), pushKey: keyState('aigate'), keyErr: keyCache.warehouse?.err || '', hasWh: keyState('warehouse') === 'ok', hasPush: keyState('aigate') === 'ok', aigate: aigateUrl(),
     state: { ...state }, cfg, hours: `${FROM_HOUR}h–${TO_HOUR}h, ${EVERY_MIN} phút một lần`,
     tables: TABLES.map((t) => { const s = sync.get(t.name) || {}; return { name: t.name, label: t.label, rows: count(t.name), lastRun: s.lastRun || 0, added: s.added || 0, changed: s.changed || 0, full: !!s.full }; }),
     pushes: db.prepare('SELECT kind, at, ok, text FROM _push').all(),
@@ -474,7 +499,27 @@ export function serve() {
     try {
       if (req.method === 'GET' && u.pathname === '/api/status') return send(res, 200, status());
       if (req.method === 'GET' && u.pathname === '/api/rows') return send(res, 200, rows(u.searchParams.get('t'), String(u.searchParams.get('q') || '').slice(0, 80), +u.searchParams.get('p') || 0));
-      if (req.method === 'POST' && u.pathname === '/api/sync') { const b = await readBody(req); runOnce({ push: b.push !== false }); return send(res, 202, { ok: true }); }
+      if (req.method === 'POST' && u.pathname === '/api/sync') {
+        const b = await readBody(req);
+        if (state.running) return send(res, 409, { error: 'Đang lấy số rồi' });
+        const ks = keyState('warehouse');
+        if (ks !== 'ok') return send(res, 400, { error: ks === 'none' ? 'Chưa có khóa Warehouse. Dán khóa vào ô Khóa ngay dưới đây.' : (keyCache.warehouse?.err || 'Không đọc được khóa Warehouse đã lưu. Dán lại khóa.'), kind: 'key' });
+        runOnce({ push: b.push !== false }); return send(res, 202, { ok: true });
+      }
+      // dán khóa ngay trên bảng điều khiển (mã hóa Windows, không ghi ra nhật ký, không trả lại)
+      if (req.method === 'POST' && u.pathname === '/api/key') {
+        const b = await readBody(req);
+        const wh = String(b.wh || '').trim(), push = String(b.push || '').trim(), url = String(b.url || '').trim().replace(/\/+$/, '');
+        if (url && !/^https:\/\/[^\s/]+/.test(url)) return send(res, 400, { error: 'Địa chỉ AIGate phải bắt đầu bằng https://' });
+        if ([wh, push].some((k) => k && (k.length > 500 || /\s/.test(k)))) return send(res, 400, { error: 'Khóa không hợp lệ (có dấu cách hoặc quá dài)' });
+        if (!wh && !push && !url) return send(res, 400, { error: 'Chưa dán khóa nào' });
+        for (const [name, v] of [['warehouse', wh], ['aigate', push]]) { if (!v) continue; const e = saveKey(name, v); if (e) return send(res, 500, { error: e }); delete keyCache[name]; }
+        if (url) fs.writeFileSync(path.join(HOME, 'aigate.txt'), url);
+        const st = { warehouse: keyState('warehouse'), aigate: keyState('aigate') };
+        logDb('cai', `Cài khóa trên bảng điều khiển${wh ? ' (Warehouse)' : ''}${push ? ' (gửi AIGate)' : ''}`);
+        if (wh && st.warehouse !== 'ok') return send(res, 500, { error: keyCache.warehouse?.err || 'Lưu rồi nhưng đọc lại không được' });
+        return send(res, 200, { ok: true, st });
+      }
       if (req.method === 'POST' && u.pathname === '/api/push') {
         if (state.running) return send(res, 409, { error: 'Đang lấy số, chờ xong' });
         const b = await readBody(req);

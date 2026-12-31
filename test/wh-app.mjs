@@ -104,6 +104,7 @@ try {
   try {
     await wait(/Bảng điều khiển/, () => a2);
     const s2 = (await local('/api/status')).j;
+    const ns = await local('/api/sync', {}); assert.equal(ns.status, 400); assert.match(ns.t, /Chưa có khóa Warehouse/); assert.equal(s2.whKey, 'none');
     assert.equal(s2.data, newDir); assert.equal(s2.tables.find((t) => t.name === 'wh_sales_orders').rows, 12);
   } finally { app2.kill(); }
   console.log('✓ chương trình trên máy anh: chép đủ Warehouse vào SQLite (có số điện thoại, không CCCD), bảng điều khiển chỉ mở trên máy với mã phiên, chọn loại đẩy, xem máy chủ đang có gì, xóa từng tháng đơn hoặc công nợ, chỉ đẩy của nhân viên được chọn, đổi thư mục lưu');

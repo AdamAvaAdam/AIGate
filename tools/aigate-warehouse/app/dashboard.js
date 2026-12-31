@@ -19,8 +19,10 @@ async function load() {
   try { S = await api('/api/status'); } catch (e) { $('#run-state').textContent = e.message; return; }
   const st = S.state;
   $('#run-state').innerHTML = st.running ? `<span class="warn">Đang chạy: ${esc(st.step)}${st.table ? ' · ' + esc(st.table) : ''} · đã đọc ${n(st.rows)} dòng</span>` : st.lastError ? `<span class="bad">Lần trước: ${esc(st.lastError)}</span>` : `<span class="ok">Sẵn sàng</span>${st.lastOk ? ' · lấy số xong lúc ' + when(st.lastOk) : ''}`;
-  $('#b-sync').disabled = st.running || !S.hasWh; $('#b-push').disabled = st.running || !S.hasPush;
-  $('#where').innerHTML = (S.warn ? `<b class="bad">${esc(S.warn)}</b><br>` : '') + (S.carried ? `<span class="ok">Đã chép dữ liệu cũ từ ${esc(S.carried)} sang.</span><br>` : '') + `Lưu tại <b>${esc(S.db)}</b> (${(S.dbBytes / 1048576).toFixed(1)} MB). Thư mục ${esc(S.lock)}. Số CCCD không lưu.${S.hasWh ? '' : ' <span class="bad">Chưa có khóa Warehouse.</span>'}`;
+  $('#b-sync').disabled = st.running; $('#b-push').disabled = st.running || !S.hasPush;
+  if (S.whKey !== 'ok' && !keyShown) showKey();
+  $('#key-note').innerHTML = keyNote();
+  $('#where').innerHTML = (S.warn ? `<b class="bad">${esc(S.warn)}</b><br>` : '') + (S.carried ? `<span class="ok">Đã chép dữ liệu cũ từ ${esc(S.carried)} sang.</span><br>` : '') + `Lưu tại <b>${esc(S.db)}</b> (${(S.dbBytes / 1048576).toFixed(1)} MB). Thư mục ${esc(S.lock)}. Số CCCD không lưu.${S.hasWh ? '' : ' <span class="bad">Khóa Warehouse chưa dùng được, xem ô Khóa.</span>'}`;
   $('#t-local').innerHTML = S.tables.map((t) => `<tr><td>${esc(t.label)}${t.full ? '' : ' <span class="pill">chưa chép xong</span>'}</td><td class="num">${n(t.rows)}</td><td>${when(t.lastRun)}</td><td class="num">${t.added || t.changed ? `+${n(t.added)}${t.changed ? ` · đổi ${n(t.changed)}` : ''}` : '—'}</td><td><button class="link" data-view="${esc(t.name)}" data-label="${esc(t.label)}">Xem</button></td></tr>`).join('');
   document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = { t: b.dataset.view, label: b.dataset.label, q: '', p: 0 }; $('#rows-q').value = ''; loadRows(); }));
   const push = new Map(S.pushes.map((p) => [p.kind, p]));
@@ -52,7 +54,27 @@ function renderStaff() {
   };
 }
 $('#c-auto').onchange = async (e) => { try { await api('/api/config', { auto: e.target.checked }); load(); } catch (err) { alert(err.message); } };
-$('#b-sync').onclick = async () => { try { await api('/api/sync', {}); setTimeout(load, 800); } catch (e) { alert(e.message); } };
+$('#b-sync').onclick = async () => {
+  $('#run-state').innerHTML = '<span class="warn">Đang đăng nhập Warehouse…</span>';
+  try { await api('/api/sync', {}); setTimeout(load, 600); } catch (e) { $('#run-state').innerHTML = `<span class="bad">${esc(e.message)}</span>`; if (/khóa/i.test(e.message)) showKey(); }
+};
+let keyShown = false;
+function keyNote() {
+  if (!S) return '';
+  const w = S.whKey === 'ok' ? '<span class="ok">Khóa Warehouse: đã lưu, đọc được.</span>' : S.whKey === 'bad' ? `<span class="bad">${esc(S.keyErr || 'Khóa Warehouse đã lưu nhưng không đọc được.')}</span>` : '<span class="bad">Chưa có khóa Warehouse.</span>';
+  const p = S.pushKey === 'ok' ? 'Khóa gửi AIGate: đã lưu.' : 'Khóa gửi AIGate: chưa có (tạo ở AIGate, Quản trị > Giao việc; chưa có vẫn chép về máy được).';
+  return `${w} ${p} Khóa được Windows mã hóa, chỉ tài khoản Windows của anh đọc được; để trống ô nào thì giữ khóa cũ ô đó.`;
+}
+function showKey() { keyShown = true; $('#s-key').hidden = false; $('#k-url').value = $('#k-url').value || S?.aigate || 'https://ai.workshub.cloud'; $('#key-note').innerHTML = keyNote(); $('#s-key').scrollIntoView({ block: 'nearest' }); $('#k-wh').focus(); }
+$('#b-key').onclick = showKey;
+$('#k-close').onclick = () => { $('#s-key').hidden = true; };
+$('#k-save').onclick = async () => {
+  $('#k-res').textContent = 'Đang lưu…';
+  try {
+    await api('/api/key', { wh: $('#k-wh').value, push: $('#k-push').value, url: $('#k-url').value });
+    $('#k-wh').value = ''; $('#k-push').value = ''; $('#k-res').innerHTML = '<span class="ok">Đã lưu. Bấm Lấy số ngay.</span>'; load();
+  } catch (e) { $('#k-res').innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
+};
 async function doPush(force) { $('#push-res').textContent = 'Đang đẩy…'; try { const r = await api('/api/push', force ? { force: true } : {}); $('#push-res').textContent = r.out.join(' · '); load(); } catch (e) { $('#push-res').textContent = e.message; } }
 $('#b-push').onclick = () => doPush(false);
 $('#b-force').onclick = () => { if (confirm('Cho AIGate bỏ các đơn và công nợ không còn trong lần đẩy này? Chỉ làm khi anh chắc Warehouse đã chạy bình thường (không đang bảo trì) hoặc anh vừa đổi nhân viên.')) doPush(true); };
