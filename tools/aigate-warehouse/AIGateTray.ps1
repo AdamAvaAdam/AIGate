@@ -9,6 +9,13 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $ErrorActionPreference = 'Stop'
+# lỗi lúc mở thì ghi ra file và báo bằng hộp thoại, không im lặng
+trap {
+  $msg = $_.Exception.Message + ' (dòng ' + $_.InvocationInfo.ScriptLineNumber + ')'
+  try { Add-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'AIGateWarehouse\loi-bieu-tuong.txt') -Value ((Get-Date).ToString('dd/MM HH:mm:ss') + '  ' + $msg) -Encoding UTF8 } catch {}
+  [System.Windows.Forms.MessageBox]::Show('AIGate Warehouse gặp lỗi khi mở: ' + $msg + [Environment]::NewLine + [Environment]::NewLine + 'Anh chụp màn hình này gửi An.', 'AIGate Warehouse', 'OK', 'Error') | Out-Null
+  exit 1
+}
 $DataDir = Join-Path $env:LOCALAPPDATA 'AIGateWarehouse'
 if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir | Out-Null }
 $Engine = Join-Path $AppDir 'AIGateWarehouse.ps1'
@@ -17,9 +24,13 @@ $Inv = [Globalization.CultureInfo]::InvariantCulture
 $FromHour = 8; $ToHour = 21; $EveryMin = 60
 
 # chỉ một biểu tượng chạy cùng lúc
+# (Windows PowerShell 5.1 không cho New-Object nhận [ref], nên dùng ::new)
 $created = $false
-$mutex = New-Object System.Threading.Mutex($true, 'Local\AIGateWarehouseTray', [ref]$created)
-if (-not $created) { exit 0 }
+$mutex = [System.Threading.Mutex]::new($true, 'Local\AIGateWarehouseTray', [ref]$created)
+if (-not $created) {
+  [System.Windows.Forms.MessageBox]::Show('AIGate Warehouse đang chạy rồi. Biểu tượng chữ A nằm cạnh đồng hồ; nếu không thấy, bấm mũi tên ^ cạnh đồng hồ để hiện các biểu tượng ẩn.', 'AIGate Warehouse') | Out-Null
+  exit 0
+}
 
 function Has-Wh { return (Test-Path (Join-Path $DataDir 'warehouse.khoa')) }
 function Has-Keys { return (Test-Path (Join-Path $DataDir 'aigate.khoa')) -and (Test-Path (Join-Path $DataDir 'warehouse.khoa')) -and (Test-Path (Join-Path $DataDir 'aigate.txt')) }
@@ -114,13 +125,13 @@ $tray.Text = 'AIGate Warehouse'
 $tray.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $miState = $menu.Items.Add('...'); $miState.Enabled = $false
-[void]$menu.Items.Add('-')
+[void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $miRun = $menu.Items.Add('Lấy số ngay')
 $miDry = $menu.Items.Add('Chạy thử (không gửi lên AIGate)')
 $miKeys = $menu.Items.Add('Cài đặt khóa...')
 $miLog = $menu.Items.Add('Mở nhật ký')
 $miWeb = $menu.Items.Add('Mở AIGate')
-[void]$menu.Items.Add('-')
+[void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $miQuit = $menu.Items.Add('Thoát (ngừng tự lấy số)')
 $tray.ContextMenuStrip = $menu
 $menu.Add_Opening({ $miState.Text = Last-Text })
@@ -156,7 +167,10 @@ $timer.Start()
 if (-not (Has-Wh)) {
   $tray.ShowBalloonTip(6000, 'AIGate Warehouse', 'Dán khóa Warehouse (và khóa gửi AIGate nếu đã có) để bắt đầu.', 'Info')
   if (Show-Settings) { After-Save }
-} elseif (Due) { Start-Sync 'Run' $false }
+} else {
+  $tray.ShowBalloonTip(5000, 'AIGate Warehouse', 'Đang chạy. Bấm chuột phải vào chữ A cạnh đồng hồ để Chạy thử hoặc Lấy số ngay.', 'Info')
+  if (Due) { Start-Sync 'Run' $false }
+}
 
 [System.Windows.Forms.Application]::Run()
 $timer.Stop(); $tray.Dispose(); $mutex.ReleaseMutex()

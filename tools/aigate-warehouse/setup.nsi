@@ -4,7 +4,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APP "AIGate Warehouse"
-!define VER "1.0.0"
+!define VER "1.0.1"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AIGateWarehouse"
 Name "${APP}"
 OutFile "AIGate-Warehouse-Setup.exe"
