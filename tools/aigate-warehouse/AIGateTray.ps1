@@ -21,6 +21,7 @@ $created = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\AIGateWarehouseTray', [ref]$created)
 if (-not $created) { exit 0 }
 
+function Has-Wh { return (Test-Path (Join-Path $DataDir 'warehouse.khoa')) }
 function Has-Keys { return (Test-Path (Join-Path $DataDir 'aigate.khoa')) -and (Test-Path (Join-Path $DataDir 'warehouse.khoa')) -and (Test-Path (Join-Path $DataDir 'aigate.txt')) }
 function Read-Last {
   $f = Join-Path $DataDir 'lan-cuoi.json'
@@ -62,7 +63,7 @@ function Show-Settings {
   $tPush = & $mk 'Khóa gửi AIGate' '' $true
   $tWh = & $mk 'Khóa API Warehouse' '' $true
   $hint = New-Object System.Windows.Forms.Label
-  $hint.Text = $(if (Has-Keys) { 'Đã có khóa. Để trống ô nào thì giữ khóa cũ ô đó.' } else { 'Khóa gửi tạo ở AIGate: Quản trị > Giao việc > Tạo khóa gửi cho máy anh.' })
+  $hint.Text = $(if (Has-Keys) { 'Đã có khóa. Để trống ô nào thì giữ khóa cũ ô đó.' } else { 'Khóa gửi tạo ở AIGate: Quản trị > Giao việc. Chưa có thì để trống, vẫn chạy thử được.' })
   $hint.ForeColor = [System.Drawing.Color]::DimGray; $hint.SetBounds(16, $script:y, 520, 22); $f.Controls.Add($hint)
   $ok = New-Object System.Windows.Forms.Button; $ok.Text = 'Lưu và bắt đầu'; $ok.SetBounds(300, 250, 130, 30)
   $cancel = New-Object System.Windows.Forms.Button; $cancel.Text = 'Thôi'; $cancel.SetBounds(440, 250, 90, 30); $cancel.DialogResult = 'Cancel'
@@ -70,8 +71,7 @@ function Show-Settings {
   $ok.Add_Click({
     $u = $tUrl.Text.Trim().TrimEnd('/')
     if ($u -notmatch '^https://[^\s/]+') { [System.Windows.Forms.MessageBox]::Show('Địa chỉ AIGate phải bắt đầu bằng https://', 'AIGate Warehouse') | Out-Null; return }
-    $hasOld = Has-Keys
-    if (-not $hasOld -and (-not $tPush.Text -or -not $tWh.Text)) { [System.Windows.Forms.MessageBox]::Show('Dán đủ hai khóa.', 'AIGate Warehouse') | Out-Null; return }
+    if (-not (Has-Wh) -and -not $tWh.Text) { [System.Windows.Forms.MessageBox]::Show('Dán khóa API Warehouse.', 'AIGate Warehouse') | Out-Null; return }
     Set-Content -LiteralPath (Join-Path $DataDir 'aigate.txt') -Value $u -Encoding ASCII
     if ($tPush.Text) { ConvertTo-SecureString $tPush.Text.Trim() -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath (Join-Path $DataDir 'aigate.khoa') -Encoding ASCII }
     if ($tWh.Text) { ConvertTo-SecureString $tWh.Text.Trim() -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath (Join-Path $DataDir 'warehouse.khoa') -Encoding ASCII }
@@ -124,9 +124,10 @@ $miWeb = $menu.Items.Add('Mở AIGate')
 $miQuit = $menu.Items.Add('Thoát (ngừng tự lấy số)')
 $tray.ContextMenuStrip = $menu
 $menu.Add_Opening({ $miState.Text = Last-Text })
-$miRun.Add_Click({ if (Has-Keys) { Start-Sync 'Run' $false; $tray.ShowBalloonTip(3000, 'AIGate Warehouse', 'Đang lấy số Warehouse...', 'Info') } elseif (Show-Settings) { Start-Sync 'Run' $false } })
-$miDry.Add_Click({ Start-Sync 'Dry' $true })
-$miKeys.Add_Click({ if (Show-Settings) { Start-Sync 'Run' $false } })
+function After-Save { if (Has-Keys) { Start-Sync 'Run' $false } else { $tray.ShowBalloonTip(8000, 'AIGate Warehouse', 'Đã lưu khóa Warehouse. Bấm chuột phải, chọn Chạy thử. Khi AIGate có khóa gửi, dán thêm ở Cài đặt khóa.', 'Info') } }
+$miRun.Add_Click({ if (Has-Keys) { Start-Sync 'Run' $false; $tray.ShowBalloonTip(3000, 'AIGate Warehouse', 'Đang lấy số Warehouse...', 'Info') } elseif (Show-Settings) { After-Save } })
+$miDry.Add_Click({ if ((Has-Wh) -or (Show-Settings)) { Start-Sync 'Dry' $true } })
+$miKeys.Add_Click({ if (Show-Settings) { After-Save } })
 $miLog.Add_Click({ $lf = Join-Path $DataDir 'nhat-ky.txt'; if (Test-Path $lf) { Start-Process notepad.exe $lf } })
 $miWeb.Add_Click({ $uf = Join-Path $DataDir 'aigate.txt'; $u = 'https://ai.workshub.cloud'; if (Test-Path $uf) { $u = (Get-Content -LiteralPath $uf -Raw).Trim() }; if ($u -match '^https://') { Start-Process $u } })
 $miQuit.Add_Click({
@@ -152,9 +153,9 @@ $timer.Add_Tick({
 $timer.Start()
 
 # lần đầu: chưa có khóa thì mở cửa sổ nhập khóa; có rồi thì lấy số ngay nếu đang trong giờ
-if (-not (Has-Keys)) {
-  $tray.ShowBalloonTip(6000, 'AIGate Warehouse', 'Dán khóa gửi AIGate và khóa Warehouse để bắt đầu.', 'Info')
-  if (Show-Settings) { Start-Sync 'Run' $false }
+if (-not (Has-Wh)) {
+  $tray.ShowBalloonTip(6000, 'AIGate Warehouse', 'Dán khóa Warehouse (và khóa gửi AIGate nếu đã có) để bắt đầu.', 'Info')
+  if (Show-Settings) { After-Save }
 } elseif (Due) { Start-Sync 'Run' $false }
 
 [System.Windows.Forms.Application]::Run()
