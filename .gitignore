@@ -1,3 +1,4 @@
 data/
 node_modules/
 *.log
+tools/aigate-warehouse/*.exe

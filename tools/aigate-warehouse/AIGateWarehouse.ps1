@@ -28,6 +28,11 @@ function Say([string]$t) {
   if (-not $Quiet) { Write-Host $t }
   Add-Content -LiteralPath $LogFile -Value $line -Encoding UTF8
 }
+# Ket qua lan chay cuoi cho bieu tuong canh dong ho doc (khong co khoa, khong co so dien thoai)
+function Write-Last([bool]$ok, [string]$text) {
+  $o = [ordered]@{ at = (Get-Date).ToString('o', $Inv); ok = $ok; text = $text }
+  ConvertTo-Json -InputObject $o -Compress | Set-Content -LiteralPath (Join-Path $Dir 'lan-cuoi.json') -Encoding UTF8
+}
 function Trim-Log {
   try { $all = Get-Content -LiteralPath $LogFile -Encoding UTF8; if ($all.Count -gt 3000) { $all | Select-Object -Last 2000 | Set-Content -LiteralPath $LogFile -Encoding UTF8 } } catch {}
 }
@@ -117,7 +122,7 @@ function Login-Warehouse {
     $p = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
     try { $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($p) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p) }
   }
-  if (-not $key) { throw 'Chua co khoa Warehouse. Chay 1-Cai-dat.bat truoc.' }
+  if (-not $key) { throw 'Chua co khoa Warehouse. Bam chuot phai bieu tuong AIGate Warehouse canh dong ho, chon Cai dat khoa.' }
   try {
     $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{ secretKey = $key } -Compress))
     $r = Invoke-WebRequest -UseBasicParsing -Uri "$WarehouseApi/auth/api_key_login" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 30
@@ -280,13 +285,13 @@ function Push($obj, [bool]$dry) {
   if ($dry) { return $null }
   $url = (Get-Content -LiteralPath (Join-Path $Dir 'aigate.txt') -Raw).Trim().TrimEnd('/')
   $tok = Read-Secret 'aigate'
-  if (-not $tok) { throw 'Chua co khoa gui AIGate. Chay 1-Cai-dat.bat.' }
+  if (-not $tok) { throw 'Chua co khoa gui AIGate. Bam chuot phai bieu tuong AIGate Warehouse canh dong ho, chon Cai dat khoa.' }
   $obj['tool'] = $VersionTool
   try { return (Post-Json "$url/api/wh/push" $obj @{ Authorization = "Bearer $tok" }) }
   catch {
     $e = Err-Text $_
     if ($e.code -eq 404) { throw 'AIGate chua co ban 0.48.0 (khong co cho nhan so). Anh bam Cap nhat tren AIGate.' }
-    if ($e.code -eq 401) { throw 'Khoa gui AIGate khong dung. Anh tao khoa moi o Quan tri > Giao viec roi chay lai 1-Cai-dat.bat.' }
+    if ($e.code -eq 401) { throw 'Khoa gui AIGate khong dung. Anh tao khoa moi o Quan tri > Giao viec roi dan lai o Cai dat khoa.' }
     throw ('AIGate tu choi: ' + $e.msg)
   } finally { $tok = $null }
 }
@@ -301,8 +306,8 @@ function Run-Sync([bool]$dry) {
   try { $wh = Login-Warehouse }
   catch {
     $e = Err-Text $_
-    if ($e.code -eq 0) { Say ('Khong vao duoc Warehouse (chua bat VPN hoac mang yeu): ' + $e.msg); return $false }
-    Say ('Warehouse tu choi khoa (ma loi ' + $e.code + '): ' + $e.msg); return $false
+    if ($e.code -eq 0) { Say ('Khong vao duoc Warehouse (chua bat VPN hoac mang yeu): ' + $e.msg); if (-not $dry) { Write-Last $false 'vpn' }; return $false }
+    Say ('Warehouse tu choi khoa (ma loi ' + $e.code + '): ' + $e.msg); if (-not $dry) { Write-Last $false ('khoa:' + $e.code) }; return $false
   }
   Note ('Dang nhap Warehouse: duoc. Ngay ' + $today + $(if ($dry) { ' (CHAY THU, khong gui len AIGate)' } else { '' }))
 
@@ -390,6 +395,7 @@ function Run-Sync([bool]$dry) {
   }
 
   if (-not $dry) {
+    Write-Last $true ('' + $built.Count + ' don, ' + $cl.Count + ' khach, cong no ' + $byCust.Count + ' khach; don moi nhat ' + $latest)
     Set-Prop $state 'lastRun' $started
     Set-Prop $state 'custAt' $started
     if ($full) { Set-Prop $state 'ordersFullAt' $started }
@@ -455,6 +461,7 @@ try {
   }
 } catch {
   Say ('LOI: ' + $_.Exception.Message)
+  if ($Mode -eq 'Run') { try { Write-Last $false ('loi:' + $_.Exception.Message) } catch {} }
   if (-not $Quiet) { Write-Host ('Chi tiet: ' + $_.ScriptStackTrace) }
 } finally {
   if (Test-Path $lock) { Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue }
