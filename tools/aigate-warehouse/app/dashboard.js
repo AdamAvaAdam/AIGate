@@ -20,7 +20,7 @@ async function load() {
   const st = S.state;
   $('#run-state').innerHTML = st.running ? `<span class="warn">Đang chạy: ${esc(st.step)}${st.table ? ' · ' + esc(st.table) : ''} · đã đọc ${n(st.rows)} dòng</span>` : st.lastError ? `<span class="bad">Lần trước: ${esc(st.lastError)}</span>` : `<span class="ok">Sẵn sàng</span>${st.lastOk ? ' · lấy số xong lúc ' + when(st.lastOk) : ''}`;
   $('#b-sync').disabled = st.running || !S.hasWh; $('#b-push').disabled = st.running || !S.hasPush;
-  $('#where').innerHTML = (S.warn ? `<b class="bad">${esc(S.warn)}</b><br>` : '') + `Lưu tại <b>${esc(S.db)}</b> (${(S.dbBytes / 1048576).toFixed(1)} MB). Thư mục ${esc(S.lock)}. Số CCCD không lưu.${S.hasWh ? '' : ' <span class="bad">Chưa có khóa Warehouse.</span>'}`;
+  $('#where').innerHTML = (S.warn ? `<b class="bad">${esc(S.warn)}</b><br>` : '') + (S.carried ? `<span class="ok">Đã chép dữ liệu cũ từ ${esc(S.carried)} sang.</span><br>` : '') + `Lưu tại <b>${esc(S.db)}</b> (${(S.dbBytes / 1048576).toFixed(1)} MB). Thư mục ${esc(S.lock)}. Số CCCD không lưu.${S.hasWh ? '' : ' <span class="bad">Chưa có khóa Warehouse.</span>'}`;
   $('#t-local').innerHTML = S.tables.map((t) => `<tr><td>${esc(t.label)}${t.full ? '' : ' <span class="pill">chưa chép xong</span>'}</td><td class="num">${n(t.rows)}</td><td>${when(t.lastRun)}</td><td class="num">${t.added || t.changed ? `+${n(t.added)}${t.changed ? ` · đổi ${n(t.changed)}` : ''}` : '—'}</td><td><button class="link" data-view="${esc(t.name)}" data-label="${esc(t.label)}">Xem</button></td></tr>`).join('');
   document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = { t: b.dataset.view, label: b.dataset.label, q: '', p: 0 }; $('#rows-q').value = ''; loadRows(); }));
   const push = new Map(S.pushes.map((p) => [p.kind, p]));
@@ -57,6 +57,12 @@ async function doPush(force) { $('#push-res').textContent = 'Đang đẩy…'; t
 $('#b-push').onclick = () => doPush(false);
 $('#b-force').onclick = () => { if (confirm('Cho AIGate bỏ các đơn và công nợ không còn trong lần đẩy này? Chỉ làm khi anh chắc Warehouse đã chạy bình thường (không đang bảo trì) hoặc anh vừa đổi nhân viên.')) doPush(true); };
 $('#b-folder').onclick = () => api('/api/open-folder', {}).catch((e) => alert(e.message));
+$('#b-move').onclick = async () => {
+  const dir = prompt('Thư mục lưu mới (chép đường dẫn từ thanh địa chỉ của File Explorer):', S?.data || '');
+  if (!dir || dir === S?.data) return;
+  if (!confirm(`Chép toàn bộ dữ liệu sang ${dir} và lưu ở đó từ nay? Thư mục cũ giữ nguyên, anh tự xóa nếu không cần.`)) return;
+  try { await api('/api/folder', { dir }); alert('Đã chuyển. Chương trình khởi động lại, khoảng 30 giây sau bấm tải lại trang.'); } catch (e) { alert(e.message); }
+};
 async function loadRows() {
   try {
     const r = await api('/api/rows?' + new URLSearchParams({ t: view.t, q: view.q, p: view.p }));

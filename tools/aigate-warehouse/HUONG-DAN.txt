@@ -5,7 +5,7 @@ Cài xong, mỗi lần mở máy nó tự chạy, có biểu tượng chữ A c�
 
 LƯU TRÊN MÁY
   Mỗi giờ 8h–21h (khi máy mở và có VPN), chương trình chép đủ dữ liệu Warehouse về
-  C:\Users\Admin\Desktop\Công việc\Warehouse\warehouse.db (SQLite, một file; mở xem được bằng DB Browser for SQLite).
+  C:\Users\Admin\Desktop\Công việc\AI Gate\warehouse.db (đổi được bằng nút Đổi thư mục lưu trên bảng điều khiển) (SQLite, một file; mở xem được bằng DB Browser for SQLite).
   Gồm đơn hàng, dòng hàng, khách, hàng hóa, công nợ, hóa đơn, dòng hóa đơn, phiếu giao hàng.
   Có số điện thoại, địa chỉ, mã số thuế khách; KHÔNG lưu số CCCD.
   Thư mục bị khóa: chỉ tài khoản Windows của anh mở được. Lần đầu chép hết lịch sử, có thể mất 20–40 phút.
@@ -22,4 +22,4 @@ CÀI ĐẶT KHÓA (chuột phải chữ A > Cài đặt khóa)
 
 GỠ CÀI ĐẶT
   Cài đặt Windows > Ứng dụng > AIGate Warehouse > Gỡ cài đặt. Khóa đã lưu bị xóa theo.
-  Thư mục dữ liệu Warehouse trên Desktop được giữ lại; anh tự xóa nếu không cần.
+  Thư mục dữ liệu trên Desktop được giữ lại; anh tự xóa nếu không cần.

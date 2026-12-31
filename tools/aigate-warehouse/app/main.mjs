@@ -12,7 +12,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
-const VERSION = '2.1.1';
+const VERSION = '2.1.2';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
 const HOME = process.env.AIGW_HOME || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local'), 'AIGateWarehouse');
@@ -21,18 +21,29 @@ const PORT = +process.env.AIGW_PORT || 47811;
 const HIST_DAYS = 183, WINDOW_DAYS = 7, FROM_HOUR = 8, TO_HOUR = 21, EVERY_MIN = 60;
 fs.mkdirSync(HOME, { recursive: true });
 
-// ---------- thư mục dữ liệu (anh chốt 31/12: C:\Users\Admin\Desktop\Công việc\Warehouse) ----------
+// ---------- thư mục dữ liệu (31/12 anh chọn C:\Users\Admin\Desktop\Công việc\AI Gate; đổi được trên bảng điều khiển) ----------
+const WIN_USER = WIN && fs.existsSync('C:\\Users\\Admin');
+const OLD_DEFAULT = WIN_USER ? 'C:\\Users\\Admin\\Desktop\\Công việc\\Warehouse' : path.join(os.homedir(), 'Desktop', 'Công việc', 'Warehouse');
 function dataDir() {
   if (process.env.AIGW_DATA) return process.env.AIGW_DATA;
   const f = path.join(HOME, 'thu-muc.txt');
   if (fs.existsSync(f)) { const d = fs.readFileSync(f, 'utf8').trim(); if (d) return d; }
-  const want = 'C:\\Users\\Admin\\Desktop\\Công việc\\Warehouse';
-  if (WIN && fs.existsSync('C:\\Users\\Admin')) return want;
-  return path.join(os.homedir(), 'Desktop', 'Công việc', 'Warehouse');
+  return WIN_USER ? 'C:\\Users\\Admin\\Desktop\\Công việc\\AI Gate' : path.join(os.homedir(), 'Desktop', 'Công việc', 'AI Gate');
 }
 let DATA = dataDir();
+// Thư mục mới chưa có dữ liệu mà chỗ cũ có (bản 2.0 lưu ở Công việc\Warehouse, hoặc chỗ lưu tạm): chép sang, chỗ cũ giữ nguyên
+function carryOver(dir) {
+  const dst = path.join(dir, 'warehouse.db');
+  if (fs.existsSync(dst)) return '';
+  for (const src of [path.join(OLD_DEFAULT, 'warehouse.db'), path.join(HOME, 'du-lieu', 'warehouse.db')]) {
+    if (src === dst || !fs.existsSync(src)) continue;
+    try { fs.copyFileSync(src, dst); for (const x of ['-wal', '-shm']) if (fs.existsSync(src + x)) fs.copyFileSync(src + x, dst + x); return src; } catch { /* chỗ cũ bị khóa thì chép lại từ Warehouse */ }
+  }
+  return '';
+}
 let dataWarn = '';
 try { fs.mkdirSync(DATA, { recursive: true }); } catch (e) { dataWarn = `Không tạo được thư mục ${DATA} (${e.code || e.message})`; }
+let carried = ''; try { carried = carryOver(DATA); } catch {}
 // Khóa thư mục: chỉ tài khoản Windows đang dùng (và hệ thống) mở được, bỏ quyền thừa hưởng
 // Mã định danh (SID) tài khoản Windows đang dùng: dùng SID thay tên để không sai với tài khoản Microsoft hay tên có dấu
 function mySid() {
@@ -425,7 +436,7 @@ function status() {
   const cfg = loadCfg();
   const sync = new Map(db.prepare('SELECT * FROM _sync').all().map((r) => [r.name, r]));
   return {
-    version: VERSION, data: DATA, db: DB_FILE, warn: dataWarn, dbBytes: (() => { try { return fs.statSync(DB_FILE).size; } catch { return 0; } })(), lock: lockState, hasWh: !!(process.env.AIGW_KEYS_JSON ? readKey('warehouse') : fs.existsSync(path.join(HOME, 'warehouse.khoa'))), hasPush: !!(process.env.AIGW_KEYS_JSON ? readKey('aigate') : fs.existsSync(path.join(HOME, 'aigate.khoa'))), aigate: aigateUrl(),
+    version: VERSION, data: DATA, db: DB_FILE, warn: dataWarn, carried, dbBytes: (() => { try { return fs.statSync(DB_FILE).size; } catch { return 0; } })(), lock: lockState, hasWh: !!(process.env.AIGW_KEYS_JSON ? readKey('warehouse') : fs.existsSync(path.join(HOME, 'warehouse.khoa'))), hasPush: !!(process.env.AIGW_KEYS_JSON ? readKey('aigate') : fs.existsSync(path.join(HOME, 'aigate.khoa'))), aigate: aigateUrl(),
     state: { ...state }, cfg, hours: `${FROM_HOUR}h–${TO_HOUR}h, ${EVERY_MIN} phút một lần`,
     tables: TABLES.map((t) => { const s = sync.get(t.name) || {}; return { name: t.name, label: t.label, rows: count(t.name), lastRun: s.lastRun || 0, added: s.added || 0, changed: s.changed || 0, full: !!s.full }; }),
     pushes: db.prepare('SELECT kind, at, ok, text FROM _push').all(),
@@ -496,6 +507,26 @@ export function serve() {
         // xóa trên máy chủ rồi thì lần đẩy sau gửi lại từ đầu loại đó (nếu còn tick)
         db.prepare('DELETE FROM _push WHERE kind = ?').run(b.what);
         return send(res, 200, r);
+      }
+      // Đổi thư mục lưu: chép bản đầy đủ sang chỗ mới (VACUUM INTO), ghi lại chỗ mới rồi khởi động lại; chỗ cũ giữ nguyên
+      if (req.method === 'POST' && u.pathname === '/api/folder') {
+        const b = await readBody(req);
+        const dir = String(b.dir || '').trim().replace(/[\\/]+$/, '');
+        if (!path.isAbsolute(dir) || dir.length > 240 || /[<>"|?*]/.test(dir.slice(2))) return send(res, 400, { error: 'Đường dẫn thư mục không hợp lệ (vd C:\\Users\\Admin\\Desktop\\Công việc\\AI Gate)' });
+        if (state.running) return send(res, 409, { error: 'Đang lấy số, chờ xong rồi đổi' });
+        try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { return send(res, 400, { error: 'Không tạo được thư mục: ' + (e.code || e.message) }); }
+        const w = canWrite(dir); if (w) return send(res, 400, { error: 'Không ghi được vào thư mục này: ' + w });
+        const dst = path.join(dir, 'warehouse.db');
+        if (path.resolve(dst) !== path.resolve(DB_FILE)) {
+          if (fs.existsSync(dst)) return send(res, 409, { error: 'Thư mục này đã có warehouse.db. Chọn thư mục khác, hoặc xóa file đó trước.' });
+          db.prepare('VACUUM INTO ?').run(dst);
+        }
+        fs.writeFileSync(path.join(HOME, 'thu-muc.txt'), dir);
+        try { fs.unlinkSync(path.join(HOME, 'da-khoa-thu-muc-2.txt')); } catch {}
+        logDb('cai', `Đổi thư mục lưu sang ${dir}`); say(`Đổi thư mục lưu sang ${dir}, khởi động lại`);
+        send(res, 200, { ok: true, dir });
+        setTimeout(() => process.exit(0), 300); // biểu tượng chữ A mở lại chương trình nền trong vòng 30 giây
+        return;
       }
       if (req.method === 'POST' && u.pathname === '/api/open-folder') { if (WIN) spawn('explorer.exe', [DATA], { detached: true, stdio: 'ignore' }).unref(); return send(res, 200, { ok: true }); }
       if (req.method === 'POST' && u.pathname === '/api/quit') { send(res, 200, { ok: true }); setTimeout(() => process.exit(0), 200); return; }

@@ -93,5 +93,18 @@ try {
   assert.equal(db2.prepare("SELECT count(*) n FROM wh_sales_orders WHERE SalesStaffCode = 'HUYEN1'").get().n, 5, 'trên máy vẫn đủ');
   db2.close();
   assert.ok(!fs.readFileSync(path.join(home, 'nhat-ky.txt'), 'utf8').includes('khoa-warehouse-thu'), 'nhật ký không ghi khóa');
-  console.log('✓ chương trình trên máy anh: chép đủ Warehouse vào SQLite (có số điện thoại, không CCCD), bảng điều khiển chỉ mở trên máy với mã phiên, chọn loại đẩy, xem máy chủ đang có gì, xóa từng tháng đơn hoặc công nợ, chỉ đẩy của nhân viên được chọn');
+  // đổi thư mục lưu: chép đủ sang chỗ mới, khởi động lại đọc chỗ mới, chỗ cũ giữ nguyên
+  const newDir = path.join(tmp, 'Công việc', 'AI Gate');
+  const mv = await local('/api/folder', { dir: newDir });
+  assert.equal(mv.status, 200, mv.t);
+  await new Promise((r) => app.on('exit', r));
+  assert.ok(fs.existsSync(path.join(newDir, 'warehouse.db')) && fs.existsSync(path.join(dataDir, 'warehouse.db')));
+  const app2 = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'tools/aigate-warehouse/app/main.mjs'), 'serve'], { env: { ...process.env, AIGW_HOME: home, AIGW_WH_API: `http://127.0.0.1:${mock.port}/v1`, AIGW_PORT: String(PORT), AIGW_NO_SCHEDULE: '1', AIGW_KEYS_JSON: '{}' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let a2 = ''; app2.stdout.on('data', (d) => { a2 += d; });
+  try {
+    await wait(/Bảng điều khiển/, () => a2);
+    const s2 = (await local('/api/status')).j;
+    assert.equal(s2.data, newDir); assert.equal(s2.tables.find((t) => t.name === 'wh_sales_orders').rows, 12);
+  } finally { app2.kill(); }
+  console.log('✓ chương trình trên máy anh: chép đủ Warehouse vào SQLite (có số điện thoại, không CCCD), bảng điều khiển chỉ mở trên máy với mã phiên, chọn loại đẩy, xem máy chủ đang có gì, xóa từng tháng đơn hoặc công nợ, chỉ đẩy của nhân viên được chọn, đổi thư mục lưu');
 } finally { app.kill(); srv.kill(); mock.srv.close(); }
