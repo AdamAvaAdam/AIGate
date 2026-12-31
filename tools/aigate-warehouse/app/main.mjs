@@ -11,8 +11,10 @@ import crypto from 'node:crypto';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import tls from 'node:tls';
+import https from 'node:https';
 
-const VERSION = '2.1.3';
+const VERSION = '2.2.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
 const HOME = process.env.AIGW_HOME || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local'), 'AIGateWarehouse');
@@ -20,6 +22,16 @@ const WH = (process.env.AIGW_WH_API || 'https://warehouseapi.huonganhgroup.vn/v1
 const PORT = +process.env.AIGW_PORT || 47811;
 const HIST_DAYS = 183, WINDOW_DAYS = 7, FROM_HOUR = 8, TO_HOUR = 21, EVERY_MIN = 60;
 fs.mkdirSync(HOME, { recursive: true });
+// Lỗi bất ngờ: ghi ra file và màn hình lỗi (biểu tượng chữ A đọc file này để báo anh), không tắt im lặng
+let serverUp = false;
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => {
+  const line = `${new Date().toISOString()} ${ev}: ${e?.stack || e}`;
+  try { fs.appendFileSync(path.join(HOME, 'loi-chuong-trinh.txt'), line + '\r\n'); } catch {}
+  console.error(line);
+  if (!serverUp) process.exit(1);
+});
+// Tin cả chứng chỉ của Windows: mạng công ty soi HTTPS (tường lửa) thì Node mặc định từ chối, PowerShell và Chrome vẫn chạy
+try { tls.setDefaultCACertificates([...new Set([...tls.getCACertificates('default'), ...tls.getCACertificates('system')])]); } catch {}
 
 // ---------- thư mục dữ liệu (31/12 anh chọn C:\Users\Admin\Desktop\Công việc\AI Gate; đổi được trên bảng điều khiển) ----------
 const WIN_USER = WIN && fs.existsSync('C:\\Users\\Admin');
@@ -88,9 +100,17 @@ function say(t) {
 // Khóa lưu mã hóa Windows (DPAPI), chỉ tài khoản Windows của anh giải được. Đọc/ghi qua PowerShell, khóa đi qua stdin/stdout, không nằm trên dòng lệnh.
 const PS_EXE = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'powershell.exe';
 const keyErr = {};
-function runPs(script, input) {
+// lỗi PowerShell trả về dạng CLIXML khi chạy ẩn: lấy dòng chữ lỗi đầu tiên
+function psErr(stderr) {
+  const t = String(stderr || '');
+  const m = [...t.matchAll(/<S S="Error">([\s\S]*?)<\/S>/g)].map((x) => x[1]).join('');
+  const txt = (m || t).replace(/_x([0-9A-F]{4})_/gi, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\x1b\[[0-9;]*m/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  return (txt.split(/\r?\n/).find((l) => l.trim() && !/^#< CLIXML/.test(l)) || '').trim().slice(0, 160);
+}
+// biến môi trường chỉ sống trong tiến trình PowerShell con chạy vài trăm mili giây, không nằm trên dòng lệnh
+function runPs(script, vars) {
   const enc = Buffer.from(script, 'utf16le').toString('base64');
-  return spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { encoding: 'utf8', input: input ?? '', windowsHide: true, timeout: 20000 });
+  return spawnSync(PS_EXE, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { encoding: 'utf8', env: { ...process.env, ...vars }, windowsHide: true, timeout: 20000 });
 }
 function readKey(name) {
   if (process.env.AIGW_KEYS_JSON) return JSON.parse(process.env.AIGW_KEYS_JSON)[name] || '';
@@ -98,16 +118,16 @@ function readKey(name) {
   keyErr[name] = '';
   if (!fs.existsSync(f) || !WIN) return '';
   // Trim: file khóa có dấu xuống dòng ở cuối; bản 2.0–2.1.2 không bỏ nên giải mã hỏng (lỗi "chưa có khóa" dù đã cài)
-  const r = runPs("$ErrorActionPreference='Stop'; $t=[IO.File]::ReadAllText([Console]::In.ReadToEnd().Trim()).Trim(); $s=ConvertTo-SecureString $t; $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { [Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p)) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p) }", f);
+  const r = runPs("$ErrorActionPreference='Stop'; $t=[IO.File]::ReadAllText($env:AIGW_K).Trim(); $s=ConvertTo-SecureString $t; $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { [Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p)) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p) }", { AIGW_K: f });
   const k = r.status === 0 ? String(r.stdout || '').trim() : '';
-  if (!k) keyErr[name] = 'Có file khóa nhưng Windows không giải mã được' + (r.error ? ` (${r.error.code || r.error.message})` : r.stderr ? ` (${String(r.stderr).split(/\r?\n/).find((l) => l.trim()) || ''})`.slice(0, 160) : '') + '. Dán lại khóa ở ô Khóa trên bảng điều khiển.';
+  if (!k) keyErr[name] = 'Có file khóa nhưng Windows không giải mã được' + (r.error ? ` (${r.error.code || r.error.message})` : r.stderr ? ` (${psErr(r.stderr)})` : '') + '. Dán lại khóa ở ô Khóa trên bảng điều khiển.';
   return k;
 }
 function saveKey(name, value) {
   const f = path.join(HOME, name + '.khoa');
-  if (!WIN) { if (process.env.AIGW_KEYS_FILE_TEST) fs.writeFileSync(f, 'test'); return ''; }
-  const r = runPs("$ErrorActionPreference='Stop'; $l=[Console]::In.ReadToEnd() -split \"`n\",2; $s=ConvertTo-SecureString $l[1].Trim() -AsPlainText -Force; [IO.File]::WriteAllText($l[0].Trim(), (ConvertFrom-SecureString $s))", f + '\n' + value);
-  return r.status === 0 ? '' : 'Không lưu được khóa' + (r.stderr ? ': ' + String(r.stderr).split(/\r?\n/).find((l) => l.trim()) : '');
+  if (!WIN) return '';
+  const r = runPs("$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString $env:AIGW_V.Trim() -AsPlainText -Force; [IO.File]::WriteAllText($env:AIGW_K, (ConvertFrom-SecureString $s))", { AIGW_K: f, AIGW_V: value });
+  return r.status === 0 ? '' : 'Không lưu được khóa' + (r.stderr ? ': ' + psErr(r.stderr) : '');
 }
 // trạng thái khóa (giải mã thử một lần, nhớ lại; đọc lại khi file khóa đổi)
 const keyCache = {};
@@ -150,10 +170,11 @@ function openDb() {
   const reason = why === 'EPERM' || why === 'EACCES' ? 'Windows chặn ghi (quyền thư mục, hoặc Bảo vệ thư mục của Windows Security chặn chương trình lạ ghi vào Desktop)' : why || r.message;
   const fallback = path.join(HOME, 'du-lieu');
   fs.mkdirSync(fallback, { recursive: true });
-  dataWarn = `Không mở được ${path.join(DATA, 'warehouse.db')}: ${reason}. Đang lưu tạm ở ${fallback}.`;
+  dataWarn = (dataWarn ? dataWarn + '. ' : '') + `Không mở được ${path.join(DATA, 'warehouse.db')}: ${reason}. Đang lưu tạm ở ${fallback}.`;
   say(dataWarn);
   DATA = fallback;
-  return new DatabaseSync(path.join(fallback, 'warehouse.db'));
+  try { return new DatabaseSync(path.join(fallback, 'warehouse.db')); }
+  catch (e) { dataWarn += ` Chỗ lưu tạm cũng lỗi (${e.message}), đang giữ trong bộ nhớ: tắt máy là mất.`; return new DatabaseSync(':memory:'); }
 }
 const db = openDb();
 const DB_FILE = path.join(DATA, 'warehouse.db');
@@ -194,12 +215,31 @@ const tx = (fn) => { db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); 
 const count = (t) => { try { return db.prepare(`SELECT count(*) n FROM ${q(t)}`).get().n; } catch { return 0; } };
 const logDb = (kind, text) => db.prepare('INSERT INTO _log(at, kind, text) VALUES (?,?,?)').run(Date.now(), kind, text);
 
+// ---------- gọi mạng bằng http/https của Node (ít lớp hơn fetch; lỗi có mã rõ ràng) ----------
+function httpFetch(url, { method = 'GET', headers = {}, body, timeout = 60000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const lib = u.protocol === 'https:' ? https : http;
+    const data = body === undefined ? undefined : Buffer.from(body);
+    const req = lib.request(u, { method, headers: { ...headers, ...(data ? { 'content-length': data.length } : {}) } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => { const t = Buffer.concat(chunks).toString('utf8'); resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, text: async () => t, json: async () => JSON.parse(t) }); });
+      res.on('error', (e) => reject(Object.assign(Error('fetch failed'), { cause: e })));
+    });
+    req.setTimeout(timeout, () => req.destroy(Object.assign(Error('Timeout'), { code: 'ETIMEDOUT' })));
+    req.on('error', (e) => reject(Object.assign(Error(e.code === 'ETIMEDOUT' ? 'Timeout' : 'fetch failed'), { name: e.code === 'ETIMEDOUT' ? 'TimeoutError' : 'Error', cause: e })));
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
 // ---------- gọi Warehouse (chỉ đọc) ----------
 async function getJson(url, headers, tries = 3) {
   let last;
   for (let i = 1; i <= tries; i++) {
     try {
-      const r = await fetch(url, { headers, signal: AbortSignal.timeout(90000) });
+      const r = await httpFetch(url, { headers, timeout: 90000 });
       const t = await r.text();
       if (!r.ok) { const e = Object.assign(Error(`Warehouse trả lỗi ${r.status}`), { status: r.status }); if (r.status >= 400 && r.status < 500) throw e; last = e; }
       else return JSON.parse(t);
@@ -219,8 +259,12 @@ async function loginWarehouse() {
   let key = readKey('warehouse');
   if (!key) throw Object.assign(Error(keyErr.warehouse || 'Chưa có khóa Warehouse: dán khóa ở ô Khóa trên bảng điều khiển'), { kind: 'key' });
   let r;
-  try { r = await fetch(WH + '/auth/api_key_login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ secretKey: key }), signal: AbortSignal.timeout(30000) }); }
-  catch (e) { throw Object.assign(Error('Không vào được Warehouse (chưa bật VPN hoặc mạng yếu)'), { kind: 'vpn' }); }
+  try { r = await httpFetch(WH + '/auth/api_key_login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ secretKey: key }), timeout: 30000 }); }
+  catch (e) {
+    const c = e.cause?.code || e.cause?.message || e.name || '';
+    const why = /ENOTFOUND|EAI_AGAIN/.test(c) ? 'không tìm thấy máy Warehouse, chưa bật VPN?' : /ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout|UND_ERR_CONNECT/.test(c) ? 'không kết nối được, chưa bật VPN hoặc mạng yếu?' : /CERT|SELF_SIGNED|UNABLE_TO/.test(c) ? 'lỗi chứng chỉ HTTPS (tường lửa công ty soi HTTPS)' : 'lỗi mạng';
+    throw Object.assign(Error(`Không vào được Warehouse: ${why} (${c})`), { kind: 'vpn' });
+  }
   finally { key = ''; }
   if (!r.ok) throw Object.assign(Error(`Warehouse từ chối khóa (mã lỗi ${r.status})`), { kind: 'key' });
   const tok = findToken(await r.json());
@@ -246,7 +290,11 @@ async function pullTable(t, wh) {
       if (e.status === 400 && limit > 200) { limit = 200; continue; }
       if (e.status === 400 && orderBy === 'updateLatestAt') { orderBy = 'insertLatestAt'; continue; }
       if (e.status === 400 && orderBy === 'insertLatestAt') { orderBy = 'id'; continue; }
-      if (e.status === 404) { say(`  ${t}: Warehouse không có bảng này, bỏ qua`); return { added, changed, skipped: true }; }
+      if (e.status === 404) {
+        say(`  ${t}: Warehouse không có bảng này, bỏ qua`);
+        db.prepare('INSERT INTO _sync(name, full, resume, lastRun, orderBy) VALUES (?,1,0,?,?) ON CONFLICT(name) DO UPDATE SET full = 1, resume = 0, lastRun = excluded.lastRun').run(t, Date.now(), orderBy);
+        return { added, changed, skipped: true };
+      }
       throw e;
     }
     const rows = Array.isArray(x?.data) ? x.data : [];
@@ -371,7 +419,7 @@ async function post(pathname, body) {
   const url = aigateUrl(); let tok = readKey('aigate');
   if (!url || !tok) throw Object.assign(Error('Chưa có khóa gửi AIGate: bấm chuột phải chữ A, chọn Cài đặt khóa'), { kind: 'nokey' });
   try {
-    const r = await fetch(url + pathname, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify({ tool: 'aigate-warehouse ' + VERSION, ...body }), signal: AbortSignal.timeout(300000) });
+    const r = await httpFetch(url + pathname, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify({ tool: 'aigate-warehouse ' + VERSION, ...body }), timeout: 300000 });
     const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch {}
     if (r.status === 404) throw Error('AIGate chưa có bản 0.48.0, anh bấm Cập nhật trên AIGate');
     if (r.status === 401) throw Error('Khóa gửi AIGate không đúng: tạo khóa mới ở Quản trị > Giao việc rồi dán lại');
@@ -578,7 +626,7 @@ export function serve() {
       return send(res, 404, { error: 'Không có' });
     } catch (e) { return send(res, 400, { error: e.message }); }
   });
-  srv.listen(PORT, '127.0.0.1', () => say(`Bảng điều khiển: http://127.0.0.1:${PORT} (dữ liệu: ${DATA}; ${lockState})`));
+  srv.listen(PORT, '127.0.0.1', () => { serverUp = true; say(`Bảng điều khiển: http://127.0.0.1:${PORT} (dữ liệu: ${DATA}; ${lockState})`); });
   srv.on('error', (e) => { say('Không mở được bảng điều khiển: ' + e.message); if (e.code === 'EADDRINUSE') process.exit(0); });
   // lịch: mỗi phút xem đến giờ chưa (8h–21h, 60 phút một lần)
   if (!process.env.AIGW_NO_SCHEDULE) {

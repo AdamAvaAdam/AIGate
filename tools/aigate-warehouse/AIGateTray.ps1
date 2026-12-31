@@ -1,9 +1,9 @@
-﻿# AIGate Warehouse — biểu tượng chữ A cạnh đồng hồ (bản 2.0)
+﻿# AIGate Warehouse — biểu tượng chữ A cạnh đồng hồ (bản 2.2)
 # Tự chạy khi anh đăng nhập Windows. Mở chương trình nền (node\node.exe app\main.mjs serve): chép Warehouse về máy (chỉ đọc Warehouse),
 # lịch mỗi giờ 8h–21h, bảng điều khiển trên trình duyệt chỉ mở được trên máy này.
 # Biểu tượng này giữ việc nhập khóa (Windows mã hóa DPAPI, chỉ tài khoản Windows của anh đọc được) và các lối tắt.
 # File này cần lưu dạng UTF-8 có BOM để Windows PowerShell 5.1 đọc đúng chữ Việt.
-param([string]$AppDir = $PSScriptRoot)
+param([string]$AppDir = $PSScriptRoot, [switch]$Open)
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -148,6 +148,26 @@ if (-not (Has-Wh)) {
   [void](Show-Settings)
 }
 Start-App
-$tray.ShowBalloonTip(5000, 'AIGate Warehouse', 'Đang chạy. Bấm đúp chữ A cạnh đồng hồ để mở bảng điều khiển.', 'Info')
+# chờ chương trình nền sẵn sàng (cổng 47811 nhận kết nối) rồi mới báo; mở từ menu Start hoặc sau khi cài thì tự mở bảng điều khiển
+$script:waitTicks = 0
+$wait = New-Object System.Windows.Forms.Timer
+$wait.Interval = 1000
+$wait.Add_Tick({ try {
+  $script:waitTicks++
+  $up = $false
+  try { $c = [System.Net.Sockets.TcpClient]::new(); $ar = $c.BeginConnect('127.0.0.1', $Port, $null, $null); $up = $ar.AsyncWaitHandle.WaitOne(300) -and $c.Connected; $c.Close() } catch {}
+  if ($up -and (Token)) {
+    $wait.Stop()
+    if ($Open) { Open-Dash } else { $tray.ShowBalloonTip(5000, 'AIGate Warehouse', 'Đang chạy. Bấm đúp chữ A cạnh đồng hồ để mở bảng điều khiển.', 'Info') }
+  } elseif ($script:waitTicks -ge 90 -or ($script:proc -and $script:proc.HasExited)) {
+    $wait.Stop()
+    $ef = Join-Path $DataDir 'chuong-trinh-nen-loi.txt'; $err = ''
+    if (Test-Path $ef) { $err = ((Get-Content -LiteralPath $ef -Encoding UTF8 | Where-Object { $_ -match '\S' } | Select-Object -Last 3) -join ' ') }
+    $msg = 'Chương trình nền chưa chạy được. ' + $(if ($err) { $err } else { 'Chưa có thông báo lỗi.' })
+    Add-Content -LiteralPath (Join-Path $DataDir 'loi-bieu-tuong.txt') -Value ((Get-Date).ToString('dd/MM HH:mm:ss') + '  ' + $msg) -Encoding UTF8
+    [System.Windows.Forms.MessageBox]::Show($msg + [Environment]::NewLine + [Environment]::NewLine + 'Anh chụp màn hình này gửi An. Biểu tượng sẽ tự thử chạy lại trong 30 giây.', 'AIGate Warehouse', 'OK', 'Warning') | Out-Null
+  }
+} catch { try { $wait.Stop() } catch {} } })
+$wait.Start()
 [System.Windows.Forms.Application]::Run()
 $timer.Stop(); $tray.Dispose(); $mutex.ReleaseMutex()

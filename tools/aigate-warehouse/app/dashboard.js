@@ -16,7 +16,7 @@ async function api(p, body) {
 let S = null, view = { t: '', q: '', p: 0 };
 const LABEL = { orders: 'Đơn hàng và dòng hàng', customers: 'Khách hàng', debts: 'Công nợ' };
 async function load() {
-  try { S = await api('/api/status'); } catch (e) { $('#run-state').textContent = e.message; return; }
+  try { S = await api('/api/status'); } catch (e) { $('#run-state').innerHTML = (e?.name === 'TypeError' || /fetch|network/i.test(e?.message || '')) ? '<span class="warn">Chương trình đang khởi động lại, trang tự kết nối lại sau vài giây…</span>' : `<span class="bad">${esc(e.message)}</span>`; return; }
   const st = S.state;
   $('#run-state').innerHTML = st.running ? `<span class="warn">Đang chạy: ${esc(st.step)}${st.table ? ' · ' + esc(st.table) : ''} · đã đọc ${n(st.rows)} dòng</span>` : st.lastError ? `<span class="bad">Lần trước: ${esc(st.lastError)}</span>` : `<span class="ok">Sẵn sàng</span>${st.lastOk ? ' · lấy số xong lúc ' + when(st.lastOk) : ''}`;
   $('#b-sync').disabled = st.running; $('#b-push').disabled = st.running || !S.hasPush;
