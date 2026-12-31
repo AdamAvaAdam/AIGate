@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIGate Warehouse</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+:root { --bg: #f5f7fb; --card: #fff; --text: #1d2433; --muted: #667085; --line: #e4e7ec; --blue: #1a73e8; --green: #12805c; --red: #b42318; --amber: #b54708; }
+@media (prefers-color-scheme: dark) { :root { --bg: #11151c; --card: #1a2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b3340; --blue: #6ea8fe; --green: #4fd1a5; --red: #ff8a80; --amber: #f5b76a; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 22px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 18px; margin: 0; }
+header .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--blue); color: #fff; display: grid; place-items: center; font-weight: 700; }
+#run-state { color: var(--muted); flex: 1; }
+main { max-width: 1180px; margin: 0 auto; padding: 18px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+section.wide { grid-column: 1 / -1; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.muted { color: var(--muted); }
+.ok { color: var(--green); } .bad { color: var(--red); } .warn { color: var(--amber); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+button.danger { color: var(--red); border-color: var(--red); }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+label.tick { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+label.tick small { display: block; color: var(--muted); }
+.tblwrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 8px; }
+.tblwrap td { white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); min-width: 260px; }
+.link { background: none; border: 0; color: var(--blue); padding: 0; }
+.log { max-height: 260px; overflow: auto; font-size: 13px; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; background: var(--bg); border: 1px solid var(--line); }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header><div class="logo">A</div><h1>AIGate Warehouse</h1><span id="run-state">Đang mở…</span>
+  <button class="primary" id="b-sync">Lấy số ngay</button><button id="b-push">Đẩy ngay</button></header>
+<main>
+  <section class="wide" id="s-err" hidden><b class="bad">Bảng điều khiển cần mở từ biểu tượng chữ A cạnh đồng hồ.</b> <span class="muted">Bấm chuột phải chữ A, chọn Mở bảng điều khiển.</span></section>
+  <section>
+    <h2>Trên máy anh</h2>
+    <p class="muted" id="where"></p>
+    <table><thead><tr><th>Bảng</th><th class="num">Số dòng</th><th>Lấy lần cuối</th><th class="num">Lần này</th><th></th></tr></thead><tbody id="t-local"></tbody></table>
+    <div class="row"><button id="b-folder">Mở thư mục dữ liệu</button></div>
+  </section>
+  <section>
+    <h2>Đẩy lên AIGate</h2>
+    <p class="muted">Chỉ loại nào tick mới được đẩy. Số điện thoại, địa chỉ, ghi chú đơn, mã số thuế không bao giờ được đẩy lên.</p>
+    <div id="push-opts"></div>
+    <label class="tick"><input type="checkbox" id="c-auto"> <span>Tự đẩy sau mỗi lần lấy số <small id="hours"></small></span></label>
+    <div id="push-res" class="muted"></div>
+  </section>
+  <section class="wide">
+    <h2>Trên AIGate <span class="muted" id="srv-note"></span></h2>
+    <p class="muted">Máy chủ chỉ có những gì anh đẩy lên. Nút xóa chỉ xóa phần Warehouse gửi lên, không đụng số anh dán tay. Xóa xong, loại đó còn tick thì lần đẩy sau gửi lại từ đầu.</p>
+    <div class="row"><button id="b-srv">Xem máy chủ đang có gì</button></div>
+    <div id="srv"></div>
+  </section>
+  <section class="wide" id="s-rows" hidden>
+    <div class="row"><h2 id="rows-title" style="margin:0"></h2><input type="search" id="rows-q" placeholder="Tìm trong bảng…"><span class="muted" id="rows-count"></span><button id="rows-prev">Trước</button><button id="rows-next">Sau</button><button id="rows-close">Đóng</button></div>
+    <div class="tblwrap"><table id="rows"></table></div>
+  </section>
+  <section class="wide">
+    <h2>Nhật ký</h2>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+<script src="/dashboard.js"></script>
+</body>
+</html>

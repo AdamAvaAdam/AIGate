@@ -3024,15 +3024,29 @@ async function route(req, res) {
     } catch (e) { return send(res, e.code || 400, { error: e.message }); }
   }
   // --- Chương trình trên máy anh tự gửi số Warehouse (0.48.0; khóa đẩy riêng, không cần đăng nhập; chỉ ghi được đơn, khách, công nợ) ---
-  if (m === 'POST' && p === '/api/wh/push') {
+  if (p === '/api/wh/push' || p === '/api/wh/state' || p === '/api/wh/delete') {
     const key = 'whpush|' + clientIp(req);
     const wait = lockedFor(key);
     if (wait) return send(res, 429, { error: `Sai khóa nhiều lần, thử lại sau ${wait} phút` });
-    if (gvBroken) return send(res, 503, { error: 'Cơ sở dữ liệu Giao việc đang lỗi, chưa nhận số được' });
+    if (gvBroken) return send(res, 503, { error: 'Cơ sở dữ liệu Giao việc đang lỗi' });
     const wc = sales.config().wh || {};
     const tok = /^Bearer\s+(\S{20,200})$/i.exec(String(req.headers.authorization || ''))?.[1] || '';
     const ok = !!(wc.pushHash && tok) && crypto.timingSafeEqual(Buffer.from(sha256hex(tok), 'hex'), Buffer.from(wc.pushHash, 'hex'));
     if (!ok) { noteFail(key); return send(res, 401, { error: 'Khóa gửi số Warehouse không đúng' }); }
+    // Bảng điều khiển trên máy anh: máy chủ đang giữ gì từ Warehouse
+    if (p === '/api/wh/state' && m === 'GET') return send(res, 200, { ...sales.whSummary(), cancel: wc.cancel || [], last: wc.last || null, log: (wc.log || []).slice(0, 20), version: VERSION }, { 'Cache-Control': 'no-store' });
+    // Lệnh xóa từ máy anh: chỉ xóa phần Warehouse gửi lên, ghi nhật ký
+    if (p === '/api/wh/delete' && m === 'POST') {
+      let b; try { b = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8')); } catch { return send(res, 400, { error: 'Dữ liệu gửi lên không đúng dạng' }); }
+      try {
+        const r = sales.deleteWh({ what: String(b.what || ''), months: Array.isArray(b.months) ? b.months.map(String).slice(0, 60) : [] });
+        const c = sales.config(); const rec = { at: Date.now(), ip: clientIp(req), part: 'xóa ' + b.what + (b.months?.length ? ' ' + b.months.join(',') : ''), orders: 0, dropped: r.orders || 0, customers: r.customers || 0, debts: 0 };
+        c.wh = { ...(c.wh || {}), log: [rec, ...(c.wh?.log || [])].slice(0, 80) }; sales.saveConfig(c);
+        logErr('wh', `máy anh gửi lệnh xóa ${b.what}: ${JSON.stringify(r)}`);
+        return send(res, 200, { ok: true, ...r });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p !== '/api/wh/push' || m !== 'POST') return send(res, 405, { error: 'Không hỗ trợ' });
     let b; try { b = JSON.parse((await readBody(req, 24 * 1024 * 1024)).toString('utf8')); } catch (e) { return send(res, e.code || 400, { error: e.code === 413 ? 'Gói gửi quá lớn (tối đa 24 MB), chia nhỏ ra' : 'Dữ liệu gửi lên không đúng dạng' }); }
     try { return send(res, 200, whIngest(b, clientIp(req))); }
     catch (e) { logErr('wh', e.message); return send(res, e.code || 400, { error: e.message }); }

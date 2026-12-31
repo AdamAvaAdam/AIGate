@@ -1,0 +1,68 @@
+// Bảng điều khiển AIGate Warehouse (chạy trên máy anh, chỉ nói chuyện với 127.0.0.1)
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const n = (x) => (+x || 0).toLocaleString('vi-VN');
+const when = (ms) => (ms ? new Date(ms).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—');
+// mã phiên: biểu tượng chữ A mở trang với #mã; giữ trong phiên trình duyệt rồi xóa khỏi thanh địa chỉ
+if (location.hash.length > 30) { sessionStorage.setItem('phien', location.hash.slice(1)); history.replaceState(null, '', '/'); }
+const TOKEN = sessionStorage.getItem('phien') || '';
+async function api(p, body) {
+  const r = await fetch(p, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-phien': TOKEN, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { $('#s-err').hidden = false; throw Error(j.error || 'Chưa mở đúng cách'); }
+  if (!r.ok) throw Error(j.error || 'Lỗi ' + r.status);
+  return j;
+}
+let S = null, view = { t: '', q: '', p: 0 };
+const LABEL = { orders: 'Đơn hàng và dòng hàng', customers: 'Khách hàng', debts: 'Công nợ' };
+async function load() {
+  try { S = await api('/api/status'); } catch (e) { $('#run-state').textContent = e.message; return; }
+  const st = S.state;
+  $('#run-state').innerHTML = st.running ? `<span class="warn">Đang chạy: ${esc(st.step)}${st.table ? ' · ' + esc(st.table) : ''} · đã đọc ${n(st.rows)} dòng</span>` : st.lastError ? `<span class="bad">Lần trước: ${esc(st.lastError)}</span>` : `<span class="ok">Sẵn sàng</span>${st.lastOk ? ' · lấy số xong lúc ' + when(st.lastOk) : ''}`;
+  $('#b-sync').disabled = st.running || !S.hasWh; $('#b-push').disabled = st.running || !S.hasPush;
+  $('#where').innerHTML = `Lưu tại <b>${esc(S.db)}</b> (${(S.dbBytes / 1048576).toFixed(1)} MB). Thư mục ${esc(S.lock)}. Số CCCD không lưu.${S.hasWh ? '' : ' <span class="bad">Chưa có khóa Warehouse.</span>'}`;
+  $('#t-local').innerHTML = S.tables.map((t) => `<tr><td>${esc(t.label)}${t.full ? '' : ' <span class="pill">chưa chép xong</span>'}</td><td class="num">${n(t.rows)}</td><td>${when(t.lastRun)}</td><td class="num">${t.added || t.changed ? `+${n(t.added)}${t.changed ? ` · đổi ${n(t.changed)}` : ''}` : '—'}</td><td><button class="link" data-view="${esc(t.name)}" data-label="${esc(t.label)}">Xem</button></td></tr>`).join('');
+  document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = { t: b.dataset.view, label: b.dataset.label, q: '', p: 0 }; $('#rows-q').value = ''; loadRows(); }));
+  const push = new Map(S.pushes.map((p) => [p.kind, p]));
+  $('#push-opts').innerHTML = Object.keys(LABEL).map((k) => { const p = push.get(k); return `<label class="tick"><input type="checkbox" data-push="${k}"${S.cfg.push[k] ? ' checked' : ''}> <span><b>${LABEL[k]}</b><small>Gửi: ${esc(S.sends[k])}</small><small>${p ? `<span class="${p.ok ? 'ok' : 'bad'}">${when(p.at)} · ${esc(p.text)}</span>` : 'Chưa đẩy lần nào'}</small></span></label>`; }).join('');
+  document.querySelectorAll('[data-push]').forEach((c) => (c.onchange = async () => { try { await api('/api/config', { push: { [c.dataset.push]: c.checked } }); load(); } catch (e) { alert(e.message); } }));
+  $('#c-auto').checked = S.cfg.auto; $('#hours').textContent = 'Lịch lấy số: ' + S.hours + (S.hasPush ? '' : '. Chưa có khóa gửi AIGate nên chưa đẩy được.');
+  $('#log').innerHTML = S.log.map((l) => `<div><span class="muted">${when(l.at)}</span> ${esc(l.text)}</div>`).join('') || '<span class="muted">Chưa có gì.</span>';
+}
+$('#c-auto').onchange = async (e) => { try { await api('/api/config', { auto: e.target.checked }); load(); } catch (err) { alert(err.message); } };
+$('#b-sync').onclick = async () => { try { await api('/api/sync', {}); setTimeout(load, 800); } catch (e) { alert(e.message); } };
+$('#b-push').onclick = async () => { $('#push-res').textContent = 'Đang đẩy…'; try { const r = await api('/api/push', {}); $('#push-res').textContent = r.out.join(' · '); load(); } catch (e) { $('#push-res').textContent = e.message; } };
+$('#b-folder').onclick = () => api('/api/open-folder', {}).catch((e) => alert(e.message));
+async function loadRows() {
+  try {
+    const r = await api('/api/rows?' + new URLSearchParams({ t: view.t, q: view.q, p: view.p }));
+    $('#s-rows').hidden = false; $('#rows-title').textContent = view.label;
+    $('#rows-count').textContent = `${n(r.total)} dòng · trang ${r.page + 1}/${Math.max(1, Math.ceil(r.total / 50))}`;
+    $('#rows-prev').disabled = r.page <= 0; $('#rows-next').disabled = (r.page + 1) * 50 >= r.total;
+    $('#rows').innerHTML = `<tr>${r.cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>` + r.rows.map((x) => `<tr>${r.cols.map((c) => `<td title="${esc(x[c])}">${esc(x[c])}</td>`).join('')}</tr>`).join('');
+    $('#s-rows').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { alert(e.message); }
+}
+let qT; $('#rows-q').oninput = (e) => { clearTimeout(qT); qT = setTimeout(() => { view.q = e.target.value; view.p = 0; loadRows(); }, 300); };
+$('#rows-prev').onclick = () => { view.p--; loadRows(); }; $('#rows-next').onclick = () => { view.p++; loadRows(); }; $('#rows-close').onclick = () => { $('#s-rows').hidden = true; };
+async function loadServer() {
+  $('#srv').innerHTML = '<p class="muted">Đang hỏi máy chủ…</p>';
+  try {
+    const r = await api('/api/server');
+    $('#srv-note').textContent = `· AIGate ${r.version}, hỏi lúc ${when(Date.now())}`;
+    const months = r.months.filter((m) => m.wh || m.paste).reverse();
+    $('#srv').innerHTML = `<table><thead><tr><th>Tháng</th><th class="num">Đơn Warehouse gửi</th><th class="num">Tiền</th><th class="num">Đơn dán tay</th><th></th></tr></thead><tbody>${months.map((m) => `<tr><td>${m.ym.slice(5)}/${m.ym.slice(0, 4)}</td><td class="num">${n(m.wh)}</td><td class="num">${n(m.net)}</td><td class="num">${n(m.paste)}</td><td>${m.wh ? `<button class="danger" data-del="orders" data-m="${m.ym}">Xóa đơn Warehouse tháng này</button>` : ''}</td></tr>`).join('') || '<tr><td class="muted" colspan="5">Chưa có đơn nào.</td></tr>'}</tbody></table>
+      <div class="row"><span>Khách do Warehouse gửi: <b>${n(r.customers.wh)}</b>, khách có thông tin Warehouse: <b>${n(r.customers.withWh)}</b> / ${n(r.customers.all)}</span>${r.customers.withWh ? '<button class="danger" data-del="customers">Xóa khách Warehouse gửi</button>' : ''}</div>
+      <div class="row"><span>Công nợ: ${r.debts ? `<b>${n(r.debts.customers)}</b> khách, ${n(r.debts.rows)} chứng từ, gửi lúc ${when(r.debts.at)}` : 'chưa có'}</span>${r.debts ? '<button class="danger" data-del="debts">Xóa công nợ</button>' : ''}${months.some((m) => m.wh) ? '<button class="danger" data-del="orders">Xóa mọi đơn Warehouse gửi</button>' : ''}</div>
+      <p class="muted">Trạng thái đơn hủy đang chọn trên AIGate: ${r.cancel.length ? esc(r.cancel.join(', ')) : 'chưa chọn'}. Lần gửi gần nhất: ${r.last ? when(r.last.at) + ' (' + esc(r.last.part || '') + ')' : 'chưa có'}.</p>`;
+    document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+      const what = b.dataset.del, m = b.dataset.m;
+      const text = what === 'orders' ? (m ? `mọi đơn Warehouse gửi của tháng ${m.slice(5)}/${m.slice(0, 4)}` : 'MỌI đơn Warehouse gửi lên') : what === 'debts' ? 'bản công nợ trên AIGate (việc Thu nợ sẽ không còn)' : 'khách do Warehouse gửi và người giữ của các khách đó';
+      if (!confirm(`Xóa ${text} trên AIGate? Số dán tay không bị xóa. Không hoàn tác được.`)) return;
+      if (!m && prompt('Gõ XOA để xác nhận') !== 'XOA') return;
+      try { const r2 = await api('/api/server/delete', { what, months: m ? [m] : [] }); alert('Đã xóa: ' + JSON.stringify(r2)); loadServer(); load(); } catch (e) { alert(e.message); }
+    }));
+  } catch (e) { $('#srv').innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+}
+$('#b-srv').onclick = loadServer;
+load(); setInterval(load, 4000);

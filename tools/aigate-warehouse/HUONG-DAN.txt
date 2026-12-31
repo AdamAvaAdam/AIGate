@@ -1,23 +1,25 @@
-﻿HƯỚNG DẪN: AIGATE WAREHOUSE (LẤY SỐ WAREHOUSE TỰ ĐỘNG CHO AIGATE)
+﻿HƯỚNG DẪN: AIGATE WAREHOUSE 2.0
 
 Chương trình chạy trên máy anh, chỉ ĐỌC Warehouse, không sửa gì trên Warehouse.
-Cài xong, mỗi lần anh mở máy nó tự chạy, có biểu tượng chữ A cạnh đồng hồ.
-Mỗi giờ từ 8h đến 21h (khi máy mở và có VPN), nó lấy đơn hàng, khách, tên hàng, công nợ rồi gửi lên AIGate.
-Số điện thoại, địa chỉ, ghi chú đơn, mã số thuế, CCCD bị bỏ ngay trên máy, không gửi lên AIGate.
-Hai khóa được Windows mã hóa, chỉ tài khoản Windows của anh trên máy này đọc được.
+Cài xong, mỗi lần mở máy nó tự chạy, có biểu tượng chữ A cạnh đồng hồ (không thấy thì bấm mũi tên ^ cạnh đồng hồ).
 
-CÀI ĐẶT
-  1. Bấm đúp AIGate-Warehouse-Setup.exe. Nếu Windows báo "Windows protected your PC" thì bấm More info, rồi Run anyway
-     (bộ cài chưa có chữ ký số nên Windows hỏi lại).
-  2. Bấm Tiếp, Cài đặt, rồi Kết thúc. Cửa sổ dán khóa hiện ra.
-  3. Dán khóa gửi AIGate (tạo ở AIGate: Quản trị > Giao việc > Tạo khóa gửi cho máy anh) và khóa API Warehouse, bấm Lưu và bắt đầu.
+LƯU TRÊN MÁY
+  Mỗi giờ 8h–21h (khi máy mở và có VPN), chương trình chép đủ dữ liệu Warehouse về
+  C:\Users\Admin\Desktop\Công việc\Warehouse\warehouse.db (SQLite, một file; mở xem được bằng DB Browser for SQLite).
+  Gồm đơn hàng, dòng hàng, khách, hàng hóa, công nợ, hóa đơn, dòng hóa đơn, phiếu giao hàng.
+  Có số điện thoại, địa chỉ, mã số thuế khách; KHÔNG lưu số CCCD.
+  Thư mục bị khóa: chỉ tài khoản Windows của anh mở được. Lần đầu chép hết lịch sử, có thể mất 20–40 phút.
 
-BẤM CHUỘT PHẢI VÀO BIỂU TƯỢNG CHỮ A CẠNH ĐỒNG HỒ
-  Lấy số ngay           lấy và gửi ngay, không chờ đến giờ
-  Chạy thử              đọc Warehouse, KHÔNG gửi lên AIGate, ghi báo cáo ket-qua-warehouse-chay-thu.txt ra Desktop
-  Cài đặt khóa          dán lại khóa khi đổi khóa
-  Mở nhật ký            xem các lần lấy số
-  Thoát                 ngừng tự lấy số cho đến lần mở máy sau
+BẢNG ĐIỀU KHIỂN (bấm đúp chữ A)
+  Trên máy anh: số dòng từng bảng, lấy lần cuối, bấm Xem để xem và tìm từng dòng.
+  Đẩy lên AIGate: tick loại nào (đơn hàng, khách, công nợ) thì mới đẩy loại đó. Số điện thoại, địa chỉ không bao giờ đẩy lên.
+  Trên AIGate: xem máy chủ đang giữ gì; nút Xóa chỉ xóa phần Warehouse gửi lên (từng tháng đơn, khách, công nợ), không đụng số dán tay.
+  Bảng điều khiển chỉ mở được trên máy này.
+
+CÀI ĐẶT KHÓA (chuột phải chữ A > Cài đặt khóa)
+  Khóa API Warehouse: bắt buộc. Khóa gửi AIGate: tạo ở AIGate, Quản trị > Giao việc > Tạo khóa gửi cho máy anh.
+  Hai khóa được Windows mã hóa, chỉ tài khoản Windows của anh đọc được.
 
 GỠ CÀI ĐẶT
   Cài đặt Windows > Ứng dụng > AIGate Warehouse > Gỡ cài đặt. Khóa đã lưu bị xóa theo.
+  Thư mục dữ liệu Warehouse trên Desktop được giữ lại; anh tự xóa nếu không cần.

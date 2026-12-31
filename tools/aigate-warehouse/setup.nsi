@@ -4,7 +4,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APP "AIGate Warehouse"
-!define VER "1.0.1"
+!define VER "2.0.0"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AIGateWarehouse"
 Name "${APP}"
 OutFile "AIGate-Warehouse-Setup.exe"
@@ -21,9 +21,9 @@ VIAddVersionKey "LegalCopyright" "Việt Tuấn - Hương Anh"
 !define MUI_ICON "aigate.ico"
 !define MUI_UNICON "aigate.ico"
 !define MUI_WELCOMEPAGE_TITLE "Cài AIGate Warehouse"
-!define MUI_WELCOMEPAGE_TEXT "Chương trình chỉ đọc Warehouse, không sửa gì trên Warehouse.$\r$\n$\r$\nMỗi giờ từ 8h đến 21h (khi máy mở và có VPN), nó lấy đơn hàng, khách và công nợ, bỏ số điện thoại, địa chỉ, ghi chú, mã số thuế, CCCD ngay trên máy, rồi gửi lên AIGate.$\r$\n$\r$\nSau khi cài, chương trình tự chạy mỗi lần anh mở máy, có biểu tượng chữ A cạnh đồng hồ."
+!define MUI_WELCOMEPAGE_TEXT "Chương trình chỉ đọc Warehouse, không sửa gì trên Warehouse.$\r$\n$\r$\nMỗi giờ từ 8h đến 21h (khi máy mở và có VPN), nó chép đủ dữ liệu Warehouse về thư mục Desktop\Công việc\Warehouse trên máy anh (không lưu số CCCD). Anh chọn trên bảng điều khiển loại nào được đẩy lên AIGate; số điện thoại, địa chỉ không bao giờ được đẩy lên.$\r$\n$\r$\nSau khi cài, chương trình tự chạy mỗi lần anh mở máy. Bấm đúp chữ A cạnh đồng hồ để mở bảng điều khiển."
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Mở AIGate Warehouse ngay để dán khóa"
+!define MUI_FINISHPAGE_RUN_TEXT "Mở AIGate Warehouse ngay"
 !define MUI_FINISHPAGE_RUN_FUNCTION RunApp
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
@@ -41,8 +41,16 @@ Section "Cài đặt"
   ; bản cũ đang chạy thì dừng trước khi chép đè
   IfFileExists "$INSTDIR\dung.ps1" 0 +2
     nsExec::Exec '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$INSTDIR\dung.ps1"'
-  File "AIGateWarehouse.ps1"
+  Delete "$INSTDIR\AIGateWarehouse.ps1"
   File "AIGateTray.ps1"
+  SetOutPath "$INSTDIR\app"
+  File "app\main.mjs"
+  File "app\dashboard.html"
+  File "app\dashboard.js"
+  SetOutPath "$INSTDIR\node"
+  File "node\node.exe"
+  File "node\LICENSE"
+  SetOutPath "$INSTDIR"
   File "chay.vbs"
   File "dung.ps1"
   File "aigate.ico"
@@ -72,6 +80,8 @@ Section "Uninstall"
   Delete "$DESKTOP\AIGate Warehouse.lnk"
   Delete "$INSTDIR\AIGateWarehouse.ps1"
   Delete "$INSTDIR\AIGateTray.ps1"
+  RMDir /r "$INSTDIR\app"
+  RMDir /r "$INSTDIR\node"
   Delete "$INSTDIR\chay.vbs"
   Delete "$INSTDIR\dung.ps1"
   Delete "$INSTDIR\aigate.ico"
