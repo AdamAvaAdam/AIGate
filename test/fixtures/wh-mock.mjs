@@ -12,15 +12,15 @@ export function whData(today) {
   ];
   const customers = [
     { id: 11, CustomerCode: '0321.001', CustomerName: 'Điện Máy Hòa An HY', SalesStaffCode: 'LUONG', RegionCode: 'HY', TierCode: 'A', Status: 1, Phone: '0912345678', AddressFull: 'Văn Lâm, Hưng Yên', TaxCode: '0101', IdCardMember: '001234567890', UpdatedAt: utc(-100), updateLatestAt: utc(-100) },
-    { id: 12, CustomerCode: '0321.002', CustomerName: 'Điện Máy Minh Châu HN', SalesStaffCode: 'LUONG', Status: 1, Phone: '0987654321', updateLatestAt: utc(-90) },
+    { id: 12, CustomerCode: '0321.002', CustomerName: 'Điện Máy Minh Châu HN', SalesStaffCode: 'HUYEN1', Status: 1, Phone: '0987654321', updateLatestAt: utc(-90) },
   ];
   const orders = [], details = [];
   let n = 1000, d = 5000;
-  const add = (days, cust, items, st = 4, ins = null) => {
+  const add = (days, cust, items, st = 4, ins = null, staff = cust === '0321.002' ? 'HUYEN1' : 'LUONG') => {
     const id = n++;
     const total = items.reduce((a, x) => a + x[1] * x[2], 0);
     const at = ins || utc(-days, 13);
-    orders.push({ id, DocNoApp: 'APP' + id, AppOrderId: String(800000 + id), OrderRefNo: `SO12/26-${id}`, DocDate: utc(-days), CustomerCode: cust, SalesStaffCode: 'LUONG', DeliveryAddress: 'số 1 đường A', ReceiverPhone: '0900000000', Note: 'CCCD 001234567890', TotalGoodsAmount: total, TotalDiscount: 0, TotalAmount: total, temp: JSON.stringify({ DocStatus: st, OrderStatus: 2, ReceiverPhone: '0900000000' }), insertLatestAt: at, updateLatestAt: at, CreatedAt: at });
+    orders.push({ id, DocNoApp: 'APP' + id, AppOrderId: String(800000 + id), OrderRefNo: `SO12/26-${id}`, DocDate: utc(-days), CustomerCode: cust, SalesStaffCode: staff, DeliveryAddress: 'số 1 đường A', ReceiverPhone: '0900000000', Note: 'CCCD 001234567890', TotalGoodsAmount: total, TotalDiscount: 0, TotalAmount: total, temp: JSON.stringify({ DocStatus: st, OrderStatus: 2, ReceiverPhone: '0900000000' }), insertLatestAt: at, updateLatestAt: at, CreatedAt: at });
     items.forEach(([sku, qty, price], i) => details.push({ id: d++, AppOrderId: String(800000 + id), LineOrder: i + 1, ProductCode: sku, WarehouseCode: 'PL', Quantity: qty, UnitPrice: price, IsGift: false, GiftProductCode: i === 0 && sku === 'TSRAS10' ? 'TSQUAT' : null, GiftQuantity: i === 0 && sku === 'TSRAS10' ? 1 : null, insertLatestAt: at, updateLatestAt: at }));
   };
   for (const k of [70, 60, 50, 40, 30, 20, 10]) add(k, '0321.001', [['TSRAS10', 2, 9000000]]);

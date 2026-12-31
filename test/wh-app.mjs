@@ -78,6 +78,20 @@ try {
   assert.ok(!pr.out.some((t) => /Công nợ/.test(t)), pr.out.join(' | '));
   sv = (await local('/api/server')).j;
   assert.equal(sv.debts, null); assert.ok(sv.months.find((m) => m.ym === mon[0])?.wh > 0, 'đơn tháng đã xóa được gửi lại');
+  // chọn nhân viên: chỉ đẩy của LUONG; trên máy vẫn đủ; AIGate bỏ đơn của HUYEN1 (đổi người nên cho phép bỏ)
+  s = (await local('/api/status')).j;
+  assert.deepEqual(s.staff.map((x) => x.code).sort(), ['HUYEN1', 'LUONG']);
+  await local('/api/config', { staff: ['LUONG'], push: { debts: true } });
+  const pr2 = (await local('/api/push', {})).j;
+  assert.ok(!pr2.out.some((t) => /GIỮ/.test(t)), pr2.out.join(' | '));
+  sv = (await local('/api/server')).j;
+  st = (await call('/api/admin/sales')).j;
+  assert.equal(st.customers.find((c) => c.code === '0321.002').orders, 0, 'đơn của nhân viên bị bỏ tick mất trên AIGate');
+  assert.equal(st.customers.find((c) => c.code === '0321.001').orders, 7);
+  assert.equal(sv.debts.customers, 1, 'công nợ chỉ còn khách của người được chọn');
+  const db2 = new DatabaseSync(path.join(dataDir, 'warehouse.db'), { readOnly: true });
+  assert.equal(db2.prepare("SELECT count(*) n FROM wh_sales_orders WHERE SalesStaffCode = 'HUYEN1'").get().n, 5, 'trên máy vẫn đủ');
+  db2.close();
   assert.ok(!fs.readFileSync(path.join(home, 'nhat-ky.txt'), 'utf8').includes('khoa-warehouse-thu'), 'nhật ký không ghi khóa');
-  console.log('✓ chương trình trên máy anh: chép đủ Warehouse vào SQLite (có số điện thoại, không CCCD), bảng điều khiển chỉ mở trên máy với mã phiên, chọn loại đẩy, xem máy chủ đang có gì, xóa từng tháng đơn hoặc công nợ');
+  console.log('✓ chương trình trên máy anh: chép đủ Warehouse vào SQLite (có số điện thoại, không CCCD), bảng điều khiển chỉ mở trên máy với mã phiên, chọn loại đẩy, xem máy chủ đang có gì, xóa từng tháng đơn hoặc công nợ, chỉ đẩy của nhân viên được chọn');
 } finally { app.kill(); srv.kill(); mock.srv.close(); }

@@ -26,12 +26,36 @@ async function load() {
   const push = new Map(S.pushes.map((p) => [p.kind, p]));
   $('#push-opts').innerHTML = Object.keys(LABEL).map((k) => { const p = push.get(k); return `<label class="tick"><input type="checkbox" data-push="${k}"${S.cfg.push[k] ? ' checked' : ''}> <span><b>${LABEL[k]}</b><small>Gửi: ${esc(S.sends[k])}</small><small>${p ? `<span class="${p.ok ? 'ok' : 'bad'}">${when(p.at)} · ${esc(p.text)}</span>` : 'Chưa đẩy lần nào'}</small></span></label>`; }).join('');
   document.querySelectorAll('[data-push]').forEach((c) => (c.onchange = async () => { try { await api('/api/config', { push: { [c.dataset.push]: c.checked } }); load(); } catch (e) { alert(e.message); } }));
+  renderStaff();
+  $('#b-force').hidden = !S.pushes.some((p) => !p.ok && /GIỮ/.test(p.text || ''));
   $('#c-auto').checked = S.cfg.auto; $('#hours').textContent = 'Lịch lấy số: ' + S.hours + (S.hasPush ? '' : '. Chưa có khóa gửi AIGate nên chưa đẩy được.');
   $('#log').innerHTML = S.log.map((l) => `<div><span class="muted">${when(l.at)}</span> ${esc(l.text)}</div>`).join('') || '<span class="muted">Chưa có gì.</span>';
 }
+// chọn nhân viên: tick rồi bấm Lưu (đổi người thì lần đẩy sau gửi lại 6 tháng của người được chọn)
+let staffDirty = false;
+function renderStaff() {
+  if (staffDirty) return;
+  const all = S.cfg.staff === null || S.cfg.staff === undefined;
+  const pick = new Set(S.cfg.staff || []);
+  $('#staff').innerHTML = `<label class="tick"><input type="checkbox" id="st-all"${all ? ' checked' : ''}> <span><b>Mọi nhân viên</b><small>Bỏ tick ô này để chọn từng người</small></span></label>
+    <div id="st-list"${all ? ' hidden' : ''}>${S.staff.map((x) => `<label class="tick"><input type="checkbox" data-st="${esc(x.code)}"${all || pick.has(x.code) ? ' checked' : ''}> <span><b>${esc(x.code)}</b><small>${n(x.customers)} khách phụ trách · ${n(x.orders)} đơn 6 tháng</small></span></label>`).join('') || '<p class="muted">Chép số về máy trước, danh sách nhân viên sẽ hiện ở đây.</p>'}</div>
+    <div class="row"><button id="st-save" hidden>Lưu chọn nhân viên</button><span class="muted" id="st-note">${all ? 'Đang đẩy dữ liệu của mọi nhân viên.' : `Đang đẩy dữ liệu của ${pick.size} người: ${esc([...pick].join(', ') || 'không ai')}.`}</span></div>`;
+  const dirty = () => { staffDirty = true; $('#st-save').hidden = false; $('#st-list').hidden = $('#st-all').checked; };
+  $('#st-all').onchange = dirty;
+  document.querySelectorAll('[data-st]').forEach((c) => (c.onchange = dirty));
+  $('#st-save').onclick = async () => {
+    const all2 = $('#st-all').checked;
+    const list = [...document.querySelectorAll('[data-st]:checked')].map((c) => c.dataset.st);
+    if (!all2 && !list.length && !confirm('Không chọn ai thì không đẩy đơn, khách, công nợ nào lên. Lưu?')) return;
+    if (!confirm('Lần đẩy sau sẽ gửi lại 6 tháng chỉ của người được chọn; đơn và công nợ của người bị bỏ tick sẽ mất trên AIGate. Lưu?')) return;
+    try { await api('/api/config', { staff: all2 ? null : list }); staffDirty = false; load(); } catch (e) { alert(e.message); }
+  };
+}
 $('#c-auto').onchange = async (e) => { try { await api('/api/config', { auto: e.target.checked }); load(); } catch (err) { alert(err.message); } };
 $('#b-sync').onclick = async () => { try { await api('/api/sync', {}); setTimeout(load, 800); } catch (e) { alert(e.message); } };
-$('#b-push').onclick = async () => { $('#push-res').textContent = 'Đang đẩy…'; try { const r = await api('/api/push', {}); $('#push-res').textContent = r.out.join(' · '); load(); } catch (e) { $('#push-res').textContent = e.message; } };
+async function doPush(force) { $('#push-res').textContent = 'Đang đẩy…'; try { const r = await api('/api/push', force ? { force: true } : {}); $('#push-res').textContent = r.out.join(' · '); load(); } catch (e) { $('#push-res').textContent = e.message; } }
+$('#b-push').onclick = () => doPush(false);
+$('#b-force').onclick = () => { if (confirm('Cho AIGate bỏ các đơn và công nợ không còn trong lần đẩy này? Chỉ làm khi anh chắc Warehouse đã chạy bình thường (không đang bảo trì) hoặc anh vừa đổi nhân viên.')) doPush(true); };
 $('#b-folder').onclick = () => api('/api/open-folder', {}).catch((e) => alert(e.message));
 async function loadRows() {
   try {

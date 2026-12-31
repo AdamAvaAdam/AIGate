@@ -12,7 +12,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
 const HOME = process.env.AIGW_HOME || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local'), 'AIGateWarehouse');
@@ -66,7 +66,7 @@ const aigateUrl = () => { const f = path.join(HOME, 'aigate.txt'); return fs.exi
 
 // ---------- cấu hình anh chọn trên bảng điều khiển ----------
 const CFG = path.join(HOME, 'cau-hinh.json');
-const cfgDefault = { push: { orders: true, customers: true, debts: true }, auto: true };
+const cfgDefault = { push: { orders: true, customers: true, debts: true }, auto: true, staff: null }; // staff: null = mọi nhân viên, mảng = chỉ những mã này
 const loadCfg = () => { try { return { ...cfgDefault, ...JSON.parse(fs.readFileSync(CFG, 'utf8')), push: { ...cfgDefault.push, ...(JSON.parse(fs.readFileSync(CFG, 'utf8')).push || {}) } }; } catch { return structuredClone(cfgDefault); } };
 const saveCfg = (c) => fs.writeFileSync(CFG, JSON.stringify(c, null, 1));
 
@@ -211,7 +211,33 @@ function statusOf(row) {
   for (const n of ['DocStatus', 'OrderStatus', 'Status']) { const v = t?.[n] ?? row[n]; if (v !== undefined && v !== null && String(v) !== '') return String(v); }
   return '';
 }
-export function buildOrders({ from, to, extraSince = 0 }) {
+// ---------- chọn nhân viên để đẩy (anh chốt 31/12): trên máy vẫn đủ, chỉ phần đẩy lọc theo người được tick ----------
+const up = (x) => String(x ?? '').trim().toUpperCase();
+export function staffList() {
+  const m = new Map();
+  const get = (c) => { const k = up(c) || '(không mã)'; if (!m.has(k)) m.set(k, { code: k, customers: 0, orders: 0 }); return m.get(k); };
+  if (count('wh_customers') && has('wh_customers', 'SalesStaffCode')) for (const r of db.prepare('SELECT SalesStaffCode s, count(*) n FROM wh_customers GROUP BY s').all()) get(r.s).customers += r.n;
+  if (count('wh_sales_orders') && has('wh_sales_orders', 'SalesStaffCode')) {
+    const since = new Date(Date.parse(addDay(vnToday(), -HIST_DAYS) + 'T00:00:00Z') - 7 * 3600000).toISOString();
+    for (const r of db.prepare('SELECT SalesStaffCode s, count(*) n FROM wh_sales_orders WHERE DocDate >= ? GROUP BY s').all(since)) get(r.s).orders += r.n;
+  }
+  return [...m.values()].sort((a, b) => b.orders - a.orders || b.customers - a.customers || a.code.localeCompare(b.code));
+}
+// null = mọi người; Set = chỉ những mã này
+const chosen = (cfg = loadCfg()) => (Array.isArray(cfg.staff) ? new Set(cfg.staff.map(up)) : null);
+// Khách thuộc người được chọn: người đó phụ trách trên Warehouse, hoặc 6 tháng nay có đơn do người đó lên
+export function allowedCustomers(sel = chosen()) {
+  if (!sel) return null;
+  const out = new Set();
+  if (count('wh_customers')) for (const r of db.prepare(`SELECT ${sel2('wh_customers', ['CustomerCode', 'SalesStaffCode'])} FROM wh_customers`).all()) if (sel.has(up(r.SalesStaffCode) || '(KHÔNG MÃ)')) out.add(r.CustomerCode);
+  if (count('wh_sales_orders')) {
+    const since = new Date(Date.parse(addDay(vnToday(), -HIST_DAYS) + 'T00:00:00Z') - 7 * 3600000).toISOString();
+    for (const r of db.prepare(`SELECT ${sel2('wh_sales_orders', ['CustomerCode', 'SalesStaffCode'])} FROM wh_sales_orders WHERE DocDate >= ?`).all(since)) if (sel.has(up(r.SalesStaffCode) || '(KHÔNG MÃ)')) out.add(r.CustomerCode);
+  }
+  return out;
+}
+const sel2 = (t, wanted) => wanted.map((c) => (has(t, c) ? q(c) : `NULL AS ${q(c)}`)).join(', ');
+export function buildOrders({ from, to, extraSince = 0, staff = chosen() }) {
   const T = 'wh_sales_orders', D = 'wh_sales_order_details', P = 'wh_products';
   if (!count(T)) return { months: [], extras: [], counts: {} };
   const names = new Map();
@@ -221,6 +247,8 @@ export function buildOrders({ from, to, extraSince = 0 }) {
   const inWin = db.prepare(`SELECT ${oc} FROM ${T} WHERE DocDate >= ? ORDER BY DocDate`).all(fromIso).filter((o) => { const d = vnDay(o.DocDate); return d >= from && d <= to; });
   const histIso = new Date(Date.parse(addDay(to, -HIST_DAYS) + 'T00:00:00Z') - 7 * 3600000).toISOString();
   const extras = extraSince ? db.prepare(`SELECT ${oc} FROM ${T} WHERE _at > ? AND DocDate < ? AND DocDate >= ?`).all(extraSince, fromIso, histIso) : [];
+  const okStaff = (o) => !staff || staff.has(up(o.SalesStaffCode) || '(KHÔNG MÃ)');
+  for (const arr of [inWin, extras]) for (let i = arr.length - 1; i >= 0; i--) if (!okStaff(arr[i])) arr.splice(i, 1);
   const all = [...inWin, ...extras];
   const lineMap = new Map();
   if (count(D) && all.length) {
@@ -243,15 +271,16 @@ export function buildOrders({ from, to, extraSince = 0 }) {
     const end = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).toISOString().slice(0, 10);
     months.push({ ym: m, from: m + '-01' < from ? from : m + '-01', to: end > to ? to : end, orders: byMonth.get(m) || [] });
   }
-  return { months, extras: extras.map(obj), counts };
+  const latest = vnDay(db.prepare(`SELECT max(DocDate) d FROM ${T}`).get()?.d || '');
+  return { months, extras: extras.map(obj), counts, latest };
 }
-export function buildCustomers(since = 0) {
+export function buildCustomers(since = 0, allow = allowedCustomers()) {
   const T = 'wh_customers'; if (!count(T)) return [];
   return db.prepare(`SELECT ${sel(T, ['CustomerCode', 'CustomerName', 'SalesStaffCode', 'RegionCode', 'TierCode', 'Status'])} FROM ${T} WHERE _at > ?`).all(since)
-    .filter((c) => c.CustomerCode).map((c) => ({ code: c.CustomerCode, name: c.CustomerName || '', staff: c.SalesStaffCode || '', region: c.RegionCode || '', tier: c.TierCode || '', status: c.Status }));
+    .filter((c) => c.CustomerCode && (!allow || allow.has(c.CustomerCode))).map((c) => ({ code: c.CustomerCode, name: c.CustomerName || '', staff: c.SalesStaffCode || '', region: c.RegionCode || '', tier: c.TierCode || '', status: c.Status }));
 }
 // Công nợ: lượt Bravo đầy đủ gần nhất (lượt có số dòng ít nhất bằng nửa lượt lớn nhất trong 30 ngày) và các lượt nhỏ sau đó; chứng từ lấy bản ở lượt mới nhất
-export function buildDebts() {
+export function buildDebts(allow = allowedCustomers()) {
   const T = 'wh_customer_debt_reports'; if (!count(T)) return null;
   const bt = has(T, 'batchTime') ? 'batchTime' : `substr(CreatedAt, 1, 13)`;
   const batches = db.prepare(`SELECT ${bt} b, count(*) n FROM ${T} WHERE ${bt} IS NOT NULL GROUP BY b ORDER BY b DESC LIMIT 200`).all();
@@ -262,7 +291,7 @@ export function buildDebts() {
   const full = recentB.find((b) => b.n >= max * 0.5) || recentB[0];
   const rows = db.prepare(`SELECT CustomerCode, DocNo, DocDate, DueDate, CloseBal, ${bt} b FROM ${T} WHERE ${bt} >= ? ORDER BY b DESC`).all(full.b);
   const seen = new Set(); const list = [];
-  for (const r of rows) { const k = r.CustomerCode + '|' + r.DocNo; if (seen.has(k)) continue; seen.add(k); if (+r.CloseBal) list.push({ code: r.CustomerCode, no: r.DocNo, date: r.DocDate, due: r.DueDate, bal: +r.CloseBal }); }
+  for (const r of rows) { const k = r.CustomerCode + '|' + r.DocNo; if (seen.has(k)) continue; seen.add(k); if (allow && !allow.has(r.CustomerCode)) continue; if (+r.CloseBal) list.push({ code: r.CustomerCode, no: r.DocNo, date: r.DocDate, due: r.DueDate, bal: +r.CloseBal }); }
   return { batch: batches[0].b, full: full.b, list, batches: recentB.slice(0, 8) };
 }
 
@@ -282,7 +311,8 @@ async function post(pathname, body) {
 }
 const pushRow = (k) => db.prepare('SELECT * FROM _push WHERE kind = ?').get(k) || { kind: k, at: 0, upto: 0, first: 0 };
 const setPush = (k, ok, text, upto, first) => db.prepare('INSERT INTO _push(kind, at, ok, text, upto, first) VALUES (?,?,?,?,?,?) ON CONFLICT(kind) DO UPDATE SET at=excluded.at, ok=excluded.ok, text=excluded.text, upto=CASE WHEN excluded.ok THEN excluded.upto ELSE _push.upto END, first=CASE WHEN excluded.ok THEN excluded.first ELSE _push.first END').run(k, Date.now(), ok ? 1 : 0, text, upto, first);
-async function pushAll(cfg) {
+async function pushAll(cfg, { force = false } = {}) {
+  force = force || !!cfg.forceDrop; // vừa đổi nhân viên: cho AIGate bỏ đơn, công nợ của người bị bỏ tick
   const out = [];
   const startAt = Date.now();
   if (cfg.push.customers) {
@@ -298,23 +328,33 @@ async function pushAll(cfg) {
     try {
       const today = vnToday();
       const b = buildOrders({ from: addDay(today, p.first ? -WINDOW_DAYS : -HIST_DAYS), to: today, extraSince: p.first ? p.upto : 0 });
-      let n = 0, dropped = 0, first = true;
+      let n = 0, dropped = 0, first = true; const guards = [];
       for (const m of b.months) {
-        const r = await post('/api/wh/push', { part: 'don ' + m.ym, window: { from: m.from, to: m.to, complete: true }, orders: m.orders, ...(first ? { statusCounts: b.counts } : {}) });
+        const r = await post('/api/wh/push', { part: 'don ' + m.ym, window: { from: m.from, to: m.to, complete: true, ...(b.latest ? { latest: b.latest } : {}) }, orders: m.orders, ...(first ? { statusCounts: b.counts } : {}), ...(force ? { force: true } : {}) });
         first = false; n += r.orders?.orders || 0; dropped += r.orders?.dropped || 0;
+        if (r.orders?.guard) guards.push(`${m.ym}: ${r.orders.guard.would}/${r.orders.guard.saved}`);
       }
       if (b.extras.length) { const r = await post('/api/wh/push', { part: 'don sua', orders: b.extras }); n += r.orders?.orders || 0; }
-      const t = `Đơn hàng: AIGate nhận ${n} đơn, bỏ ${dropped} đơn đã hủy hoặc không còn`; setPush('orders', true, t, startAt, 1); out.push(t);
+      if (guards.length) {
+        // AIGate giữ số cũ: có thể Warehouse vừa bảo trì trả thiếu số; anh xem lại rồi bấm Đẩy lại, cho phép bỏ nếu đúng
+        const t = `Đơn hàng: AIGate nhận ${n} đơn nhưng GIỮ số cũ, không bỏ đơn nào, vì lần này sẽ làm mất nhiều đơn (${guards.join('; ')}). Nếu đúng là đơn đã hủy hoặc anh vừa đổi nhân viên, bấm Đẩy lại, cho phép bỏ.`;
+        setPush('orders', false, t, 0, 0); out.push(t);
+      } else { const t = `Đơn hàng: AIGate nhận ${n} đơn, bỏ ${dropped} đơn đã hủy hoặc không còn`; setPush('orders', true, t, startAt, 1); out.push(t); }
     } catch (e) { setPush('orders', false, e.message, 0, 0); out.push('Đơn hàng: ' + e.message); }
   }
   if (cfg.push.debts) {
     try {
       const d = buildDebts();
       if (!d) { out.push('Công nợ: chưa có trên máy'); }
-      else { const r = await post('/api/wh/push', { part: 'congno', debts: { batch: d.batch, full: d.full, list: d.list } }); const t = `Công nợ: AIGate nhận ${r.debts?.customers || 0} khách`; setPush('debts', true, t, startAt, 1); out.push(t); }
+      else {
+        const r = await post('/api/wh/push', { part: 'congno', debts: { batch: d.batch, full: d.full, list: d.list }, ...(force ? { force: true } : {}) });
+        if (r.debts?.guard) { const t = `Công nợ: AIGate GIỮ bản cũ (${r.debts.guard.prev} khách nợ) vì bản mới chỉ có ${r.debts.guard.next} khách. Nếu đúng, bấm Đẩy lại, cho phép bỏ.`; setPush('debts', false, t, 0, 0); out.push(t); }
+        else { const t = `Công nợ: AIGate nhận ${r.debts?.customers || 0} khách`; setPush('debts', true, t, startAt, 1); out.push(t); }
+      }
     } catch (e) { setPush('debts', false, e.message, 0, 0); out.push('Công nợ: ' + e.message); }
   }
   for (const t of out) { say('  ' + t); logDb('day', t); }
+  if (cfg.forceDrop && !out.some((t) => /GIỮ|Không gửi|từ chối|Chưa có/.test(t))) { const c = loadCfg(); delete c.forceDrop; saveCfg(c); }
   return out;
 }
 
@@ -354,6 +394,7 @@ function status() {
     state: { ...state }, cfg, hours: `${FROM_HOUR}h–${TO_HOUR}h, ${EVERY_MIN} phút một lần`,
     tables: TABLES.map((t) => { const s = sync.get(t.name) || {}; return { name: t.name, label: t.label, rows: count(t.name), lastRun: s.lastRun || 0, added: s.added || 0, changed: s.changed || 0, full: !!s.full }; }),
     pushes: db.prepare('SELECT kind, at, ok, text FROM _push').all(),
+    staff: staffList(),
     sends: { orders: 'mã đơn, ngày, mã khách, mã nhân viên, tiền, trạng thái, mã và tên hàng, số lượng, đơn giá', customers: 'mã khách, tên, mã nhân viên phụ trách, vùng, hạng, còn dùng', debts: 'mã khách, số chứng từ, ngày, hạn, số còn nợ' },
     log: db.prepare('SELECT at, kind, text FROM _log ORDER BY n DESC LIMIT 60').all(),
   };
@@ -388,11 +429,26 @@ export function serve() {
       if (req.method === 'GET' && u.pathname === '/api/status') return send(res, 200, status());
       if (req.method === 'GET' && u.pathname === '/api/rows') return send(res, 200, rows(u.searchParams.get('t'), String(u.searchParams.get('q') || '').slice(0, 80), +u.searchParams.get('p') || 0));
       if (req.method === 'POST' && u.pathname === '/api/sync') { const b = await readBody(req); runOnce({ push: b.push !== false }); return send(res, 202, { ok: true }); }
-      if (req.method === 'POST' && u.pathname === '/api/push') { if (state.running) return send(res, 409, { error: 'Đang lấy số, chờ xong' }); state.running = true; state.step = 'Đẩy lên AIGate'; try { return send(res, 200, { ok: true, out: await pushAll(loadCfg()) }); } finally { state.running = false; state.step = ''; } }
+      if (req.method === 'POST' && u.pathname === '/api/push') {
+        if (state.running) return send(res, 409, { error: 'Đang lấy số, chờ xong' });
+        const b = await readBody(req);
+        state.running = true; state.step = 'Đẩy lên AIGate';
+        if (b.force) logDb('day', 'Anh bấm Đẩy lại, cho phép bỏ đơn và công nợ không còn');
+        try { return send(res, 200, { ok: true, out: await pushAll(loadCfg(), { force: b.force === true }) }); } finally { state.running = false; state.step = ''; }
+      }
       if (req.method === 'POST' && u.pathname === '/api/config') {
         const b = await readBody(req); const c = loadCfg();
         if (b.push) for (const k of ['orders', 'customers', 'debts']) if (typeof b.push[k] === 'boolean') c.push[k] = b.push[k];
         if (typeof b.auto === 'boolean') c.auto = b.auto;
+        if (b.staff === null || Array.isArray(b.staff)) {
+          const next = b.staff === null ? null : [...new Set(b.staff.map(up).filter(Boolean))].slice(0, 300).sort();
+          if (JSON.stringify(next) !== JSON.stringify(c.staff ?? null)) {
+            c.staff = next;
+            // đổi người: lần đẩy sau gửi lại 6 tháng chỉ của người được chọn, đơn và công nợ người bị bỏ tự mất trên AIGate
+            db.prepare('DELETE FROM _push').run(); c.forceDrop = true;
+            logDb('cai', next ? `Chỉ đẩy dữ liệu của: ${next.join(', ') || '(không ai)'}` : 'Đẩy dữ liệu của mọi nhân viên');
+          }
+        }
         saveCfg(c); logDb('cai', `Chọn đẩy: ${Object.entries(c.push).filter(([, v]) => v).map(([k]) => k).join(', ') || 'không đẩy gì'}; tự đẩy mỗi giờ ${c.auto ? 'bật' : 'tắt'}`);
         return send(res, 200, c);
       }

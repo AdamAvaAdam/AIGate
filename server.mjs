@@ -1072,11 +1072,17 @@ function whIngest(b, ip = '') {
     const cat = sales.catalog().list;
     const parsed = whParse(b, { cancel: wc0.cancel || [], custName: (code) => cat[code]?.name || '' });
     const win = b.window && DAY_RE.test(b.window.from || '') && DAY_RE.test(b.window.to || '') && b.window.from <= b.window.to && b.window.complete === true ? b.window : null;
-    const r = sales.ingestWh(parsed, { from: win?.from || '', to: win?.to || '', keep: parsed.noLines });
+    const r = sales.ingestWh(parsed, { from: win?.from || '', to: win?.to || '', keep: parsed.noLines, force: b.force === true, latest: win && DAY_RE.test(b.window.latest || '') ? b.window.latest : '' });
+    if (r.guard) logErr('wh', `giữ số cũ: lần gửi ${b.part || ''} sẽ bỏ ${r.guard.would}/${r.guard.saved} đơn, chưa bỏ đơn nào`);
     out.orders = { ...r, cancelled: parsed.cancelled.length, skipped: parsed.skipped, noLines: parsed.noLines.length, counts: parsed.counts };
   }
   const debts = whDebts(b);
-  if (debts) { sales.saveDebts(debts); out.debts = { rows: debts.rows, customers: Object.keys(debts.by).length }; }
+  if (debts) {
+    // Chốt an toàn: bản công nợ mới ít hơn một nửa số khách nợ của bản cũ (bản cũ từ 20 khách) thì giữ bản cũ, trừ khi máy anh gửi kèm force
+    const prev = sales.debts(); const prevN = prev?.by ? Object.keys(prev.by).length : 0, nextN = Object.keys(debts.by).length;
+    if (b.force !== true && prevN >= 20 && nextN < prevN * 0.5) { out.debts = { rows: debts.rows, customers: nextN, guard: { prev: prevN, next: nextN } }; logErr('wh', `giữ công nợ cũ: bản mới ${nextN} khách, bản cũ ${prevN}`); }
+    else { sales.saveDebts(debts); out.debts = { rows: debts.rows, customers: nextN }; }
+  }
   // Nhật ký các lần gửi và số đơn theo trạng thái (để anh chọn số nào là đơn hủy)
   const c = sales.config(); const wc = c.wh || {};
   const counts = { ...(wc.counts || {}) };

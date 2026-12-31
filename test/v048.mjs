@@ -120,8 +120,28 @@ try {
   await as('luong', 'luong1234');
   c = (await call('/api/calls')).j;
   assert.equal(c.items.find((x) => x.id === '0321.003').auto, 'Đã trả nợ');
+  // chốt an toàn: Warehouse bảo trì trả thiếu số → không bỏ đơn; anh cho phép (force) thì mới bỏ
+  await as('dung', 'matkhau123');
+  const many = []; for (let i = 0; i < 30; i++) many.push(ord(40 + (i % 5), '0321.009', [['Quạt Toshiba F-LSA10', 1, 1500000]]));
+  r = await push(k.token, { part: 'don', window: { from: iso(-50), to: iso(-35), complete: true }, orders: many });
+  assert.equal(r.j.orders.orders, 30);
+  r = await push(k.token, { part: 'don', window: { from: iso(-50), to: iso(-35), complete: true }, orders: many.slice(0, 2) });
+  assert.ok(r.j.orders.guard?.would > 20, 'lần gửi thiếu số: giữ số cũ'); assert.equal(r.j.orders.dropped, 0);
+  const would = r.j.orders.guard.would;
+  st = (await call('/api/admin/sales')).j;
+  assert.equal(st.customers.find((c) => c.code === '0321.009').orders, 30);
+  r = await push(k.token, { part: 'don', window: { from: iso(-50), to: iso(-35), complete: true }, orders: many.slice(0, 2), force: true });
+  assert.equal(r.j.orders.dropped, would); assert.equal(r.j.orders.guard, undefined);
+  // công nợ: bản mới ít hơn nửa số khách nợ của bản cũ thì giữ bản cũ
+  const big = []; for (let i = 0; i < 40; i++) big.push({ code: `09${String(i).padStart(2, '0')}.000`, no: 'K' + i, date: utc(-30), due: utc(-5), bal: 1000000 });
+  await push(k.token, { part: 'congno', debts: { batch: 'b4', list: big } });
+  r = await push(k.token, { part: 'congno', debts: { batch: 'b5', list: big.slice(0, 5) } });
+  assert.deepEqual(r.j.debts.guard, { prev: 40, next: 5 });
+  assert.equal((await call('/api/admin/sales')).j.wh.debts.debtors, 40);
+  r = await push(k.token, { part: 'congno', debts: { batch: 'b5', list: big.slice(0, 5) }, force: true });
+  assert.equal(r.j.debts.guard, undefined); assert.equal((await call('/api/admin/sales')).j.wh.debts.debtors, 5);
   // sai khóa nhiều lần thì khóa tạm
   for (let i = 0; i < 5; i++) await push('y'.repeat(40), {});
   assert.equal((await push(k.token, {})).status, 429);
-  console.log('✓ máy anh gửi khách, đơn theo khung ngày, công nợ bằng khóa đẩy; anh chọn trạng thái đơn hủy; Thu nợ xếp trước và gộp với gọi hàng; hẹn trả ghi ngày; trả hết thì tự gạch');
+  console.log('✓ máy anh gửi khách, đơn theo khung ngày, công nợ bằng khóa đẩy; anh chọn trạng thái đơn hủy; Thu nợ xếp trước và gộp với gọi hàng; hẹn trả ghi ngày; trả hết thì tự gạch; lần gửi thiếu số (Warehouse bảo trì) thì giữ số cũ');
 } finally { srv.kill(); }
