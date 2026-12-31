@@ -83,9 +83,12 @@ function Show-Settings {
 # ---------- chương trình nền ----------
 $script:proc = $null
 $script:quitting = $false
+$script:fails = 0
 function Start-App {
   if ($script:proc -and -not $script:proc.HasExited) { return }
-  $script:proc = Start-Process -FilePath $Node -ArgumentList @('--no-warnings', ('"' + $Main + '"'), 'serve') -WindowStyle Hidden -PassThru
+  # ghi lỗi của chương trình nền ra file để biết vì sao nó dừng (biểu tượng này chạy ẩn nên chương trình nền cũng ẩn)
+  $script:proc = Start-Process -FilePath $Node -ArgumentList @('--no-warnings', ('"' + $Main + '"'), 'serve') -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $DataDir 'chuong-trinh-nen.txt') -RedirectStandardError (Join-Path $DataDir 'chuong-trinh-nen-loi.txt')
+  $script:startedAt = Get-Date
 }
 function Call-App([string]$p, $body) {
   $h = @{ 'x-phien' = (Token) }
@@ -126,7 +129,17 @@ $miQuit.Add_Click({
 # chương trình nền tắt bất ngờ thì mở lại
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 30000
-$timer.Add_Tick({ try { if (-not $script:quitting -and $script:proc -and $script:proc.HasExited) { Start-App } } catch {} })
+$timer.Add_Tick({
+  try {
+    if (-not $script:quitting -and $script:proc -and $script:proc.HasExited) {
+      $script:fails++
+      $ef = Join-Path $DataDir 'chuong-trinh-nen-loi.txt'; $err = ''
+      if (Test-Path $ef) { $err = ((Get-Content -LiteralPath $ef -Encoding UTF8 | Where-Object { $_ -match '\S' } | Select-Object -Last 2) -join ' ') }
+      if ($script:fails -le 3) { Start-App }
+      if ($script:fails -eq 3) { $tray.ShowBalloonTip(10000, 'AIGate Warehouse', ('Chương trình nền dừng liên tục: ' + $err).Substring(0, [math]::Min(250, ('Chương trình nền dừng liên tục: ' + $err).Length)), 'Error') }
+    } elseif ($script:proc -and -not $script:proc.HasExited -and ((Get-Date) - $script:startedAt).TotalMinutes -gt 5) { $script:fails = 0 }
+  } catch {}
+})
 $timer.Start()
 
 if (-not (Test-Path $Node) -or -not (Test-Path $Main)) { throw "Thiếu tệp chương trình trong $AppDir, anh cài lại bộ cài." }
