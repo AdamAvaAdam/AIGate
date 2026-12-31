@@ -40,7 +40,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.47.1';
+const VERSION = '0.47.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -632,9 +632,12 @@ async function readClaudeStream(r, onText, signal, onBlock) {
         else if (ev.delta.type === 'citations_delta') (b.citations ||= []).push(ev.delta.citation);
       } else if (ev.type === 'content_block_stop') { if (json[ev.index] !== undefined) { try { msg.content[ev.index].input = JSON.parse(json[ev.index] || '{}'); } catch { msg.content[ev.index].input = {}; } } if (onBlock && msg.content[ev.index]) try { onBlock(msg.content[ev.index]); } catch {} }
       else if (ev.type === 'message_delta') { if (ev.delta?.stop_reason) msg.stop_reason = ev.delta.stop_reason; if (ev.delta?.container) msg.container = ev.delta.container; Object.assign(msg.usage, ev.usage || {}); }
+      else if (ev.type === 'message_stop') msg.done = true;
       else if (ev.type === 'error') throw Object.assign(new Error('Lỗi từ máy chủ AI: ' + (ev.error?.message || 'không rõ')), { code: 502 });
     }
   }
+  // 0.47.2: luồng hết mà không có message_stop = kết nối bị ngắt giữa chừng (trước đây coi như trả lời rỗng)
+  if (!msg.done && !msg.stop_reason) msg.cut = true;
   } catch (e) {
     if (!signal?.aborted) throw e;
     // Bị dừng giữa chừng (người dùng bổ sung / bấm dừng): giữ phần đã viết, ước tính token ra để tính tiền
@@ -645,6 +648,16 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   msg.content = msg.content.filter(Boolean);
   if (msg.stop_reason === 'aborted') msg.content = msg.content.filter((b) => b.type === 'text');
   return msg;
+}
+// 0.47.2: chống câu trả lời rỗng "(AI không trả lời)"
+const WRAP_UP_NOTE = '[Hệ thống AIGate] Đã dùng hết số bước công cụ cho câu hỏi này. KHÔNG gọi thêm công cụ nào. Viết câu trả lời ngay từ các kết quả đã có: nêu rõ phần đã kiểm tra xong, phần chưa kịp kiểm tra (nếu có) và gợi ý người dùng hỏi tiếp phần còn lại. Không được trả lời rỗng.';
+const EMPTY_NUDGE = '[Hệ thống AIGate] Em chưa viết câu trả lời nào cho người dùng. Hãy viết câu trả lời ngay bây giờ bằng chữ, từ những gì đã đọc và đã tính; phần nào chưa làm được thì nói rõ lý do. Không gọi thêm công cụ.';
+function emptyAnswerText(why, call) {
+  const g = call || 'anh/chị', G = g[0].toUpperCase() + g.slice(1);
+  if (why === 'steps') return `Em chưa làm xong việc này trong một lần: phải tính quá nhiều bước trên file nên em dừng lại trước khi kịp viết kết quả. ${G} chia nhỏ giúp em, ví dụ chỉ kiểm tra một nhóm hàng, hoặc nói rõ cần so cột nào của file nào với cột nào của file nào; file đã gửi vẫn còn trong cuộc trò chuyện, không cần gửi lại.`;
+  if (why === 'refusal') return `Máy chủ AI từ chối trả lời câu này (bộ lọc an toàn tự chặn), nên em chưa có câu trả lời. ${G} thử bỏ bớt file không cần, hoặc nói rõ hơn cần em làm gì với file. Vẫn bị thì ${g} báo quản trị.`;
+  if (why === 'cut') return `Kết nối tới máy chủ AI bị ngắt giữa chừng nên em chưa có câu trả lời. ${G} gửi lại câu hỏi giúp em; file đã gửi vẫn còn trong cuộc trò chuyện, không cần gửi lại.`;
+  return `Em chưa đưa ra được câu trả lời cho câu này (máy chủ AI trả về rỗng). ${G} gửi lại và nói cụ thể hơn: cần kiểm tra gì, so file nào với file nào. Vẫn bị thì ${g} báo quản trị.`;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
 const TOOL_STATUS = { khop_ma_hang: 'Đang dò mã hàng trong danh mục…', tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_khach: 'Đang xem sổ tay khách hàng…', ghi_khach: 'Đang ghi vào sổ tay khách hàng…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)', xu_ly_pdf: 'Đang làm file PDF…' };
@@ -2401,6 +2414,12 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     totalUsd += costUsd(model, x.usage || {});
     for (const k of Object.keys(usageSum)) usageSum[k] += x.usage?.[k] || 0;
     webSearches += x.usage?.server_tool_use?.web_search_requests || 0;
+    // 0.47.2: kết nối bị ngắt giữa chừng (không có tín hiệu kết thúc) → thử lại một lần thay vì coi là trả lời rỗng
+    if (x.cut && !opts._retried) {
+      logErr('luong_ngat', `${model}: luồng trả lời bị ngắt, thử lại (đã nhận ${(x.content || []).length} khối)`);
+      emit?.('reset', {}); emit?.('status', { text: 'Kết nối tới máy chủ AI bị ngắt giữa chừng, em đang thử lại…' });
+      return call({ ...opts, _retried: true });
+    }
     return x;
   };
   const webSeen = new Map(), webCited = new Map();
@@ -2418,14 +2437,22 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     if (lm && lm !== last && lm.role === 'user' && Array.isArray(lm.content) && lm.content.length) lm.content[lm.content.length - 1].cache_control = { type: 'ephemeral' };
   };
   let raw = '', stopped = false, restarts = 0;
-  const maxSteps = research ? 14 : 8;
+  // 0.47.2: câu có file Excel/CSV (đối chiếu, kiểm tra giá…) hay cần nhiều lượt tinh_bang/tinh_toan → cho nhiều bước hơn
+  const tableFiles = convFiles.some((f) => /\.(xlsx|xlsm|xls|csv)$/i.test(f.name || ''));
+  const maxSteps = research ? 14 : tableFiles ? 14 : 8;
+  let toolSteps = 0, wrapUp = false, lastCalls = [];
   outer: for (;;) {
-    for (let step = 0; step < maxSteps; step++) {
-      j = await call({ toolChoice: tools && body.image && step === 0 && !restarts && canForceTool(model) ? { type: 'tool', name: 'tao_anh' } : undefined });
+    wrapUp = false;
+    for (let step = 0; step <= maxSteps; step++) {
+      // Bước chốt: đã hết lượt công cụ → bảo AI không gọi thêm, viết câu trả lời từ kết quả đã có
+      j = await call({ toolChoice: wrapUp ? { type: 'none' } : tools && body.image && step === 0 && !restarts && canForceTool(model) ? { type: 'tool', name: 'tao_anh' } : undefined });
       if (j.stop_reason === 'aborted') break;
-      if (j.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: j.content }); continue; }
+      if (j.stop_reason === 'pause_turn' && !wrapUp) { messages.push({ role: 'assistant', content: j.content }); continue; }
       const calls = (j.content || []).filter((b) => b.type === 'tool_use');
-      if (j.stop_reason !== 'tool_use' || !calls.length || step === maxSteps - 1) break;
+      if (j.stop_reason !== 'tool_use' || !calls.length || wrapUp) { if (calls.length) lastCalls = calls.map((c) => c.name); break; }
+      toolSteps++;
+      // 0.47.2: trước đây tới bước cuối mà AI vẫn đang gọi công cụ thì dừng luôn → câu trả lời rỗng "(AI không trả lời)"
+      if (step >= maxSteps - 1) wrapUp = true;
       messages.push({ role: 'assistant', content: j.content });
       const results = [], extraBlocks = [];
       emit?.('reset', {});
@@ -2464,9 +2491,9 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
           results.push({ type: 'tool_result', tool_use_id: c.id, content: r.error, is_error: true });
         }
       }
-      messages.push({ role: 'user', content: [...results, ...extraBlocks] });
+      messages.push({ role: 'user', content: [...results, ...extraBlocks, ...(wrapUp ? [{ type: 'text', text: WRAP_UP_NOTE }] : [])] });
       if (run?.stopped) { j = { content: [], stop_reason: 'aborted' }; break; }
-      emit?.('status', { text: 'Đang viết câu trả lời…' });
+      emit?.('status', { text: wrapUp ? 'Đã tính nhiều bước, em đang tổng hợp câu trả lời…' : 'Đang viết câu trả lời…' });
     }
     if (j.stop_reason === 'aborted') {
       if (run?.stopped || ++restarts > 6) { stopped = true; raw = textOf(j); break outer; }
@@ -2490,12 +2517,32 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   // Nguồn tra trên mạng: ưu tiên nguồn được trích dẫn, không có thì 3 kết quả đầu
   const srcs = [...(webCited.size ? webCited : new Map([...webSeen].slice(0, 3)))].slice(0, research ? 12 : 5);
   if (srcs.length && !stopped && !(research && /\n#{1,3}\s*Nguồn/i.test(raw))) raw = raw.trim() + '\n\n**Nguồn tra cứu:** ' + srcs.map(([url, t]) => `[${String(t).replace(/[[\]]/g, '').slice(0, 70)}](${url})`).join(' · ');
-  raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : toolFiles.length ? 'Đã tạo file PDF.' : '(AI không trả lời)');
+  // 0.47.2: AI chưa viết chữ nào → nhắc viết một lần; vẫn rỗng thì báo lý do và cách làm, không hiện "(AI không trả lời)" trống
+  let emptyWhy = '';
+  if (!stopped && !raw.trim() && !images.length && !toolFiles.length && j) {
+    const hadCalls = (j.content || []).some((b) => b.type === 'tool_use');
+    if (j.stop_reason !== 'refusal' && !hadCalls) {
+      const keep = (j.content || []).filter((b) => b.type !== 'text' || String(b.text || '').trim());
+      const nudge = { type: 'text', text: EMPTY_NUDGE };
+      const lastM = messages[messages.length - 1];
+      if (keep.length) { messages.push({ role: 'assistant', content: keep }); messages.push({ role: 'user', content: [nudge] }); }
+      else if (lastM?.role === 'user') { if (typeof lastM.content === 'string') lastM.content = [{ type: 'text', text: lastM.content }]; lastM.content.push(nudge); }
+      emit?.('reset', {}); emit?.('status', { text: 'Em đang viết lại câu trả lời…' });
+      try { const j2 = await call({}); if (textOf(j2).trim()) { j = j2; raw = textOf(j2).trim(); } else j = j2; }
+      catch (e) { logErr('tra_loi_rong_thu_lai', e.message); }
+    }
+    if (!raw.trim()) {
+      emptyWhy = j.stop_reason === 'refusal' ? 'refusal' : (hadCalls || lastCalls.length) ? 'steps' : j.cut ? 'cut' : 'empty';
+      logErr('tra_loi_rong', JSON.stringify({ model, why: emptyWhy, stop: j.stop_reason || null, toolSteps, lastCalls, files: fileMetas.length, out: usageSum.output_tokens }));
+      raw = emptyAnswerText(emptyWhy, callNameOf(u));
+    }
+  }
+  raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : toolFiles.length ? 'Đã tạo file PDF.' : emptyAnswerText('empty', callNameOf(u)));
   let { text: shown, files } = materializeExcel(u.u, raw, convFiles);
   for (const f of toolFiles) if (!shown.includes(`[[file:${f.id}:`)) { shown = (shown ? shown + '\n\n' : '') + `[[file:${f.id}:${f.name}]]`; files.push(f); }
   const vnd = totalUsd * s.usdVnd;
   if (catalog) userMsg.cat = 1; // để câu sau cùng cuộc biết vừa kèm danh mục (giữ bộ nhớ đệm)
-  conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, route: { tier: tierOfModel(model, s), auto: route.auto, why: route.why }, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens' });
+  conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, route: { tier: tierOfModel(model, s), auto: route.auto, why: route.why }, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens', ...(emptyWhy ? { empty: emptyWhy } : {}) });
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
   if (!stopped && !research) { const gs = gapSentence(raw); if (gs) noteGap({ u: u.u, conv: conv.id, idx: conv.msgs.length - 1, kind: 'ai', q: String(text || '').slice(0, 400), a: gs.slice(0, 300) }); }

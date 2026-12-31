@@ -111,6 +111,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Không còn câu trả lời rỗng "(AI không trả lời)" (0.47.2)
+- Nguyên nhân chính: câu khó kèm nhiều file (vd so bảng giá với file kiểm tra CT28) làm AI gọi công cụ tính (tinh_bang, tinh_toan) liên tục. Bản cũ cho tối đa 8 bước; tới bước cuối AI vẫn đang gọi công cụ thì dừng luôn và chưa có chữ nào, nên hiện "(AI không trả lời)". Nhật ký lỗi cũng không ghi gì.
+- Nay: tới bước cuối thì AIGate chạy nốt các phép tính rồi bảo AI không gọi thêm công cụ và viết câu trả lời từ kết quả đã có, nói rõ phần đã kiểm và phần chưa kịp kiểm. Câu có file Excel/CSV được 14 bước thay vì 8.
+- AI trả về rỗng vì lý do khác thì tự nhắc viết lại một lần. Vẫn rỗng thì hiện lý do và cách làm (chia nhỏ yêu cầu, gửi lại, bộ lọc an toàn từ chối, kết nối bị ngắt), không còn dòng trống. Luồng trả lời bị ngắt giữa chừng thì tự thử lại một lần.
+- Mỗi lần như vậy ghi một dòng `tra_loi_rong` (mô hình, lý do, số bước, công cụ cuối, số file; không chép nội dung câu hỏi) vào nhật ký lỗi, xem ở Quản trị → Hệ thống.
+- Kiểm thử: `node test/v0472.mjs`.
+
 ## Nút Việc hôm nay ở đầu khung chat (0.47.1)
 - Anh chọn kiểu 2 ngày 30/12/2026: nút xanh ở góc trên khung chat, cạnh nút Công cụ, luôn thấy khi đang trò chuyện. Nhân viên thấy "Việc hôm nay 12/50" (đã gọi trên tổng), chấm đỏ là số khách hẹn lấy hôm nay; gọi xong hết thì nút chuyển màu xanh lá. Quản trị không giữ khách thì thấy "Giao việc" (cả nhóm), chấm đỏ là số người chưa mở, bấm mở Quản trị → Giao việc. Trên điện thoại nút gọn lại còn biểu tượng và số. Số tự cập nhật 5 phút một lần và khi quay về từ Việc hôm nay. Nút trong khung Công cụ vẫn giữ.
 
