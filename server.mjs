@@ -43,7 +43,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.48.0';
+const VERSION = '0.49.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -158,7 +158,7 @@ const DEFAULT_SETTINGS = {
   limitHours: 5, // chu kỳ hạn mức (giờ, tính lùi từ hiện tại)
   webSearch: 'on', // AI tự tra thông tin công khai trên mạng (10 USD / 1.000 lượt tìm)
   webSearchMax: 3,
-  // 0.48.0: số bước công cụ (tính, tra, đọc) tối đa mỗi câu. Câu có file được nhiều bước; dừng sớm khi chạm tiền hoặc thời gian bên dưới
+  // 0.49.0: số bước công cụ (tính, tra, đọc) tối đa mỗi câu. Câu có file được nhiều bước; dừng sớm khi chạm tiền hoặc thời gian bên dưới
   toolStepsFiles: 140,
   toolSteps: 12,
   toolMinutes: 10, // quá số phút này thì AI dừng tính, tổng hợp câu trả lời từ phần đã làm
@@ -402,7 +402,7 @@ function spentVnd(filter) {
 const KINDS = {
   xlsx: 'excel', xlsm: 'excel', csv: 'csv', txt: 'text', md: 'text', json: 'text', tsv: 'csv',
   docx: 'word', pdf: 'pdf', png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image',
-  // 0.48.0: thêm Excel/Word đời cũ, PowerPoint, RTF, trang web, XML, nhật ký
+  // 0.49.0: thêm Excel/Word đời cũ, PowerPoint, RTF, trang web, XML, nhật ký
   xls: 'excel', doc: 'word', pptx: 'word', rtf: 'word', html: 'text', htm: 'text', xml: 'text', log: 'text',
 };
 // Excel đời mới hay đời cũ: cùng trả [{name, rows}]
@@ -2392,7 +2392,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   const call = async (opts) => {
     if (run?.adds.length) applyAdds();
     if (run) run.ctrl = new AbortController();
-    if (research || toolSteps >= 2) markCache(); // 0.48.0: chuỗi công cụ dài → đọc lại kết quả các bước trước từ bộ nhớ đệm (rẻ ~10 lần)
+    if (research || toolSteps >= 2) markCache(); // 0.49.0: chuỗi công cụ dài → đọc lại kết quả các bước trước từ bộ nhớ đệm (rẻ ~10 lần)
     // Bản tra mạng mới chạy mã trong một "hộp" của máy chủ AI: các lượt gọi sau trong cùng câu hỏi phải gửi lại mã hộp
     if (container && !opts.extra) opts = { ...opts, extra: { container } };
     let x;
@@ -2455,7 +2455,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     if (lm && lm !== last && lm.role === 'user' && Array.isArray(lm.content) && lm.content.length) lm.content[lm.content.length - 1].cache_control = { type: 'ephemeral' };
   };
   let raw = '', stopped = false, restarts = 0;
-  // 0.48.0: câu có file (bất kỳ loại nào: Excel, PDF, Word, ảnh…) được tới 140 bước công cụ (Quản trị → Cài đặt);
+  // 0.49.0: câu có file (bất kỳ loại nào: Excel, PDF, Word, ảnh…) được tới 140 bước công cụ (Quản trị → Cài đặt);
   // dừng sớm khi tiền của câu chạm phần hạn mức còn lại / trần một câu / ngân sách tháng, hoặc quá số phút → AI tổng hợp từ phần đã làm
   const maxSteps = Math.max(research ? 14 : 0, convFiles.length ? (+s.toolStepsFiles || 140) : (+s.toolSteps || 12));
   const qStart = Date.now();

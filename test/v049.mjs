@@ -1,4 +1,4 @@
-// 0.48.0: mở rộng xử lý file.
+// 0.49.0: mở rộng xử lý file.
 // (1) đọc thêm .xls (Excel đời cũ), .doc (Word đời cũ), .pptx, .rtf, .html; tinh_bang tính được trên .xls
 // (2) câu có file (bất kỳ loại nào) được tới 140 bước công cụ; dừng sớm theo tiền (phần hạn mức còn lại) và thời gian,
 //     rồi AI tổng hợp câu trả lời từ phần đã làm; quản trị đổi được số bước / phút / trần tiền
@@ -13,7 +13,7 @@ import { readXls } from '../lib/xls.mjs';
 import { readDoc, readPptx, readRtf } from '../lib/olddocs.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-v048-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-v049-'));
 
 // --- File Compound tối giản (sector 512, mỗi luồng ≥ 4096 byte để khỏi dùng mini stream) ---
 function cfb(streams) {
