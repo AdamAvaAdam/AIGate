@@ -524,8 +524,23 @@
       </div>
       <div id="t-calls" class="tab card hidden">
         <h2>Giao việc gọi hàng</h2>
-        <p class="muted">Mỗi sáng AIGate giao cho mỗi nhân viên khoảng 50 cuộc gọi, xếp từ đại lý dễ lấy hàng nhất xuống, tính từ số bán hàng anh dán ở đây. Thu nợ tạm chưa làm.</p>
+        <p class="muted">Mỗi sáng AIGate giao cho mỗi nhân viên khoảng 50 việc: thu nợ khách quá hạn hoặc sắp đến hạn trước, rồi gọi hàng, xếp từ đại lý dễ lấy hàng nhất xuống. Số lấy từ Warehouse do máy anh tự gửi mỗi giờ, hoặc số anh dán ở mục 2.</p>
         <div id="sl-state" class="muted"></div>
+        <h2>Warehouse tự gửi số</h2>
+        <p class="muted">Chương trình trên máy anh đọc Warehouse (chỉ đọc) mỗi giờ từ 8h đến 21h khi máy mở và có VPN, bỏ số điện thoại, địa chỉ, ghi chú, mã số thuế, CCCD ngay trên máy, rồi gửi đơn hàng, khách và công nợ lên đây. Khóa Warehouse chỉ nằm trên máy anh.</p>
+        <p class="muted" id="wh-state"></p>
+        <div class="row owner-only"><button class="btn" id="wh-key">Tạo khóa gửi cho máy anh</button></div>
+        <div id="wh-key-box" hidden>
+          <p class="muted">Lần đầu chạy chương trình, dán hai dòng này khi được hỏi. Khóa chỉ hiện một lần: đừng gửi cho ai; tạo khóa mới thì khóa cũ hết hiệu lực.</p>
+          <div class="row"><label>Địa chỉ AIGate <input id="wh-url" readonly style="width:260px"></label><button class="btn" type="button" data-wh-copy="wh-url">Chép</button></div>
+          <div class="row"><label>Khóa gửi <input id="wh-token" readonly style="width:360px;font-family:monospace"></label><button class="btn primary" type="button" data-wh-copy="wh-token">Chép khóa</button></div>
+        </div>
+        <div id="wh-status" hidden>
+          <p class="muted">Số đơn theo trạng thái trong lần đọc gần nhất. Anh đối chiếu với Warehouse rồi tick trạng thái là <b>đơn hủy</b>: đơn hủy không tính vào số mua của khách. Chưa tick thì AIGate giữ mọi đơn.</p>
+          <div class="row" id="wh-counts"></div>
+          <div class="row owner-only"><button class="btn" id="wh-cancel-save">Lưu trạng thái đơn hủy</button><span class="muted" id="wh-cancel-out"></span></div>
+        </div>
+        <details class="sl-log"><summary>Các lần máy anh gửi số</summary><div class="tblwrap"><table class="tbl" id="wh-log"></table></div></details>
         <h2>1. Danh sách khách</h2>
         <p class="muted">Dán một lần cả danh sách khách đang có (Mã điểm, Tên điểm, Địa chỉ, Kinh độ, Vĩ độ). Dán lại thì cập nhật theo mã, không nhân đôi. Khách mới xuất hiện trên đơn hàng mà chưa có trong danh sách thì AIGate tự thêm.</p>
         <p class="muted" id="sl-cl-state"></p>
@@ -538,7 +553,7 @@
         <div class="row"><button class="btn" id="sl-preview">Xem trước</button><button class="btn primary" id="sl-save" disabled>Lưu số này</button><span class="muted" id="sl-out"></span></div>
         <div id="sl-prev"></div>
         <h2>3. Nối tên nhân viên với tài khoản</h2>
-        <p class="muted">Báo cáo chỉ có tên người lên đơn. Nối một lần: từ đó khách tự về người lên đơn mới nhất, và khi đảo tuyến (đơn mới của khách do người khác lên) thì tự đổi người giữ, có ghi lịch sử.</p>
+        <p class="muted">Báo cáo dán tay có tên người lên đơn, số Warehouse có mã nhân viên (LUONG, HUYEN1…). Nối mỗi tên, mỗi mã một lần: từ đó khách tự về người lên đơn mới nhất, và khi đảo tuyến (đơn mới của khách do người khác lên) thì tự đổi người giữ, có ghi lịch sử.</p>
         <div class="tblwrap"><table class="tbl" id="sl-staff"></table></div>
         <h2>4. Khách hàng của từng người</h2>
         <p class="muted">Khách chưa có đơn hoặc cần chuyển tay: lọc, tick rồi chọn người nhận, hoặc kéo khách thả vào tên người. Anh giao tay thì giữ nguyên cho đến khi khách có đơn mới do người khác lên.</p>

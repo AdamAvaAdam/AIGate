@@ -28,6 +28,7 @@ import { genVapid, sendPush, allowedEndpoint } from './lib/push.mjs';
 import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mjs';
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
 import { Sales, parseSalesPaste, parseCustomerList, MAX_PASTE as SALES_MAX, areaOf } from './lib/sales.mjs';
+import { parsePush as whParse, parseCustomers as whCustomers, parseDebts as whDebts, debtOf, debtDue, DEBT_MIN } from './lib/whsync.mjs';
 import { SqlStore, migrateFromFiles } from './lib/gvstore.mjs';
 import { WasmDatabaseSync } from './lib/sqlite.mjs';
 import { Calls, RESULTS as CALL_RESULTS, NO_REASONS as CALL_REASONS, DEFAULT_QUOTA as CALL_QUOTA, HISTORY_DAYS as CALL_HIST, addDays, vnToday as callToday, byProduct as callByProduct, byCustomer as callByCustomer } from './lib/calltasks.mjs';
@@ -40,7 +41,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.47.1';
+const VERSION = '0.48.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1045,12 +1046,52 @@ function callCtx(today = callToday()) {
     return byProv.get(prov);
   };
 }
+// Công nợ Warehouse (0.48.0): bản chụp cũ quá 7 ngày thì không giao việc thu nợ theo số cũ
+const DEBT_STALE = 7 * 86400000;
+function debtCtx(today = callToday()) {
+  const D = sales.debts();
+  if (!D?.by || Date.now() - (D.at || 0) > DEBT_STALE) return () => null;
+  const cat = sales.catalog().list;
+  return (k) => { const docs = D.by[k]; if (!docs) return null; const d = debtOf(docs, today); return d ? { name: cat[k]?.name || k, debt: d } : null; };
+}
 function callDay(uname, day = callToday(), orders = salesRecent()) {
   const cfg = sales.config();
   const owned = ownedBy(uname, cfg);
   if (day !== callToday()) return calls.getDay(uname, day) || { day, items: [] };
   if (!owned.size && !calls.getDay(uname, day)) return { day, items: [] };
-  return calls.build(uname, { day, orders, owned, quota: callQuota(uname, cfg), dataAt: cfg.pastes?.[0]?.at || 0, ctxFor: callCtx(day) });
+  return calls.build(uname, { day, orders, owned, quota: callQuota(uname, cfg), dataAt: cfg.pastes?.[0]?.at || 0, ctxFor: callCtx(day), debtFor: debtCtx(day), dueDebt: debtDue });
+}
+// Nhận một gói số Warehouse: khách trước (để đơn có tên), rồi đơn, rồi công nợ. Gói nào cũng có thể chỉ có một phần.
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+function whIngest(b, ip = '') {
+  const out = { ok: true };
+  const wc0 = sales.config().wh || {};
+  const custs = whCustomers(b);
+  if (custs.length) out.customers = { n: custs.length, ...sales.importWhCustomers(custs) };
+  if (Array.isArray(b.orders)) {
+    const cat = sales.catalog().list;
+    const parsed = whParse(b, { cancel: wc0.cancel || [], custName: (code) => cat[code]?.name || '' });
+    const win = b.window && DAY_RE.test(b.window.from || '') && DAY_RE.test(b.window.to || '') && b.window.from <= b.window.to && b.window.complete === true ? b.window : null;
+    const r = sales.ingestWh(parsed, { from: win?.from || '', to: win?.to || '', keep: parsed.noLines });
+    out.orders = { ...r, cancelled: parsed.cancelled.length, skipped: parsed.skipped, noLines: parsed.noLines.length, counts: parsed.counts };
+  }
+  const debts = whDebts(b);
+  if (debts) { sales.saveDebts(debts); out.debts = { rows: debts.rows, customers: Object.keys(debts.by).length }; }
+  // Nhật ký các lần gửi và số đơn theo trạng thái (để anh chọn số nào là đơn hủy)
+  const c = sales.config(); const wc = c.wh || {};
+  const counts = { ...(wc.counts || {}) };
+  if (b.statusCounts && typeof b.statusCounts === 'object') { for (const [k, v] of Object.entries(b.statusCounts).slice(0, 30)) if (+v >= 0) counts[String(k).slice(0, 20)] = Math.round(+v); }
+  const rec = { at: Date.now(), ip, tool: String(b.tool || '').slice(0, 60), part: String(b.part || '').slice(0, 40), orders: out.orders?.orders || 0, dropped: out.orders?.dropped || 0, cancelled: out.orders?.cancelled || 0, customers: out.customers?.n || 0, debts: out.debts?.customers || 0, to: out.orders?.to || '' };
+  c.wh = { ...wc, counts, last: rec, log: [rec, ...(wc.log || [])].slice(0, 80), ...(out.orders?.to && out.orders.to > (wc.latest || '') ? { latest: out.orders.to } : {}) };
+  sales.saveConfig(c);
+  return out;
+}
+function whState(cfg, u) {
+  const wc = cfg.wh || {}; const D = sales.debts();
+  let debtors = 0, due = 0, total = 0;
+  if (D?.by) { const t = callToday(); for (const docs of Object.values(D.by)) { const d = debtOf(docs, t); if (!d || d.total <= 0) continue; debtors++; total += d.total; if (debtDue(d)) due++; } }
+  return { hasKey: !!wc.pushHash, keyAt: wc.pushAt || null, last: wc.last || null, log: (wc.log || []).slice(0, 12), latest: wc.latest || '', counts: wc.counts || {}, cancel: wc.cancel || [], owner: isOwner(u),
+    debts: D ? { at: D.at, batch: D.batch, full: D.full, rows: D.rows, debtors, due, total, min: DEBT_MIN, stale: Date.now() - (D.at || 0) > DEBT_STALE } : null };
 }
 // Ai xem được việc của ai: chính mình, quản trị, trưởng bộ phận xem người trong bộ phận mình
 const canSeeCalls = (u, t) => !!t && (t.u === u.u || isAdmin(u) || (!isAdmin(t) && headOf(u, t.dept)));
@@ -2982,6 +3023,20 @@ async function route(req, res) {
       return send(res, 200, { ok: true, count: r.count, unchanged: r.unchanged, added: r.added, ...(gia ? { gia } : {}) });
     } catch (e) { return send(res, e.code || 400, { error: e.message }); }
   }
+  // --- Chương trình trên máy anh tự gửi số Warehouse (0.48.0; khóa đẩy riêng, không cần đăng nhập; chỉ ghi được đơn, khách, công nợ) ---
+  if (m === 'POST' && p === '/api/wh/push') {
+    const key = 'whpush|' + clientIp(req);
+    const wait = lockedFor(key);
+    if (wait) return send(res, 429, { error: `Sai khóa nhiều lần, thử lại sau ${wait} phút` });
+    if (gvBroken) return send(res, 503, { error: 'Cơ sở dữ liệu Giao việc đang lỗi, chưa nhận số được' });
+    const wc = sales.config().wh || {};
+    const tok = /^Bearer\s+(\S{20,200})$/i.exec(String(req.headers.authorization || ''))?.[1] || '';
+    const ok = !!(wc.pushHash && tok) && crypto.timingSafeEqual(Buffer.from(sha256hex(tok), 'hex'), Buffer.from(wc.pushHash, 'hex'));
+    if (!ok) { noteFail(key); return send(res, 401, { error: 'Khóa gửi số Warehouse không đúng' }); }
+    let b; try { b = JSON.parse((await readBody(req, 24 * 1024 * 1024)).toString('utf8')); } catch (e) { return send(res, e.code || 400, { error: e.code === 413 ? 'Gói gửi quá lớn (tối đa 24 MB), chia nhỏ ra' : 'Dữ liệu gửi lên không đúng dạng' }); }
+    try { return send(res, 200, whIngest(b, clientIp(req))); }
+    catch (e) { logErr('wh', e.message); return send(res, e.code || 400, { error: e.message }); }
+  }
   // Chống gửi lệnh từ trang khác
   if (m !== 'GET' && req.headers['x-aig'] !== '1') return send(res, 403, { error: 'Yêu cầu không hợp lệ' });
 
@@ -3474,7 +3529,7 @@ async function route(req, res) {
     const cfg = sales.config();
     const people = (isAdmin(u) || headDepts(u).length) ? users().filter((x) => x.active !== false && canSeeCalls(u, x)).map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '', owned: ownedBy(x.u, cfg).size })) : undefined;
     return send(res, 200, { u: who, name: t.name || who, self: who === u.u, day, today: callToday(), items: d.items, quota: d.quota || callQuota(who, cfg), dataAt: d.dataAt || cfg.pastes?.[0]?.at || 0, span: sales.span(), owned: ownedBy(who, cfg).size, summary: calls.summary(d), days: calls.days(who).slice(-14),
-      results: Object.fromEntries(Object.entries(CALL_RESULTS).map(([k, v]) => [k, v.name])), reasons: CALL_REASONS, people }, { 'Cache-Control': 'no-store' });
+      results: Object.fromEntries(Object.entries(CALL_RESULTS).map(([k, v]) => [k, v.name])), debtResults: Object.keys(CALL_RESULTS).filter((k) => CALL_RESULTS[k].debt), reasons: CALL_REASONS, debtAt: sales.debts()?.at || 0, people }, { 'Cache-Control': 'no-store' });
   }
   if (p === '/api/calls/result' && m === 'POST') {
     const b = await readJsonBody(req);
@@ -3539,7 +3594,24 @@ async function route(req, res) {
       const list = sales.customers({ since: addDays(callToday(), -CALL_HIST) });
       const board = us.map((x) => { const owned = ownedBy(x.u, cfg).size; if (!owned) return null; const d = calls.getDay(x.u, callToday()); return { u: x.u, name: x.name || x.u, dept: x.dept || '', owned, quota: callQuota(x.u, cfg), ...calls.summary(d), built: !!d }; }).filter(Boolean);
       return send(res, 200, { span: sales.span(), pastes: (cfg.pastes || []).slice(0, 15), staff: Object.entries(cfg.staff || {}).map(([key, v]) => ({ key, name: v.name, u: v.u || '' })).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
-        users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '' })), customers: list, board, today: callToday(), ownerLog: (cfg.ownerLog || []).slice(0, 300), custImports: (cfg.custImports || []).slice(0, 5), storage: { kind: sales.storage, note: gvNote, ...(gvSql && !gvBroken ? { counts: gvSql.counts() } : {}) } }, { 'Cache-Control': 'no-store' });
+        users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '' })), customers: list, board, today: callToday(), ownerLog: (cfg.ownerLog || []).slice(0, 300), custImports: (cfg.custImports || []).slice(0, 5), wh: whState(cfg, u), storage: { kind: sales.storage, note: gvNote, ...(gvSql && !gvBroken ? { counts: gvSql.counts() } : {}) } }, { 'Cache-Control': 'no-store' });
+    }
+    if (p === '/api/admin/sales/wh-key' && m === 'POST') {
+      if (!isOwner(u)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      const base = ([settings().publicUrl, host && 'https://' + host].find((x) => /^https:\/\//.test(x || '')) || '').replace(/\/+$/, '');
+      if (!base) return send(res, 400, { error: 'Cổng chưa có địa chỉ https nên máy anh không gửi số an toàn được' });
+      const token = crypto.randomBytes(32).toString('base64url');
+      const c = sales.config(); c.wh = { ...(c.wh || {}), pushHash: sha256hex(token), pushAt: Date.now() }; sales.saveConfig(c);
+      logErr('wh', `${u.u} tạo khóa gửi số Warehouse mới (khóa cũ hết hiệu lực)`);
+      return send(res, 200, { url: base, token });
+    }
+    if (p === '/api/admin/sales/wh-cancel' && m === 'POST') {
+      if (!isOwner(u)) return send(res, 403, { error: 'Chỉ quản trị cao nhất' });
+      const b = await readJsonBody(req);
+      const vals = (Array.isArray(b.values) ? b.values : []).map((x) => String(x).trim().slice(0, 20)).filter(Boolean).slice(0, 5);
+      const c = sales.config(); c.wh = { ...(c.wh || {}), cancel: vals, cancelAt: Date.now(), cancelBy: u.u }; sales.saveConfig(c);
+      return send(res, 200, { ok: true, cancel: vals });
     }
     if (p === '/api/admin/sales/staff' && m === 'POST') {
       const b = await readJsonBody(req);

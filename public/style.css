@@ -1157,3 +1157,8 @@ dialog#dlg-area .mk-card{display:flex;flex-direction:column}
 .gv-head-dot[hidden]{display:none}
 .gv-head.done{background:linear-gradient(135deg,#2e9e6a,#1f7a50);box-shadow:0 4px 12px rgba(31,122,80,.35)}
 @media (max-width:820px){.gv-head-t{display:none}.gv-head{padding:6px 7px 6px 10px}}
+
+/* Thu nợ trong Việc hôm nay (0.48.0) */
+.ca-debt { margin: 4px 0; color: #b42318; }
+.tag.ca-tag-no { background: #fde8e7; color: #b42318; }
+@media (prefers-color-scheme: dark) { .ca-debt { color: #ff8a80; } .tag.ca-tag-no { background: #4a1f1c; color: #ffb4ab; } }

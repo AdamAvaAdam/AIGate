@@ -3685,15 +3685,19 @@ async function loadCalls() {
   const days = [...new Set([...(r.days || []), r.today])].sort().reverse();
   $('#ca-day').innerHTML = days.map((d) => `<option value="${d}"${d === r.day ? ' selected' : ''}>${d === r.today ? 'Hôm nay' : caDate(d)}</option>`).join('');
   const s = r.summary || {};
-  $('#ca-count').textContent = r.items.length ? `${s.done}/${s.total} việc xong · ${s.co_don || 0} có đơn · ${s.hen_lay || 0} hẹn lấy` : '';
+  $('#ca-count').textContent = r.items.length ? `${s.done}/${s.total} việc xong${s.thu_no ? ` · ${s.thu_no} thu nợ, ${s.hen_tra || 0} hẹn trả` : ''} · ${s.co_don || 0} có đơn · ${s.hen_lay || 0} hẹn lấy` : '';
   $('#ca-bar').style.width = r.items.length ? Math.round((s.done / s.total) * 100) + '%' : '0';
-  $('#ca-data').textContent = r.span ? `Số bán hàng đến ngày ${caDate(r.span.to)}${r.dataAt ? `, anh dán lúc ${caTime(r.dataAt)}` : ''}.` : 'Chưa có số bán hàng.';
+  $('#ca-data').textContent = (r.span ? `Số bán hàng đến ngày ${caDate(r.span.to)}${r.dataAt ? `, cập nhật lúc ${caTime(r.dataAt)}` : ''}.` : 'Chưa có số bán hàng.') + (r.debtAt ? ` Công nợ cập nhật lúc ${caTime(r.debtAt)}.` : '');
   renderCalls();
 }
 function caResultForm(x) {
-  const R = CA.data.results, W = CA.data.reasons;
+  const R = CA.data.results, W = CA.data.reasons, D = CA.data.debtResults || [];
+  // Việc chỉ thu nợ: kết quả thu nợ và vài kết quả chung; việc không có nợ: ẩn kết quả thu nợ
+  const COMMON = ['khong_nghe', 'ngung_ban', 'chuyen_nguoi'];
+  const keys = Object.keys(R).filter((k) => (x.debt ? true : !D.includes(k)) && (x.kind !== 'no' || D.includes(k) || COMMON.includes(k)));
   return `<form class="ca-form" data-id="${esc(x.id)}">
-    <div class="ca-res">${Object.entries(R).map(([k, v]) => `<label><input type="radio" name="result" value="${k}" required> ${esc(v)}</label>`).join('')}</div>
+    <div class="ca-res">${keys.map((k) => `<label><input type="radio" name="result" value="${k}" required> ${esc(R[k])}</label>`).join('')}</div>
+    <div class="ca-more" data-for="hen_tra" hidden><label>Ngày khách hẹn trả <input type="date" name="payBy" min="${CA.data.today}"></label></div>
     <div class="ca-more" data-for="chua_can" hidden><label>Lý do <select name="why"><option value="">— chọn —</option>${Object.entries(W).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label><label data-for="gia_cao" hidden>Giá nơi khác <input name="price" inputmode="numeric" placeholder="vd 4.200.000"></label></div>
     <div class="ca-more" data-for="hen_lay" hidden><label>Ngày hẹn <input type="date" name="follow" min="${CA.data.today}"></label><label>Mã hẹn lấy <input name="product" maxlength="120" placeholder="vd GR-RT234, 2 cái"></label></div>
     <label>Khách nói gì <textarea name="note" rows="2" maxlength="600" required placeholder="vd Khách còn 3 tủ, hẹn đầu tuần sau gọi lại báo giá tủ 2 cánh"></textarea></label>
@@ -3724,17 +3728,20 @@ function renderCalls() {
   host.innerHTML = list.map((x, i) => {
     const last = (x.history || []).at(-1);
     return `<div class="tab card ca-item${x.done ? ' ca-done' : ''}" data-id="${esc(x.id)}">
-      <div class="ca-top"><span class="ca-box" aria-hidden="true">${x.done ? '☑' : '☐'}</span><span class="ca-n">${r.items.indexOf(x) + 1}.</span><b class="ca-name">${esc(x.name)}</b><span class="tag">Gọi hàng</span>${x.status !== 'todo' ? `<span class="tag">${esc(x.auto || caStatus[x.status] || x.status)}</span>` : ''}</div>
+      <div class="ca-top"><span class="ca-box" aria-hidden="true">${x.done ? '☑' : '☐'}</span><span class="ca-n">${r.items.indexOf(x) + 1}.</span><b class="ca-name">${esc(x.name)}</b>${x.debt ? '<span class="tag ca-tag-no">Thu nợ</span>' : ''}${x.kind !== 'no' ? '<span class="tag">Gọi hàng</span>' : ''}${x.status !== 'todo' ? `<span class="tag">${esc(x.auto || caStatus[x.status] || x.status)}</span>` : ''}</div>
       ${x.carry ? `<p class="ca-carry">${esc(x.carry)}</p>` : ''}
-      <p class="ca-why">${esc(x.reason)}</p>${x.invite ? `<p class="ca-invite"><b>${esc(x.invite)}</b></p>` : ''}
-      ${last ? `<p class="ca-note"><span class="muted">${caTime(last.at)} · ${esc(r.results[last.result] || last.result)}${last.follow ? ' ngày ' + caDate(last.follow) : ''}:</span> ${esc(last.note)}</p>` : ''}
-      <div class="row">${live && !x.done ? `<button class="btn primary" data-res>${x.status === 'retry' ? 'Gọi lại, ghi kết quả' : 'Đã gọi, ghi kết quả'}</button>` : ''}<button class="btn" data-card>${CA.card[x.id] !== undefined ? 'Ẩn thẻ khách' : 'Thẻ khách'}</button></div>
+      ${x.debt ? `<p class="ca-debt"><b>${esc(x.debt.line)}</b></p>${x.debt.why ? `<p class="ca-why">${esc(x.debt.why)}</p>` : ''}` : ''}
+      ${x.reason ? `<p class="ca-why">${esc(x.reason)}</p>` : ''}${x.invite ? `<p class="ca-invite"><b>${esc(x.invite)}</b></p>` : ''}
+      ${last ? `<p class="ca-note"><span class="muted">${caTime(last.at)} · ${esc(r.results[last.result] || last.result)}${last.follow ? ' ngày ' + caDate(last.follow) : ''}${last.payBy ? ' ngày ' + caDate(last.payBy) : ''}:</span> ${esc(last.note)}</p>` : ''}
+      ${x.debt && !x.done && CA.zalo === x.id ? `<div class="ca-zalo">${esc(x.debt.zalo)}</div><div class="row"><button class="btn" type="button" data-copy="${esc(x.debt.zalo)}">Chép tin nhắc nợ</button></div>` : ''}
+      <div class="row">${live && !x.done ? `<button class="btn primary" data-res>${x.status === 'retry' ? 'Gọi lại, ghi kết quả' : 'Đã gọi, ghi kết quả'}</button>` : ''}${x.debt && !x.done ? `<button class="btn" data-zalo>${CA.zalo === x.id ? 'Ẩn tin nhắc nợ' : 'Tin nhắc nợ'}</button>` : ''}<button class="btn" data-card>${CA.card[x.id] !== undefined ? 'Ẩn thẻ khách' : 'Thẻ khách'}</button></div>
       ${CA.form === x.id ? caResultForm(x) : ''}
       ${CA.card[x.id] !== undefined ? caCardHtml(CA.card[x.id]) : ''}
     </div>`;
   }).join('') || '<div class="tab card"><p class="muted">Không còn việc nào ở mục này.</p></div>';
   const idOf = (el) => el.closest('[data-id]').dataset.id;
   $$('#ca-list [data-res]').forEach((b) => (b.onclick = () => { CA.form = idOf(b); renderCalls(); $(`#ca-list .ca-form textarea`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }));
+  $$('#ca-list [data-zalo]').forEach((b) => (b.onclick = () => { const id = idOf(b); CA.zalo = CA.zalo === id ? '' : id; renderCalls(); }));
   $$('#ca-list [data-card]').forEach((b) => (b.onclick = async () => {
     const id = idOf(b);
     if (CA.card[id] !== undefined) { delete CA.card[id]; return renderCalls(); }
@@ -3753,7 +3760,7 @@ function renderCalls() {
     f.onsubmit = async (e) => {
       e.preventDefault(); const E = f.elements;
       try {
-        await api('/api/calls/result', { body: { id: f.dataset.id, result: E.result.value, why: E.why.value, price: E.price.value, follow: E.follow.value, product: E.product.value, note: E.note.value } });
+        await api('/api/calls/result', { body: { id: f.dataset.id, result: E.result.value, why: E.why.value, price: E.price.value, follow: E.follow.value, product: E.product.value, payBy: E.payBy.value, note: E.note.value } });
         CA.form = ''; toast('Đã ghi.'); loadCalls();
       } catch (err) { toast(err.message); }
     };
@@ -3773,6 +3780,35 @@ $('#ca-find').onsubmit = async (e) => {
 $('#btn-calls').onclick = () => { CA = { ...CA, u: '', day: '', form: '', card: {} }; show('#v-calls'); $('#v-main').classList.remove('open'); loadCalls(); };
 $('#btn-calls-back').onclick = () => { show('#v-main'); loadGvBrief(); };
 
+// ---------- Quản trị → Giao việc → Warehouse tự gửi (0.48.0) ----------
+function renderWh() {
+  const w = SL?.wh; if (!w) return;
+  const last = w.last;
+  const parts = [];
+  parts.push(w.hasKey ? `Khóa gửi tạo lúc ${caTime(w.keyAt)}.` : 'Chưa có khóa gửi. Tạo khóa rồi cài chương trình trên máy anh.');
+  if (last) parts.push(`Máy anh gửi lần cuối ${caTime(last.at)}${last.orders ? `: ${last.orders} đơn` : ''}${last.customers ? `, ${last.customers} khách` : ''}${last.debts ? `, công nợ ${last.debts} khách` : ''}.`);
+  else if (w.hasKey) parts.push('Máy anh chưa gửi lần nào.');
+  if (w.latest) parts.push(`Đơn Warehouse mới nhất ngày ${caDate(w.latest)}.`);
+  if (w.debts) parts.push(w.debts.stale ? `Công nợ cũ hơn 7 ngày (gửi lúc ${caTime(w.debts.at)}), tạm không giao việc thu nợ.` : `Công nợ gửi lúc ${caTime(w.debts.at)}: ${w.debts.debtors} khách đang nợ, tổng ${mkMoney(w.debts.total)}; ${w.debts.due} khách nợ từ ${mkMoney(w.debts.min)} có khoản quá hạn hoặc sắp đến hạn sẽ vào việc thu nợ.`);
+  $('#wh-state').textContent = parts.join(' ');
+  const keys = Object.keys(w.counts || {}).sort();
+  $('#wh-status').hidden = !keys.length;
+  $('#wh-counts').innerHTML = keys.map((k) => `<label><input type="checkbox" value="${esc(k)}"${w.cancel.includes(k) ? ' checked' : ''}${w.owner ? '' : ' disabled'}> Trạng thái ${esc(k)}: ${w.counts[k].toLocaleString('vi-VN')} đơn</label>`).join('');
+  $('#wh-cancel-out').textContent = w.cancel.length ? `Đang bỏ đơn trạng thái ${w.cancel.join(', ')}.` : 'Chưa chọn, đang giữ mọi đơn.';
+  $('#wh-log').innerHTML = w.log.length ? '<tr><th>Lúc</th><th>Phần</th><th>Đơn</th><th>Bỏ</th><th>Khách</th><th>Công nợ</th></tr>' + w.log.map((r) => `<tr><td>${caTime(r.at)}</td><td>${esc(r.part || '')}</td><td>${r.orders}</td><td>${r.dropped || 0}</td><td>${r.customers}</td><td>${r.debts}</td></tr>`).join('') : '<tr><td class="muted">Chưa có lần gửi nào.</td></tr>';
+}
+$('#wh-key').onclick = async () => {
+  if (SL?.wh?.hasKey && !confirm('Tạo khóa mới? Chương trình trên máy anh sẽ ngừng gửi được cho đến khi dán khóa mới.')) return;
+  try { const r = await api('/api/admin/sales/wh-key', { body: {} }); $('#wh-url').value = r.url; $('#wh-token').value = r.token; $('#wh-key-box').hidden = false; loadCallsAdmin(); }
+  catch (e) { toast(e.message); }
+};
+$$('[data-wh-copy]').forEach((b) => (b.onclick = async () => { const el = $('#' + b.dataset.whCopy); try { await navigator.clipboard.writeText(el.value); toast('Đã chép'); } catch { el.select(); toast('Bấm Ctrl+C để chép'); } }));
+$('#wh-cancel-save').onclick = async () => {
+  const vals = $$('#wh-counts input:checked').map((x) => x.value);
+  if (vals.length && !confirm(`Bỏ các đơn trạng thái ${vals.join(', ')} khỏi số mua của khách? Lần gửi tới sẽ áp dụng.`)) return;
+  try { await api('/api/admin/sales/wh-cancel', { body: { values: vals } }); toast('Đã lưu'); loadCallsAdmin(); } catch (e) { toast(e.message); }
+};
+
 // ---------- Quản trị → Giao việc (0.45.0) ----------
 let SL = null, SLsel = new Set(), SLprev = '';
 async function loadCallsAdmin() {
@@ -3780,6 +3816,7 @@ async function loadCallsAdmin() {
   const last = SL.pastes?.[0];
   $('#sl-state').textContent = SL.span ? `Số bán hàng từ ${caDate(SL.span.from)} đến ${caDate(SL.span.to)}.${last ? ` Lần dán gần nhất ${caTime(last.at)}: ${last.orders} đơn, ngày ${caDate(last.from)}${last.to !== last.from ? '–' + caDate(last.to) : ''}.` : ''}` : 'Chưa có số bán hàng. Lần đầu anh dán từ 01/10/2026, dài thì dán từng tháng.';
   if (SL.storage) $('#sl-state').textContent += SL.storage.kind === 'sqlite' ? ` Lưu trong cơ sở dữ liệu SQLite trên máy chủ (giaoviec.db).` : ` ${SL.storage.note || 'Đang lưu bằng file JSON trên máy chủ'}.`;
+  renderWh();
   const opts = (cur) => `<option value="">— chưa nối —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}"${x.u === cur ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))}</option>`).join('');
   $('#sl-staff').innerHTML = SL.staff.length ? `<tr><th>Tên trong báo cáo</th><th>Tài khoản AIGate</th></tr>` + SL.staff.map((s) => `<tr><td>${esc(s.name)}</td><td><select data-staff="${esc(s.key)}">${opts(s.u)}</select></td></tr>`).join('') : '<tr><td class="muted">Dán số trước, tên nhân viên sẽ hiện ở đây.</td></tr>';
   $$('#sl-staff [data-staff]').forEach((el) => (el.onchange = async () => { try { await api('/api/admin/sales/staff', { body: { key: el.dataset.staff, u: el.value } }); toast('Đã nối.'); loadCallsAdmin(); } catch (e) { toast(e.message); } }));

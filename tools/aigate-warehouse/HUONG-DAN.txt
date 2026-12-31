@@ -1,0 +1,25 @@
+﻿HƯỚNG DẪN: LẤY SỐ WAREHOUSE TỰ ĐỘNG CHO AIGATE
+
+Chương trình chạy trên máy anh, chỉ ĐỌC Warehouse, không sửa gì trên Warehouse.
+Mỗi giờ từ 8h đến 21h (khi máy đang mở, anh đang đăng nhập Windows và có VPN), nó đọc:
+  - đơn hàng và dòng hàng 7 ngày gần nhất, cộng đơn cũ vừa sửa
+  - khách hàng vừa sửa (mã, tên, mã nhân viên phụ trách, vùng, hạng)
+  - tên hàng
+  - công nợ lượt Bravo mới nhất
+Số điện thoại, địa chỉ, ghi chú đơn, mã số thuế, CCCD bị bỏ ngay trên máy, không gửi lên AIGate.
+Khóa Warehouse và khóa gửi AIGate được Windows mã hóa, chỉ tài khoản Windows của anh trên máy này đọc được.
+
+CHẠY THỬ (chưa cần cập nhật AIGate)
+  Bật VPN, bấm đúp 3-Chay-thu-khong-gui.bat, dán khóa Warehouse khi được hỏi.
+  Đọc 6 tháng mất vài phút. Xong, trên Desktop có ket-qua-warehouse-chay-thu.txt: anh gửi file đó cho An.
+
+CÀI ĐẶT (sau khi AIGate đã lên bản 0.48.0)
+  1. Trên AIGate: Quản trị → Giao việc → Warehouse tự gửi số → Tạo khóa gửi cho máy anh.
+  2. Bật VPN, bấm đúp 1-Cai-dat.bat. Khi được hỏi: Enter (dùng https://ai.workshub.cloud), dán khóa gửi, dán khóa Warehouse.
+  3. Chương trình tạo lịch chạy mỗi giờ 8h–21h rồi lấy số 6 tháng lần đầu (vài phút).
+  4. Trên AIGate xem số đơn theo trạng thái, tick trạng thái là đơn hủy (anh nhớ là 9), bấm Lưu.
+
+KHÁC
+  2-Lay-so-ngay.bat  lấy và gửi ngay, không chờ đến giờ.
+  4-Go-cai-dat.bat   gỡ lịch chạy và xóa khóa đã lưu.
+  Nhật ký: %LOCALAPPDATA%\AIGateWarehouse\nhat-ky.txt
