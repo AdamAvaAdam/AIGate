@@ -111,6 +111,15 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Câu có file: tới 140 bước, đọc thêm nhiều loại file (0.48.0)
+- Anh yêu cầu ngày 31/12/2026: "file gì cũng cân tất", nâng hẳn số bước. Câu có file đính kèm (bất kỳ loại nào) được tới **140 bước** công cụ (tính, tra, đọc); câu không file 12 bước. Đổi ở Quản trị → Cài đặt (8–140).
+- AI tự dừng sớm khi xong việc. Ba chốt chặn, chạm cái nào trước thì AI dừng tính và tổng hợp câu trả lời từ phần đã làm (nói rõ phần chưa kịp làm, nhân viên bảo "làm tiếp" là chạy tiếp): **thời gian** (mặc định 10 phút), **tiền của câu** chạm 85% phần hạn mức còn lại của người hỏi trong chu kỳ, hoặc **trần một câu** (mặc định 50.000đ, áp cả người không giới hạn), hoặc ngân sách tháng còn lại.
+- Chuỗi công cụ dài đọc lại kết quả các bước trước từ bộ nhớ đệm (rẻ khoảng 10 lần) thay vì tính tiền đầy đủ mỗi bước.
+- Ước tính với mô hình kỹ và 3 file cỡ vừa: khoảng 5.000đ cho bước đầu (đọc file), sau đó 400–900đ mỗi bước; mỗi bước 5–15 giây. 14 bước khoảng 11.000đ, 40 bước khoảng 27.000đ. Với hạn mức 20.000đ/5 giờ, một câu của nhân viên dừng ở khoảng bước 20–30.
+- File đọc thêm: **Excel đời cũ .xls** (Bravo hay xuất; có cả tinh_bang tính trên toàn bộ bảng), **Word đời cũ .doc**, **PowerPoint .pptx**, **RTF**, **trang web .html**, **.xml**, **.log**. File có mật khẩu, .ppt đời cũ hoặc file hỏng thì báo rõ cách làm (lưu lại thành .xlsx/.docx/.pptx hoặc PDF). Bộ đọc viết bằng Node thuần (`lib/cfb.mjs`, `lib/xls.mjs`, `lib/olddocs.mjs`), không cài gì thêm lên máy chủ.
+- Sổ chi phí ghi thêm số bước (`steps`) và lý do dừng (`wrap`: buoc / tien / gio) để theo dõi.
+- Kiểm thử: `node test/v048.mjs`.
+
 ## Không còn câu trả lời rỗng "(AI không trả lời)" (0.47.2)
 - Nguyên nhân chính: câu khó kèm nhiều file (vd so bảng giá với file kiểm tra CT28) làm AI gọi công cụ tính (tinh_bang, tinh_toan) liên tục. Bản cũ cho tối đa 8 bước; tới bước cuối AI vẫn đang gọi công cụ thì dừng luôn và chưa có chữ nào, nên hiện "(AI không trả lời)". Nhật ký lỗi cũng không ghi gì.
 - Nay: tới bước cuối thì AIGate chạy nốt các phép tính rồi bảo AI không gọi thêm công cụ và viết câu trả lời từ kết quả đã có, nói rõ phần đã kiểm và phần chưa kịp kiểm. Câu có file Excel/CSV được 14 bước thay vì 8.

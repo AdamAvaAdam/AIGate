@@ -69,7 +69,7 @@ try {
   // (1) không file: 8 bước công cụ, bước thứ 9 chốt (tool_choice none + lời dặn) → có câu trả lời
   let m = await ask('loop', 'tính giúp');
   assert.equal(m.text, 'Đã kiểm tra 120 dòng, 3 dòng lệch giá.');
-  assert.equal(bodies.length, 9, 'không file: 8 bước công cụ + 1 bước chốt, có ' + bodies.length);
+  assert.equal(bodies.length, 13, 'không file: 12 bước công cụ (0.48.0) + 1 bước chốt, có ' + bodies.length);
   assert.equal(bodies.at(-1).tool_choice?.type, 'none');
   assert.ok(bodies.slice(0, -1).every((x) => !x.tool_choice), 'các bước trước không ép');
   console.log('✓ hết số bước công cụ: bước chốt tổng hợp câu trả lời, không rỗng');
@@ -79,8 +79,8 @@ try {
   const up = await (await call('/api/upload', Buffer.from(csv), { 'x-file-name': encodeURIComponent('Gia 29.12.csv'), 'content-type': 'application/octet-stream' })).json();
   m = await ask('loop', 'Bạn ktra giống CT28 cho tôi', { fileIds: [up.id] });
   assert.equal(m.text, 'Đã kiểm tra 120 dòng, 3 dòng lệch giá.');
-  assert.equal(bodies.length, 15, 'có file bảng: 14 bước + 1 chốt, có ' + bodies.length);
-  console.log('✓ câu có file bảng được 14 bước công cụ');
+  assert.equal(bodies.length, 141, 'có file: 140 bước (0.48.0) + 1 chốt, có ' + bodies.length);
+  console.log('✓ câu có file được 140 bước công cụ');
 
   // (3a) rỗng một lần → nhắc → có câu trả lời
   m = await ask('empty1', 'kiểm tra giá 29.12');

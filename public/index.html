@@ -84,7 +84,7 @@
       <form id="f-chat" class="composer">
         <div id="att" class="att"></div>
         <div class="box" id="drop">
-          <label class="icon-btn attach" title="Gửi file (Excel, Word, PDF, ảnh)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20.5 11.5 12.6 19.4a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><input type="file" id="file" multiple hidden accept=".xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp,.gif"></label>
+          <label class="icon-btn attach" title="Gửi file (Excel, Word, PowerPoint, PDF, ảnh…)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20.5 11.5 12.6 19.4a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><input type="file" id="file" multiple hidden accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.md,.json,.docx,.doc,.pptx,.rtf,.html,.htm,.xml,.log,.pdf,.png,.jpg,.jpeg,.webp,.gif"></label>
           <textarea id="q" rows="1" placeholder="Hỏi gì cũng được…"></textarea>
           <button class="mic-btn" id="btn-mic" type="button" title="Bấm giữ để nói (bấm nhanh một lần: nói đến khi bấm lại)" aria-label="Nói thay gõ" hidden><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>
           <button class="stop-btn" id="btn-stop" type="button" title="Dừng câu trả lời" hidden><i></i></button>
@@ -375,6 +375,10 @@
           <label>Tên pháp lý in trên biên bản tài sản<input name="legalName"></label>
           <label>AI tự tra thông tin trên mạng (thông số, bảo hành hãng, quy định…; khoảng 265đ/lượt tìm)<select name="webSearch"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
           <label>Số lượt tìm tối đa mỗi câu hỏi<input name="webSearchMax" type="number" min="1" max="10"></label>
+          <label>Số bước tính/tra tối đa mỗi câu có file đính kèm (8–140; AI tự dừng sớm khi xong việc)<input name="toolStepsFiles" type="number" min="8" max="140"></label>
+          <label>Số bước tính/tra tối đa mỗi câu không có file (4–140)<input name="toolSteps" type="number" min="4" max="140"></label>
+          <label>Thời gian tối đa một câu (phút, 2–30; quá thì AI dừng tính và trả lời từ phần đã làm)<input name="toolMinutes" type="number" min="2" max="30"></label>
+          <label>Trần tiền một câu (đ; người có hạn mức còn bị chặn ở phần hạn mức còn lại; chạm trần thì AI dừng tính và trả lời từ phần đã làm)<input name="questionMaxVnd" type="number" min="5000" step="1000"></label>
           <label>AI đọc nội dung link nhân viên dán vào (trang web, Google Docs/Sheets công khai, PDF; chặn địa chỉ nội bộ; chỉ tốn tiền đọc chữ)<select name="linkRead"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
           <label>Số link đọc tối đa mỗi câu hỏi<input name="linkMax" type="number" min="1" max="10"></label>
           <label>Nhắc việc: AI đặt nhắc theo lời nhân viên, đúng giờ báo lên điện thoại/máy tính đã bật thông báo (miễn phí)<select name="remind"><option value="on">Bật</option><option value="off">Tắt</option></select></label>

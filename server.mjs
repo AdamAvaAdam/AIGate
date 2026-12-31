@@ -7,6 +7,9 @@ import crypto from 'node:crypto';
 import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import { readXlsx, readDocx, writeXlsx, parseCsv } from './lib/office.mjs';
+import { readXls } from './lib/xls.mjs';
+import { readDoc, readPptx, readRtf } from './lib/olddocs.mjs';
+import { htmlToText as htmlFileText } from './lib/link.mjs';
 import { geminiImage, openaiImage, normAspect, IMAGE_ASPECTS } from './lib/images.mjs';
 import { geminiTranscribe } from './lib/stt.mjs';
 import { toDocx, toPrintHtml } from './lib/report.mjs';
@@ -40,7 +43,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.47.2';
+const VERSION = '0.48.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -155,6 +158,11 @@ const DEFAULT_SETTINGS = {
   limitHours: 5, // chu kỳ hạn mức (giờ, tính lùi từ hiện tại)
   webSearch: 'on', // AI tự tra thông tin công khai trên mạng (10 USD / 1.000 lượt tìm)
   webSearchMax: 3,
+  // 0.48.0: số bước công cụ (tính, tra, đọc) tối đa mỗi câu. Câu có file được nhiều bước; dừng sớm khi chạm tiền hoặc thời gian bên dưới
+  toolStepsFiles: 140,
+  toolSteps: 12,
+  toolMinutes: 10, // quá số phút này thì AI dừng tính, tổng hợp câu trả lời từ phần đã làm
+  questionMaxVnd: 50000, // trần tiền một câu (cả với người không giới hạn hạn mức); người có hạn mức còn bị chặn ở phần còn lại của chu kỳ
   linkRead: 'on', // AI đọc nội dung link nhân viên dán vào (máy chủ tự tải trang, chặn địa chỉ nội bộ; chỉ tốn token)
   linkMax: 3, // số link đọc tối đa mỗi câu hỏi
   remind: 'on', // nhắc việc: AI đặt nhắc, đến giờ báo lên điện thoại/máy tính (thông báo đẩy)
@@ -394,7 +402,11 @@ function spentVnd(filter) {
 const KINDS = {
   xlsx: 'excel', xlsm: 'excel', csv: 'csv', txt: 'text', md: 'text', json: 'text', tsv: 'csv',
   docx: 'word', pdf: 'pdf', png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image',
+  // 0.48.0: thêm Excel/Word đời cũ, PowerPoint, RTF, trang web, XML, nhật ký
+  xls: 'excel', doc: 'word', pptx: 'word', rtf: 'word', html: 'text', htm: 'text', xml: 'text', log: 'text',
 };
+// Excel đời mới hay đời cũ: cùng trả [{name, rows}]
+const readSheets = (ext, buf) => (ext === 'xls' ? readXls(buf) : readXlsx(buf));
 const IMG_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 
 // Bảng lớn: chỉ gửi AI tên cột + thống kê từng cột + dòng đầu/cuối; mọi phép tính dùng tinh_bang trên toàn bộ file.
@@ -447,9 +459,9 @@ function rowsToText(rows) {
 function extractFile(name, buf) {
   const ext = (path.extname(name).slice(1) || '').toLowerCase();
   const kind = KINDS[ext];
-  if (ext === 'xls') throw Object.assign(new Error('File .xls kiểu cũ: mở bằng Excel → Lưu thành (Save As) → chọn .xlsx rồi gửi lại.'), { code: 400 });
-  if (ext === 'doc') throw Object.assign(new Error('File .doc kiểu cũ: mở bằng Word → Lưu thành .docx rồi gửi lại.'), { code: 400 });
-  if (!kind) throw Object.assign(new Error(`Chưa hỗ trợ loại file .${ext}. Dùng Excel (.xlsx), CSV, Word (.docx), PDF hoặc ảnh.`), { code: 400 });
+  if (!kind) throw Object.assign(new Error(`Chưa hỗ trợ loại file .${ext || '(không có đuôi)'}. Gửi được: Excel (.xlsx, .xls), CSV, Word (.docx, .doc), PowerPoint (.pptx), PDF, ảnh, RTF, trang web (.html), văn bản (.txt). File PowerPoint .ppt đời cũ thì lưu lại thành .pptx hoặc PDF.`), { code: 400 });
+  // Đổi lỗi đọc file thành câu dễ hiểu (file hỏng, đổi đuôi sai…)
+  const bad = (e) => { if (e.code === 400) throw e; throw Object.assign(new Error(`Không đọc được file .${ext} này (${String(e.message || e).slice(0, 120)}). Mở file bằng Excel/Word rồi lưu lại (hoặc xuất PDF) và gửi lại.`), { code: 400 }); };
   let text = '';
   let note = '';
   let fillable = false;
@@ -465,7 +477,7 @@ function extractFile(name, buf) {
     } catch {}
   }
   if (kind === 'excel' && !fillable) {
-    const sheets = readXlsx(buf);
+    let sheets; try { sheets = readSheets(ext, buf); } catch (e) { bad(e); }
     let sampled = 0;
     const parts = sheets.map((s) => {
       const sm = sampleTable(s.rows);
@@ -482,8 +494,9 @@ function extractFile(name, buf) {
     note = `${rows.length} dòng` + (sm ? ' · bảng lớn: AI tính trên toàn bộ' : '');
   } else if (kind === 'text') {
     text = buf.toString('utf8');
+    if (ext === 'html' || ext === 'htm') { const h = htmlFileText(text); text = [h.title, h.text].filter(Boolean).join('\n\n'); }
   } else if (kind === 'word') {
-    text = readDocx(buf);
+    try { text = ext === 'doc' ? readDoc(buf) : ext === 'pptx' ? readPptx(buf) : ext === 'rtf' ? readRtf(buf) : readDocx(buf); } catch (e) { bad(e); }
   }
   let truncated = false;
   if (text.length > MAX_TEXT_CHARS) { text = text.slice(0, MAX_TEXT_CHARS); truncated = true; }
@@ -650,7 +663,12 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   return msg;
 }
 // 0.47.2: chống câu trả lời rỗng "(AI không trả lời)"
-const WRAP_UP_NOTE = '[Hệ thống AIGate] Đã dùng hết số bước công cụ cho câu hỏi này. KHÔNG gọi thêm công cụ nào. Viết câu trả lời ngay từ các kết quả đã có: nêu rõ phần đã kiểm tra xong, phần chưa kịp kiểm tra (nếu có) và gợi ý người dùng hỏi tiếp phần còn lại. Không được trả lời rỗng.';
+const WRAP_TAIL = ' KHÔNG gọi thêm công cụ nào. Viết câu trả lời ngay từ các kết quả đã có: nêu rõ phần đã kiểm tra xong, phần chưa kịp kiểm tra (nếu có) và gợi ý người dùng hỏi tiếp phần còn lại (vd "anh/chị bảo em làm tiếp phần còn lại"). Không được trả lời rỗng.';
+const WRAP_UP_NOTE = {
+  buoc: '[Hệ thống AIGate] Đã dùng hết số bước công cụ cho câu hỏi này.' + WRAP_TAIL,
+  tien: '[Hệ thống AIGate] Câu hỏi này đã dùng gần hết số tiền được phép cho một câu (theo hạn mức của người hỏi / ngân sách cổng).' + WRAP_TAIL,
+  gio: '[Hệ thống AIGate] Câu hỏi này đã chạy quá lâu, người hỏi đang chờ.' + WRAP_TAIL,
+};
 const EMPTY_NUDGE = '[Hệ thống AIGate] Em chưa viết câu trả lời nào cho người dùng. Hãy viết câu trả lời ngay bây giờ bằng chữ, từ những gì đã đọc và đã tính; phần nào chưa làm được thì nói rõ lý do. Không gọi thêm công cụ.';
 function emptyAnswerText(why, call) {
   const g = call || 'anh/chị', G = g[0].toUpperCase() + g.slice(1);
@@ -2027,11 +2045,11 @@ function linkResult(r) {
 function convFileRows(owner, convFiles, name, sheet) {
   const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && ['excel', 'csv'].includes(m.kind) && fs.existsSync(P('files', owner, m.id + '.bin')));
   const want = String(name || '').toLowerCase();
-  const meta = [...metas].reverse().find((m) => m.name.toLowerCase() === want) || [...metas].reverse().find((m) => want && m.name.toLowerCase().includes(want.replace(/\.(xlsx|csv)$/, ''))) || metas.at(-1);
+  const meta = [...metas].reverse().find((m) => m.name.toLowerCase() === want) || [...metas].reverse().find((m) => want && m.name.toLowerCase().includes(want.replace(/\.(xlsx|xlsm|xls|csv|tsv)$/, ''))) || metas.at(-1);
   if (!meta) throw Error('Không có file Excel/CSV nào trong cuộc trò chuyện (file gửi trước bản 0.5.0 cần gửi lại).');
   const buf = fs.readFileSync(P('files', owner, meta.id + '.bin'));
   if (meta.kind === 'csv') return { meta, sheet: '', rows: parseCsv(buf.toString('utf8')) };
-  const sheets = readXlsx(buf);
+  const sheets = readSheets(meta.ext, buf);
   const sh = sheets.find((s) => s.name === sheet) || sheets.find((s) => sheet && s.name.toLowerCase().includes(String(sheet).toLowerCase())) || sheets.find((s) => s.rows.length > 1) || sheets[0];
   return { meta, sheet: sh.name, rows: sh.rows };
 }
@@ -2374,7 +2392,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   const call = async (opts) => {
     if (run?.adds.length) applyAdds();
     if (run) run.ctrl = new AbortController();
-    if (research) markCache();
+    if (research || toolSteps >= 2) markCache(); // 0.48.0: chuỗi công cụ dài → đọc lại kết quả các bước trước từ bộ nhớ đệm (rẻ ~10 lần)
     // Bản tra mạng mới chạy mã trong một "hộp" của máy chủ AI: các lượt gọi sau trong cùng câu hỏi phải gửi lại mã hộp
     if (container && !opts.extra) opts = { ...opts, extra: { container } };
     let x;
@@ -2437,22 +2455,28 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     if (lm && lm !== last && lm.role === 'user' && Array.isArray(lm.content) && lm.content.length) lm.content[lm.content.length - 1].cache_control = { type: 'ephemeral' };
   };
   let raw = '', stopped = false, restarts = 0;
-  // 0.47.2: câu có file Excel/CSV (đối chiếu, kiểm tra giá…) hay cần nhiều lượt tinh_bang/tinh_toan → cho nhiều bước hơn
-  const tableFiles = convFiles.some((f) => /\.(xlsx|xlsm|xls|csv)$/i.test(f.name || ''));
-  const maxSteps = research ? 14 : tableFiles ? 14 : 8;
-  let toolSteps = 0, wrapUp = false, lastCalls = [];
+  // 0.48.0: câu có file (bất kỳ loại nào: Excel, PDF, Word, ảnh…) được tới 140 bước công cụ (Quản trị → Cài đặt);
+  // dừng sớm khi tiền của câu chạm phần hạn mức còn lại / trần một câu / ngân sách tháng, hoặc quá số phút → AI tổng hợp từ phần đã làm
+  const maxSteps = Math.max(research ? 14 : 0, convFiles.length ? (+s.toolStepsFiles || 140) : (+s.toolSteps || 12));
+  const qStart = Date.now();
+  const qMaxVnd = Math.min(+s.questionMaxVnd || 50000, win.cap > 0 ? Math.max(0, win.cap - win.used) : Infinity, s.monthlyVnd > 0 ? Math.max(0, s.monthlyVnd - monthSpent) : Infinity);
+  const qMaxMs = +process.env.TOOL_MAX_MS || (+s.toolMinutes || 10) * 60000;
+  let toolSteps = 0, wrapUp = false, wrapWhy = '', lastCalls = [];
   outer: for (;;) {
     wrapUp = false;
     for (let step = 0; step <= maxSteps; step++) {
       // Bước chốt: đã hết lượt công cụ → bảo AI không gọi thêm, viết câu trả lời từ kết quả đã có
       j = await call({ toolChoice: wrapUp ? { type: 'none' } : tools && body.image && step === 0 && !restarts && canForceTool(model) ? { type: 'tool', name: 'tao_anh' } : undefined });
       if (j.stop_reason === 'aborted') break;
-      if (j.stop_reason === 'pause_turn' && !wrapUp) { messages.push({ role: 'assistant', content: j.content }); continue; }
+      if (j.stop_reason === 'pause_turn' && !wrapUp && step < maxSteps - 1) { messages.push({ role: 'assistant', content: j.content }); continue; }
       const calls = (j.content || []).filter((b) => b.type === 'tool_use');
       if (j.stop_reason !== 'tool_use' || !calls.length || wrapUp) { if (calls.length) lastCalls = calls.map((c) => c.name); break; }
       toolSteps++;
       // 0.47.2: trước đây tới bước cuối mà AI vẫn đang gọi công cụ thì dừng luôn → câu trả lời rỗng "(AI không trả lời)"
-      if (step >= maxSteps - 1) wrapUp = true;
+      const spentQ = totalUsd * s.usdVnd + imageVnd;
+      wrapWhy = step >= maxSteps - 1 ? 'buoc' : spentQ >= qMaxVnd * 0.85 ? 'tien' : Date.now() - qStart >= qMaxMs ? 'gio' : '';
+      if (wrapWhy) wrapUp = true;
+      if (toolSteps >= 3 && !wrapUp) emit?.('status', { text: `Đang làm bước ${toolSteps + 1}…` });
       messages.push({ role: 'assistant', content: j.content });
       const results = [], extraBlocks = [];
       emit?.('reset', {});
@@ -2491,9 +2515,9 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
           results.push({ type: 'tool_result', tool_use_id: c.id, content: r.error, is_error: true });
         }
       }
-      messages.push({ role: 'user', content: [...results, ...extraBlocks, ...(wrapUp ? [{ type: 'text', text: WRAP_UP_NOTE }] : [])] });
+      messages.push({ role: 'user', content: [...results, ...extraBlocks, ...(wrapUp ? [{ type: 'text', text: WRAP_UP_NOTE[wrapWhy] || WRAP_UP_NOTE.buoc }] : [])] });
       if (run?.stopped) { j = { content: [], stop_reason: 'aborted' }; break; }
-      emit?.('status', { text: wrapUp ? 'Đã tính nhiều bước, em đang tổng hợp câu trả lời…' : 'Đang viết câu trả lời…' });
+      emit?.('status', { text: wrapUp ? `Đã làm ${toolSteps} bước, em đang tổng hợp câu trả lời…` : 'Đang viết câu trả lời…' });
     }
     if (j.stop_reason === 'aborted') {
       if (run?.stopped || ++restarts > 6) { stopped = true; raw = textOf(j); break outer; }
@@ -2533,7 +2557,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     }
     if (!raw.trim()) {
       emptyWhy = j.stop_reason === 'refusal' ? 'refusal' : (hadCalls || lastCalls.length) ? 'steps' : j.cut ? 'cut' : 'empty';
-      logErr('tra_loi_rong', JSON.stringify({ model, why: emptyWhy, stop: j.stop_reason || null, toolSteps, lastCalls, files: fileMetas.length, out: usageSum.output_tokens }));
+      logErr('tra_loi_rong', JSON.stringify({ model, why: emptyWhy, stop: j.stop_reason || null, toolSteps, maxSteps, wrapWhy, lastCalls, files: fileMetas.length, out: usageSum.output_tokens }));
       raw = emptyAnswerText(emptyWhy, callNameOf(u));
     }
   }
@@ -2547,7 +2571,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   writeJson(convPath(u.u, conv.id), conv);
   if (!stopped && !research) { const gs = gapSentence(raw); if (gs) noteGap({ u: u.u, conv: conv.id, idx: conv.msgs.length - 1, kind: 'ai', q: String(text || '').slice(0, 400), a: gs.slice(0, 300) }); }
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(catalog ? { cat: 1 } : {}), ...(topic ? { catWhy: topic.why } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(toolSteps ? { steps: toolSteps } : {}), ...(wrapWhy ? { wrap: wrapWhy } : {}), ...(catalog ? { cat: 1 } : {}), ...(topic ? { catWhy: topic.why } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
@@ -3634,6 +3658,10 @@ async function route(req, res) {
       const next = { ...s };
       if (b.webSearch === 'on' || b.webSearch === 'off') next.webSearch = b.webSearch;
       if (b.webSearchMax !== undefined && +b.webSearchMax >= 1 && +b.webSearchMax <= 10) next.webSearchMax = Math.round(+b.webSearchMax);
+      if (b.toolStepsFiles !== undefined && b.toolStepsFiles !== '' && +b.toolStepsFiles >= 8 && +b.toolStepsFiles <= 140) next.toolStepsFiles = Math.round(+b.toolStepsFiles);
+      if (b.toolSteps !== undefined && b.toolSteps !== '' && +b.toolSteps >= 4 && +b.toolSteps <= 140) next.toolSteps = Math.round(+b.toolSteps);
+      if (b.toolMinutes !== undefined && b.toolMinutes !== '' && +b.toolMinutes >= 2 && +b.toolMinutes <= 30) next.toolMinutes = Math.round(+b.toolMinutes);
+      if (b.questionMaxVnd !== undefined && b.questionMaxVnd !== '' && +b.questionMaxVnd >= 5000 && +b.questionMaxVnd <= 1000000) next.questionMaxVnd = Math.round(+b.questionMaxVnd);
       if (b.linkRead === 'on' || b.linkRead === 'off') next.linkRead = b.linkRead;
       if (b.linkMax !== undefined && b.linkMax !== '' && +b.linkMax >= 1 && +b.linkMax <= 10) next.linkMax = Math.round(+b.linkMax);
       for (const k of ['remind', 'research']) if (b[k] === 'on' || b[k] === 'off') next[k] = b[k];
