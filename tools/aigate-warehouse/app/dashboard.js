@@ -20,7 +20,7 @@ async function load() {
   const st = S.state;
   $('#run-state').innerHTML = st.running ? `<span class="warn">Đang chạy: ${esc(st.step)}${st.table ? ' · ' + esc(st.table) : ''} · đã đọc ${n(st.rows)} dòng</span>` : st.lastError ? `<span class="bad">Lần trước: ${esc(st.lastError)}</span>` : `<span class="ok">Sẵn sàng</span>${st.lastOk ? ' · lấy số xong lúc ' + when(st.lastOk) : ''}`;
   $('#b-sync').disabled = st.running || !S.hasWh; $('#b-push').disabled = st.running || !S.hasPush;
-  $('#where').innerHTML = `Lưu tại <b>${esc(S.db)}</b> (${(S.dbBytes / 1048576).toFixed(1)} MB). Thư mục ${esc(S.lock)}. Số CCCD không lưu.${S.hasWh ? '' : ' <span class="bad">Chưa có khóa Warehouse.</span>'}`;
+  $('#where').innerHTML = (S.warn ? `<b class="bad">${esc(S.warn)}</b><br>` : '') + `Lưu tại <b>${esc(S.db)}</b> (${(S.dbBytes / 1048576).toFixed(1)} MB). Thư mục ${esc(S.lock)}. Số CCCD không lưu.${S.hasWh ? '' : ' <span class="bad">Chưa có khóa Warehouse.</span>'}`;
   $('#t-local').innerHTML = S.tables.map((t) => `<tr><td>${esc(t.label)}${t.full ? '' : ' <span class="pill">chưa chép xong</span>'}</td><td class="num">${n(t.rows)}</td><td>${when(t.lastRun)}</td><td class="num">${t.added || t.changed ? `+${n(t.added)}${t.changed ? ` · đổi ${n(t.changed)}` : ''}` : '—'}</td><td><button class="link" data-view="${esc(t.name)}" data-label="${esc(t.label)}">Xem</button></td></tr>`).join('');
   document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = { t: b.dataset.view, label: b.dataset.label, q: '', p: 0 }; $('#rows-q').value = ''; loadRows(); }));
   const push = new Map(S.pushes.map((p) => [p.kind, p]));

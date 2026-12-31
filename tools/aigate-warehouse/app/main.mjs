@@ -12,7 +12,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
 const HOME = process.env.AIGW_HOME || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local'), 'AIGateWarehouse');
@@ -30,17 +30,37 @@ function dataDir() {
   if (WIN && fs.existsSync('C:\\Users\\Admin')) return want;
   return path.join(os.homedir(), 'Desktop', 'Công việc', 'Warehouse');
 }
-const DATA = dataDir();
-fs.mkdirSync(DATA, { recursive: true });
+let DATA = dataDir();
+let dataWarn = '';
+try { fs.mkdirSync(DATA, { recursive: true }); } catch (e) { dataWarn = `Không tạo được thư mục ${DATA} (${e.code || e.message})`; }
 // Khóa thư mục: chỉ tài khoản Windows đang dùng (và hệ thống) mở được, bỏ quyền thừa hưởng
+// Mã định danh (SID) tài khoản Windows đang dùng: dùng SID thay tên để không sai với tài khoản Microsoft hay tên có dấu
+function mySid() {
+  const r = spawnSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+  return /"(S-1-[\d-]+)"/.exec(r.stdout || '')?.[1] || '';
+}
+const icacls = (args) => spawnSync('icacls', args, { encoding: 'utf8', windowsHide: true });
+// Thử ghi thật một file nhỏ: biết chắc chương trình ghi được vào thư mục
+function canWrite(dir) { const f = path.join(dir, '.thu-ghi'); try { fs.writeFileSync(f, String(Date.now())); fs.unlinkSync(f); return ''; } catch (e) { return e.code || e.message; } }
+// Trả quyền đầy đủ cho chính tài khoản này (chủ thư mục luôn được đổi quyền), dùng khi bản 2.0 lỡ khóa sai
+function repairFolder(dir) {
+  if (!WIN) return false;
+  const sid = mySid(); if (!sid) return false;
+  return icacls([dir, '/grant:r', `*${sid}:(OI)(CI)F`, '/T', '/C', '/Q']).status === 0;
+}
+// Khóa thư mục: cấp quyền cho tài khoản này và SYSTEM trước, ghi thử được rồi mới bỏ quyền thừa hưởng
 function lockFolder() {
   if (!WIN) return 'không phải Windows';
-  const flag = path.join(HOME, 'da-khoa-thu-muc.txt');
-  if (fs.existsSync(flag) && fs.readFileSync(flag, 'utf8').trim() === DATA) return 'đã khóa';
-  const me = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`;
-  const r = spawnSync('icacls', [DATA, '/inheritance:r', '/grant:r', `${me}:(OI)(CI)F`, '/grant:r', '*S-1-5-18:(OI)(CI)F', '/T', '/C', '/Q'], { encoding: 'utf8', windowsHide: true });
-  if (r.status === 0) { fs.writeFileSync(flag, DATA); return 'đã khóa'; }
-  return 'chưa khóa được: ' + (r.stderr || r.stdout || '').trim().slice(0, 200);
+  const flag = path.join(HOME, 'da-khoa-thu-muc-2.txt');
+  if (fs.existsSync(flag) && fs.readFileSync(flag, 'utf8').trim() === DATA && !canWrite(DATA)) return 'đã khóa, chỉ tài khoản Windows của anh mở được';
+  const sid = mySid();
+  if (!sid) return 'chưa khóa được: không đọc được tài khoản Windows';
+  const g = icacls([DATA, '/grant:r', `*${sid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '/T', '/C', '/Q']);
+  if (g.status !== 0 || canWrite(DATA)) return 'chưa khóa được: ' + (g.stderr || g.stdout || '').trim().slice(0, 160);
+  const r = icacls([DATA, '/inheritance:r', '/T', '/C', '/Q']);
+  if (r.status !== 0 || canWrite(DATA)) { icacls([DATA, '/inheritance:e', '/T', '/C', '/Q']); return 'chưa khóa được: ' + (r.stderr || r.stdout || '').trim().slice(0, 160); }
+  fs.writeFileSync(flag, DATA);
+  return 'đã khóa, chỉ tài khoản Windows của anh mở được';
 }
 
 // ---------- nhật ký (không bao giờ ghi khóa) ----------
@@ -84,8 +104,23 @@ export const TABLES = [
 ];
 const DROP = /^idcard/i; // số CCCD, ngày cấp, nơi cấp: không lưu cả trên máy
 const q = (n) => '"' + String(n).replace(/"/g, '""') + '"';
+// Mở cơ sở dữ liệu: không mở được thì sửa quyền thư mục rồi thử lại; vẫn không được thì lưu tạm trong thư mục chương trình và báo lên bảng điều khiển
+function openDb() {
+  const tryOpen = (dir) => { try { return new DatabaseSync(path.join(dir, 'warehouse.db')); } catch (e) { return e; } };
+  let r = tryOpen(DATA);
+  if (!(r instanceof Error)) return r;
+  if (repairFolder(DATA)) { r = tryOpen(DATA); if (!(r instanceof Error)) { say('Đã sửa quyền thư mục dữ liệu'); return r; } }
+  const why = canWrite(DATA);
+  const reason = why === 'EPERM' || why === 'EACCES' ? 'Windows chặn ghi (quyền thư mục, hoặc Bảo vệ thư mục của Windows Security chặn chương trình lạ ghi vào Desktop)' : why || r.message;
+  const fallback = path.join(HOME, 'du-lieu');
+  fs.mkdirSync(fallback, { recursive: true });
+  dataWarn = `Không mở được ${path.join(DATA, 'warehouse.db')}: ${reason}. Đang lưu tạm ở ${fallback}.`;
+  say(dataWarn);
+  DATA = fallback;
+  return new DatabaseSync(path.join(fallback, 'warehouse.db'));
+}
+const db = openDb();
 const DB_FILE = path.join(DATA, 'warehouse.db');
-const db = new DatabaseSync(DB_FILE);
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS _sync(name TEXT PRIMARY KEY, lastUpd TEXT, full INTEGER DEFAULT 0, resume INTEGER DEFAULT 0, lastRun INTEGER, added INTEGER DEFAULT 0, changed INTEGER DEFAULT 0, orderBy TEXT);
   CREATE TABLE IF NOT EXISTS _push(kind TEXT PRIMARY KEY, at INTEGER, ok INTEGER, text TEXT, upto INTEGER DEFAULT 0, first INTEGER DEFAULT 0);
@@ -390,7 +425,7 @@ function status() {
   const cfg = loadCfg();
   const sync = new Map(db.prepare('SELECT * FROM _sync').all().map((r) => [r.name, r]));
   return {
-    version: VERSION, data: DATA, db: DB_FILE, dbBytes: (() => { try { return fs.statSync(DB_FILE).size; } catch { return 0; } })(), lock: lockState, hasWh: !!(process.env.AIGW_KEYS_JSON ? readKey('warehouse') : fs.existsSync(path.join(HOME, 'warehouse.khoa'))), hasPush: !!(process.env.AIGW_KEYS_JSON ? readKey('aigate') : fs.existsSync(path.join(HOME, 'aigate.khoa'))), aigate: aigateUrl(),
+    version: VERSION, data: DATA, db: DB_FILE, warn: dataWarn, dbBytes: (() => { try { return fs.statSync(DB_FILE).size; } catch { return 0; } })(), lock: lockState, hasWh: !!(process.env.AIGW_KEYS_JSON ? readKey('warehouse') : fs.existsSync(path.join(HOME, 'warehouse.khoa'))), hasPush: !!(process.env.AIGW_KEYS_JSON ? readKey('aigate') : fs.existsSync(path.join(HOME, 'aigate.khoa'))), aigate: aigateUrl(),
     state: { ...state }, cfg, hours: `${FROM_HOUR}h–${TO_HOUR}h, ${EVERY_MIN} phút một lần`,
     tables: TABLES.map((t) => { const s = sync.get(t.name) || {}; return { name: t.name, label: t.label, rows: count(t.name), lastRun: s.lastRun || 0, added: s.added || 0, changed: s.changed || 0, full: !!s.full }; }),
     pushes: db.prepare('SELECT kind, at, ok, text FROM _push').all(),
