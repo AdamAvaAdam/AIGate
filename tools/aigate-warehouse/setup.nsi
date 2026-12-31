@@ -21,7 +21,7 @@ VIAddVersionKey "LegalCopyright" "Việt Tuấn - Hương Anh"
 !define MUI_ICON "aigate.ico"
 !define MUI_UNICON "aigate.ico"
 !define MUI_WELCOMEPAGE_TITLE "Cài AIGate Warehouse"
-!define MUI_WELCOMEPAGE_TEXT "Chương trình chỉ đọc Warehouse, không sửa gì trên Warehouse.$\r$\n$\r$\nMỗi giờ từ 8h đến 21h (khi máy mở và có VPN), nó chép đủ dữ liệu Warehouse về thư mục Desktop\Công việc\Warehouse trên máy anh (không lưu số CCCD). Anh chọn trên bảng điều khiển loại nào được đẩy lên AIGate; số điện thoại, địa chỉ không bao giờ được đẩy lên.$\r$\n$\r$\nSau khi cài, chương trình tự chạy mỗi lần anh mở máy. Bấm đúp chữ A cạnh đồng hồ để mở bảng điều khiển."
+!define MUI_WELCOMEPAGE_TEXT "Chương trình chỉ đọc Warehouse, không sửa gì trên Warehouse.$\r$\n$\r$\nMỗi giờ từ 8h đến 21h (khi máy mở và có VPN), nó chép đủ dữ liệu Warehouse về thư mục Desktop\Công việc\AI Gate trên máy anh (không lưu số CCCD). Anh chọn trên bảng điều khiển loại nào được đẩy lên AIGate; số điện thoại, địa chỉ không bao giờ được đẩy lên.$\r$\n$\r$\nSau khi cài, chương trình tự chạy mỗi lần anh mở máy. Bấm đúp chữ A cạnh đồng hồ để mở bảng điều khiển."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Mở AIGate Warehouse ngay"
 !define MUI_FINISHPAGE_RUN_FUNCTION RunApp
