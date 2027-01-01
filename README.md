@@ -111,6 +111,14 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Danh sách khách theo từng nhân viên (0.50.0)
+
+- Quản trị → Giao việc → **Copy danh sách khách**: chọn nhân viên, dán bảng khách hàng của người đó chép từ Warehouse (Tên, Mã, Nhóm mẹ, Phân hàng, Tỉnh, Huyện, Địa chỉ, … NVKD, Điện thoại, Đối tác, Điện thoại đối tác; có hoặc không dòng tiêu đề), xem trước rồi lưu.
+- Danh sách là gốc: khách trong danh sách về người đó. Dán lại cho một người thì thay cả danh sách cũ (khách không còn trong lần dán thì bỏ giữ). Sau ngày dán, đơn hàng của ai thì khách về người đó (có lịch sử); đơn cũ không kéo khách về.
+- Chỉ lưu tên, mã, nhóm, phân hàng, tỉnh, huyện, địa chỉ, người liên hệ và số điện thoại. Không lưu mã số thuế, CCCD, ngày cấp, nơi cấp, email, tên pháp nhân, nợ cố định. Bỏ các dòng Khách lẻ.
+- Khách trong danh sách mà 6 tháng nay chưa lấy hàng (kể cả phân hàng "Ko mua") vẫn được giao gọi, xếp sau khách đến nhịp, mỗi nhà cách ít nhất 14 ngày.
+- Việc hôm nay và thẻ khách hiện người liên hệ và số điện thoại bấm gọi được.
+
 ## Câu có file: tới 140 bước, đọc thêm nhiều loại file (0.49.0)
 - Anh yêu cầu ngày 31/12/2026: "file gì cũng cân tất", nâng hẳn số bước. Câu có file đính kèm (bất kỳ loại nào) được tới **140 bước** công cụ (tính, tra, đọc); câu không file 12 bước. Đổi ở Quản trị → Cài đặt (8–140).
 - AI tự dừng sớm khi xong việc. Ba chốt chặn, chạm cái nào trước thì AI dừng tính và tổng hợp câu trả lời từ phần đã làm (nói rõ phần chưa kịp làm, nhân viên bảo "làm tiếp" là chạy tiếp): **thời gian** (mặc định 10 phút), **tiền của câu** chạm 85% phần hạn mức còn lại của người hỏi trong chu kỳ, hoặc **trần một câu** (mặc định 50.000đ, áp cả người không giới hạn), hoặc ngân sách tháng còn lại.

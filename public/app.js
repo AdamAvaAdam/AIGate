@@ -3700,13 +3700,22 @@ function caResultForm(x) {
     <div class="row"><button class="btn primary">Lưu kết quả</button><button class="btn" type="button" data-cancel>Thôi</button></div>
   </form>`;
 }
+// Số điện thoại bấm gọi được (danh sách khách theo nhân viên, 0.50.0)
+const telA = (n) => `<a href="tel:${esc(n.replace(/[^\d+]/g, ''))}">${esc(n)}</a>`;
+function caContact(c) {
+  if (!c || !(c.phone || c.cphone || c.contact)) return '';
+  const nums = [...new Set([...(c.phone || '').split(' / '), ...(c.cphone || '').split(' / ')].filter(Boolean))];
+  return `<p class="ca-contact">${c.contact ? `${esc(c.contact)} · ` : ''}${nums.map(telA).join(' · ')}${c.cls ? ` <span class="tag">${esc(c.cls)}</span>` : ''}</p>`;
+}
 function caCardHtml(c) {
   if (!c) return '<p class="muted">Đang mở thẻ khách…</p>';
   if (c.error) return `<p class="muted">${esc(c.error)}</p>`;
   const invite = c.items.filter((i) => i.since > 14).slice(0, 2).map((i) => i.name);
   const zalo = `NPP Hương Anh kính chào Quý Đối Tác ${c.name}. ${invite.length ? `Hiện bên em có ${invite.join(' và ')} giá tốt, ` : ''}Quý Đối Tác cần lấy hàng em báo giá và giao ngay ạ.`;
   return `<div class="ca-card">
-    <p><b>${c.times} lần lấy</b> trong 6 tháng${c.cadence ? `, thường ${c.cadence} ngày một lần` : ''}, lần gần nhất ${caDate(c.last)}.</p>
+    ${c.contact?.addr ? `<p class="muted">${esc(c.contact.addr)}</p>` : ''}
+    ${!c.times ? '<p>6 tháng nay chưa lấy hàng.</p>' : ''}
+    <p${c.times ? '' : ' hidden'}><b>${c.times} lần lấy</b> trong 6 tháng${c.cadence ? `, thường ${c.cadence} ngày một lần` : ''}, lần gần nhất ${caDate(c.last)}.</p>
     ${c.months.length ? `<div class="tblwrap"><table class="tbl"><tr><th>Tháng</th><th>Đơn</th><th>Số máy</th><th>Tiền</th></tr>${c.months.map((m) => `<tr><td>${m.month.slice(5)}/${m.month.slice(0, 4)}</td><td>${m.orders}</td><td>${m.qty}</td><td>${mkMoney(m.net)}</td></tr>`).join('')}</table></div>` : ''}
     <p class="muted">Hay lấy</p><ul class="notes">${c.items.slice(0, 8).map((i) => `<li><span>${esc(i.name)} · ${i.times} lần, ${i.qty} máy · lần cuối ${caDate(i.last)}</span></li>`).join('')}</ul>
     ${c.missing?.length ? `<p class="muted">Các nhà cùng danh sách đang lấy mà nhà này chưa lấy</p><ul class="notes">${c.missing.map((i) => `<li><span>${esc(i.name)} · ${i.shops} nhà</span></li>`).join('')}</ul>` : ''}
@@ -3725,6 +3734,7 @@ function renderCalls() {
     const last = (x.history || []).at(-1);
     return `<div class="tab card ca-item${x.done ? ' ca-done' : ''}" data-id="${esc(x.id)}">
       <div class="ca-top"><span class="ca-box" aria-hidden="true">${x.done ? '☑' : '☐'}</span><span class="ca-n">${r.items.indexOf(x) + 1}.</span><b class="ca-name">${esc(x.name)}</b><span class="tag">Gọi hàng</span>${x.status !== 'todo' ? `<span class="tag">${esc(x.auto || caStatus[x.status] || x.status)}</span>` : ''}</div>
+      ${caContact(x.contact)}
       ${x.carry ? `<p class="ca-carry">${esc(x.carry)}</p>` : ''}
       <p class="ca-why">${esc(x.reason)}</p>${x.invite ? `<p class="ca-invite"><b>${esc(x.invite)}</b></p>` : ''}
       ${last ? `<p class="ca-note"><span class="muted">${caTime(last.at)} · ${esc(r.results[last.result] || last.result)}${last.follow ? ' ngày ' + caDate(last.follow) : ''}:</span> ${esc(last.note)}</p>` : ''}
@@ -3784,7 +3794,7 @@ async function loadCallsAdmin() {
   $('#sl-staff').innerHTML = SL.staff.length ? `<tr><th>Tên trong báo cáo</th><th>Tài khoản AIGate</th></tr>` + SL.staff.map((s) => `<tr><td>${esc(s.name)}</td><td><select data-staff="${esc(s.key)}">${opts(s.u)}</select></td></tr>`).join('') : '<tr><td class="muted">Dán số trước, tên nhân viên sẽ hiện ở đây.</td></tr>';
   $$('#sl-staff [data-staff]').forEach((el) => (el.onchange = async () => { try { await api('/api/admin/sales/staff', { body: { key: el.dataset.staff, u: el.value } }); toast('Đã nối.'); loadCallsAdmin(); } catch (e) { toast(e.message); } }));
   $('#sl-to').innerHTML = `<option value="">— chọn người nhận —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}">${esc(x.name || x.u)}</option>`).join('') + '<option value="-">Bỏ giữ (chưa ai giữ)</option>';
-  renderSlMeta(); renderSlCust();
+  renderSlMeta(); renderSlCust(); renderSlNv();
   const nm = (u) => SL.users.find((x) => x.u === u)?.name || u;
   $('#sl-board').innerHTML = SL.board.length ? `<tr><th>Người</th><th>Khách</th><th>Việc</th><th>Đã gọi</th><th>Xong</th><th>Có đơn</th><th>Hẹn lấy</th><th>Không nghe</th><th>Chưa cần</th><th>Chỉ tiêu</th><th></th></tr>` + SL.board.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.owned}</td><td>${b.built ? b.total : '<span class="muted">chưa mở</span>'}</td><td>${b.called}</td><td>${b.done}</td><td>${b.co_don}</td><td>${b.hen_lay}</td><td>${b.khong_nghe}</td><td>${b.chua_can}</td><td><input type="number" min="5" max="150" value="${b.quota}" data-quota="${esc(b.u)}" style="width:70px"></td><td><button class="link" data-see="${esc(b.u)}">Xem từng dòng</button></td></tr>`).join('') : '<tr><td class="muted">Chưa giao khách cho ai.</td></tr>';
   $$('#sl-board [data-see]').forEach((b) => (b.onclick = () => { CA = { ...CA, u: b.dataset.see, day: '', form: '', card: {} }; show('#v-calls'); loadCalls(); }));
@@ -3841,6 +3851,49 @@ $('#sl-q').oninput = renderSlCust;
 $('#sl-f').onchange = renderSlCust;
 $('#sl-area').onchange = renderSlCust;
 $('#sl-own').onchange = renderSlCust;
+const looseVi = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// 0.50.0: dán danh sách khách theo từng nhân viên
+let SLnv = '';
+function renderSlNv() {
+  const cur = $('#sl-nv-u').value;
+  $('#sl-nv-u').innerHTML = `<option value="">— chọn nhân viên —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}"${x.u === cur ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))}${SL.listAt?.[x.u] ? ` (đã dán ${caDate(SL.listAt[x.u])})` : ''}</option>`).join('');
+  const l = SL.staffLists?.[0];
+  $('#sl-nv-state').textContent = l ? `Lần dán gần nhất ${caTime(l.at)}: ${l.n} khách cho ${SL.users.find((x) => x.u === l.u)?.name || l.u}.` : 'Chưa dán danh sách theo nhân viên.';
+}
+$('#sl-nv-open').onclick = () => { $('#sl-nv').classList.remove('hidden'); $('#sl-nv-u').focus(); };
+$('#sl-nv-close').onclick = () => { $('#sl-nv').classList.add('hidden'); };
+const slNvReset = () => { $('#sl-nv-save').disabled = true; SLnv = ''; };
+$('#sl-nv-text').oninput = slNvReset; $('#sl-nv-u').onchange = slNvReset;
+$('#sl-nv-preview').onclick = async () => {
+  const u = $('#sl-nv-u').value, text = $('#sl-nv-text').value;
+  if (!u) return toast('Chọn nhân viên trước.');
+  if (!text.trim()) return toast('Dán bảng khách hàng vào ô trước.');
+  $('#sl-nv-out').textContent = 'Đang đọc…';
+  try {
+    const r = await api('/api/admin/sales/stafflist/preview?u=' + encodeURIComponent(u), { raw: true, body: text, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    SLnv = text; $('#sl-nv-save').disabled = false; $('#sl-nv-out').textContent = '';
+    const differ = r.staffNames.length && !r.staffNames.some((n) => looseVi(n) === looseVi(r.name));
+    $('#sl-nv-prev').innerHTML = `<div class="sl-prev">
+      <p><b>${r.n} khách</b> giao cho <b>${esc(r.name)}</b>${r.staffNames.length ? ` (cột NVKD: ${esc(r.staffNames.join(', '))})` : ''}. ${r.isNew ? `${r.isNew} khách mới chưa có trong AIGate.` : ''}</p>
+      ${differ ? `<p>⚠ Tên trong cột NVKD khác tên tài khoản bạn chọn. Kiểm tra lại đã chọn đúng người chưa.</p>` : ''}
+      <p class="muted">Phân hàng: ${r.classes.map(([k, v]) => `${esc(k)} ${v}`).join(' · ')}. ${r.noPhone ? `${r.noPhone} khách không có số điện thoại.` : 'Khách nào cũng có số điện thoại.'}</p>
+      ${r.removed ? `<p>Thay danh sách cũ: ${r.removed} khách ${esc(r.name)} đang giữ mà không có trong lần dán này sẽ bỏ giữ${r.removedSample.length ? ` (vd ${r.removedSample.slice(0, 5).map((x) => esc(x.name)).join(', ')})` : ''}.</p>` : ''}
+      ${r.fromOthers ? `<p>${r.fromOthers} khách đang do người khác giữ sẽ chuyển sang ${esc(r.name)}${r.fromOthersSample.length ? ` (vd ${r.fromOthersSample.slice(0, 5).map((x) => `${esc(x.name)} từ ${esc(x.fromName)}`).join(', ')})` : ''}.</p>` : ''}
+      ${r.warnings.length ? `<ul class="notes">${r.warnings.map((w) => `<li><span>${esc(w)}</span></li>`).join('')}</ul>` : ''}
+    </div>`;
+  } catch (e) { $('#sl-nv-out').textContent = ''; $('#sl-nv-prev').innerHTML = ''; toast(e.message); }
+};
+$('#sl-nv-save').onclick = async () => {
+  const u = $('#sl-nv-u').value;
+  if (!SLnv || !u) return;
+  $('#sl-nv-save').disabled = true; $('#sl-nv-out').textContent = 'Đang lưu…';
+  try {
+    const r = await api('/api/admin/sales/stafflist/import?u=' + encodeURIComponent(u), { raw: true, body: SLnv, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    toast(`Đã lưu ${r.saved.n} khách cho ${r.name}${r.saved.removed ? `, bỏ ${r.saved.removed} khách cũ` : ''}${r.saved.moved ? `, chuyển ${r.saved.moved} khách từ người khác` : ''}.`);
+    $('#sl-nv-text').value = ''; $('#sl-nv-prev').innerHTML = ''; $('#sl-nv-out').textContent = ''; SLnv = '';
+    loadCallsAdmin();
+  } catch (e) { $('#sl-nv-out').textContent = ''; $('#sl-nv-save').disabled = false; toast(e.message); }
+};
 $('#sl-cl').oninput = () => { $('#sl-cl-save').disabled = true; };
 let SLcl = '';
 $('#sl-cl-preview').onclick = async () => {

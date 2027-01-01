@@ -1157,3 +1157,9 @@ dialog#dlg-area .mk-card{display:flex;flex-direction:column}
 .gv-head-dot[hidden]{display:none}
 .gv-head.done{background:linear-gradient(135deg,#2e9e6a,#1f7a50);box-shadow:0 4px 12px rgba(31,122,80,.35)}
 @media (max-width:820px){.gv-head-t{display:none}.gv-head{padding:6px 7px 6px 10px}}
+
+/* 0.50.0 danh sách khách theo nhân viên, số điện thoại trên việc */
+.sl-nv{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
+.sl-old{margin:10px 0}
+.ca-contact{margin:2px 0 6px;font-size:13.5px}
+.ca-contact a{font-weight:600;text-decoration:none}
