@@ -113,5 +113,16 @@ try {
   assert.equal(card.times, 0); assert.equal(card.contact.phone, '0915838870');
   // Sơn Hạnh gọi rồi: 14 ngày sau mới giao lại
   assert.equal((await call('/api/calls/result', { id: '0321.009', result: 'chua_can', why: 'con_hang', note: 'Chị Hạnh bảo còn hàng, tháng sau gọi lại.' })).status, 200);
+  // 0.51.0: Tổng quan > Giao việc: cả đội, mỗi người một dòng
+  await as('dung', 'matkhau123');
+  const tm = (await call('/api/admin/sales/team')).j;
+  assert.equal(tm.day, today); assert.ok(tm.days.includes(today));
+  const rc = tm.rows.find((x) => x.u === 'cuc');
+  assert.equal(rc.total, 1); assert.equal(rc.called, 1); assert.equal(rc.pct, 100); assert.equal(rc.chua_can, 1); assert.ok(rc.first > 0 && rc.last >= rc.first);
+  const rb = tm.rows.find((x) => x.u === 'binh');
+  assert.equal(rb.built, false); assert.equal(rb.owned, 1);
+  assert.equal(tm.team.called, 1); assert.equal(tm.team.people, 2); assert.equal(tm.team.opened, 1);
+  assert.equal((await call('/api/admin/sales/team?day=' + iso(-3))).j.rows.find((x) => x.u === 'cuc').built, false);
+  who = 'cuc'; assert.equal((await call('/api/admin/sales/team')).status, 403, 'nhân viên không xem được');
   console.log('✓ 0.50.0: danh sách khách theo nhân viên (26 cột, có hoặc không tiêu đề), danh sách là gốc, dán lại thay danh sách cũ, đơn cũ không kéo khách về, khách chưa lấy hàng vẫn được giao gọi, số điện thoại bấm gọi, không lưu CCCD/MST/email');
 } finally { srv.kill(); }

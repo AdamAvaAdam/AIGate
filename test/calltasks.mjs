@@ -117,3 +117,13 @@ orders.sort((a, b) => (a.date < b.date ? -1 : 1));
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');
   console.log('✓ lọc theo sản phẩm và theo khách');
 }
+
+// 0.51.0: bảng đội chỉ đếm kết quả ghi trong ngày (việc chuyển từ hôm trước mang lịch sử cũ)
+{
+  const CT = Calls;
+  const ct = new CT(fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-sum-')));
+  const d = { day: '2027-01-02', items: [{ id: 'a', history: [{ day: '2027-01-01', at: 1, result: 'khong_nghe' }] }, { id: 'b', done: true, history: [{ day: '2027-01-01', at: 2, result: 'khong_nghe' }, { day: '2027-01-02', at: 50, result: 'co_don' }, { day: '2027-01-02', at: 90, result: 'hen_lay' }] }] };
+  const s = ct.summary(d);
+  assert.equal(s.called, 1); assert.equal(s.khong_nghe, 0); assert.equal(s.co_don, 1); assert.equal(s.hen_lay, 1); assert.equal(s.first, 50); assert.equal(s.last, 90); assert.equal(s.done, 1);
+  console.log('✓ summary chỉ đếm trong ngày');
+}

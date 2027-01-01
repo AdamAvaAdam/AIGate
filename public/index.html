@@ -314,6 +314,7 @@
       </nav>
       <div class="tabs" id="ad-tabs">
         <button data-tab="t-dash" data-grp="g-dash" class="on">Tổng quan</button>
+        <button data-tab="t-team" data-grp="g-dash">Giao việc</button>
         <button data-tab="t-users" data-grp="g-people">Tài khoản</button>
         <button data-tab="t-org" data-grp="g-people">Bộ phận &amp; vai trò</button>
         <button data-tab="t-zalo" data-grp="g-people">Zalo trực</button>
@@ -332,6 +333,13 @@
       <div id="t-dash" class="tab dash">
         <div class="dash-grid" id="dash-grid"><p class="muted dash-wait">Đang lấy số liệu…</p></div>
         <div class="row dash-foot"><button class="btn" type="button" id="dash-refresh">Làm mới</button><span class="muted" id="dash-at"></span></div>
+      </div>
+      <div id="t-team" class="tab card hidden">
+        <div class="row tm-head"><h2 style="margin:0">Giao việc cả đội</h2><select id="tm-day" style="width:auto"></select><button class="btn" type="button" id="tm-refresh">Làm mới</button><span class="muted" id="tm-at"></span></div>
+        <div class="tm-cards" id="tm-cards"></div>
+        <p class="muted" id="tm-note"></p>
+        <div class="tblwrap"><table class="tbl tm-tbl" id="tm-rows"></table></div>
+        <p class="muted">Bấm vào một người để xem từng việc, kết quả và ghi chú của người đó trong ngày này.</p>
       </div>
       <div id="t-key" class="tab card hidden">
         <h2>Khóa API Claude Console</h2>

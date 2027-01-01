@@ -43,7 +43,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.50.2';
+const VERSION = '0.51.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -3639,6 +3639,30 @@ async function route(req, res) {
       const board = us.map((x) => { const owned = ownedBy(x.u, cfg).size; if (!owned) return null; const d = calls.getDay(x.u, callToday()); return { u: x.u, name: x.name || x.u, dept: x.dept || '', owned, quota: callQuota(x.u, cfg), ...calls.summary(d), built: !!d }; }).filter(Boolean);
       return send(res, 200, { span: sales.span(), pastes: (cfg.pastes || []).slice(0, 15), staff: Object.entries(cfg.staff || {}).map(([key, v]) => ({ key, name: v.name, u: v.u || '' })).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
         users: us.map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '' })), customers: list, staffLists: (cfg.staffLists || []).slice(0, 20), listAt: cfg.listAt || {}, board, today: callToday(), ownerLog: (cfg.ownerLog || []).slice(0, 300), custImports: (cfg.custImports || []).slice(0, 5), storage: { kind: sales.storage, note: gvNote, ...(gvSql && !gvBroken ? { counts: gvSql.counts() } : {}) } }, { 'Cache-Control': 'no-store' });
+    }
+    // 0.51.0: Tổng quan > Giao việc — cả đội một ngày, mỗi người một dòng, dòng tổng
+    if (p === '/api/admin/sales/team' && m === 'GET') {
+      const cfg = sales.config();
+      const today = callToday();
+      const qd = url.searchParams.get('day') || '';
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(qd) ? qd : today;
+      const us = users().filter((x) => x.active !== false);
+      const rows = [], allDays = new Set([today]);
+      for (const x of us) {
+        let ds = []; try { ds = calls.days(x.u); } catch {}
+        const owned = ownedBy(x.u, cfg).size;
+        if (!owned && !ds.length) continue;
+        ds.forEach((d) => allDays.add(d));
+        const d = calls.getDay(x.u, day);
+        const s = calls.summary(d);
+        rows.push({ u: x.u, name: x.name || x.u, dept: x.dept || '', owned, quota: callQuota(x.u, cfg), built: !!d, ...s, pct: s.total ? Math.round((s.called / s.total) * 100) : 0 });
+      }
+      rows.sort((a, b) => b.pct - a.pct || a.name.localeCompare(b.name, 'vi'));
+      const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
+      const team = { people: rows.length, opened: rows.filter((r) => r.built).length, total: sum('total'), called: sum('called'), done: sum('done'), co_don: sum('co_don'), hen_lay: sum('hen_lay'), khong_nghe: sum('khong_nghe'), chua_can: sum('chua_can') };
+      team.pct = team.total ? Math.round((team.called / team.total) * 100) : 0;
+      const hourVn = new Date(Date.now() + 7 * 3600000).getUTCHours();
+      return send(res, 200, { day, today, days: [...allDays].sort().reverse().slice(0, 60), late: day < today || (day === today && hourVn >= 17), rows, team, dataTo: sales.span()?.to || '' });
     }
     if (p === '/api/admin/sales/staff' && m === 'POST') {
       const b = await readJsonBody(req);

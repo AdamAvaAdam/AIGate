@@ -111,6 +111,12 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Tổng quan > Giao việc (0.51.0)
+
+- Thẻ mới **Giao việc** cạnh Tổng quan trong Quản trị: chọn ngày (hôm nay hoặc ngày trước), xem cả đội: đã gọi trên số việc giao và phần trăm, có đơn, hẹn lấy, không nghe, chưa cần, số người đã mở việc.
+- Mỗi người một dòng: thanh tiến độ, từng kết quả, giờ cuộc đầu và cuộc cuối, số khách đang giữ; người chưa mở việc ghi rõ. Từ 17h (và các ngày đã qua) ai gọi chưa tới một nửa việc thì tô đỏ. Bấm vào một người để mở danh sách việc của người đó trong ngày đã chọn.
+- Sửa cách đếm: việc chuyển từ hôm trước mang theo kết quả cũ, giờ chỉ đếm kết quả ghi trong chính ngày đó (cả ở bảng Hôm nay từng người).
+
 ## Tự nhận cột khi bảng xếp khác thứ tự (0.50.2)
 
 - Bravo có máy xếp cột bảng khách hàng khác thứ tự và không chép dòng tiêu đề. Khi bảng không theo mẫu 26 cột, máy tự nhận cột theo nội dung: cột Phân hàng (Loại 1/2/3, Ko mua, Tổng hợp, Bán buôn…), cột NVKD (tên nhân viên đã có trong AIGate, hoặc một tên người lặp lại ở hầu hết các dòng), cột Email làm mốc cho Điện thoại, Đối tác, ĐT đối tác ngay sau nó, cột Địa chỉ là cột chữ dài đầu tiên, Tỉnh và Huyện ngay sau Phân hàng.

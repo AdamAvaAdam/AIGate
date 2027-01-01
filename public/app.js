@@ -1330,7 +1330,7 @@ $('#ar-save').onclick = async () => {
 
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-dash', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-zalo', 't-calls'], admin: ['t-dash', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-calls'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-dash', 't-team', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-zalo', 't-calls'], admin: ['t-dash', 't-team', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-calls'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -1464,6 +1464,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
   if (b.dataset.tab === 't-calls') loadCallsAdmin();
+  if (b.dataset.tab === 't-team') loadTeam();
   if (b.dataset.tab === 't-market') loadMarketAdmin();
   if (b.dataset.tab === 't-promo') loadPromoAdmin();
   if (b.dataset.tab === 't-wx') { loadWxAdmin(); loadMvAdmin(); }
@@ -3852,6 +3853,27 @@ $('#sl-f').onchange = renderSlCust;
 $('#sl-area').onchange = renderSlCust;
 $('#sl-own').onchange = renderSlCust;
 const looseVi = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// 0.51.0: Tổng quan > Giao việc: cả đội một ngày, bấm vào một người để xem từng việc
+let TM = { day: '' };
+const hhmm = (ms) => (ms ? new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '');
+async function loadTeam() {
+  let r; try { r = await api('/api/admin/sales/team' + (TM.day ? '?day=' + TM.day : '')); } catch (e) { $('#tm-note').textContent = e.message; return; }
+  TM.day = r.day;
+  const dl = (d) => (d === r.today ? 'Hôm nay ' : '') + d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4);
+  $('#tm-day').innerHTML = r.days.map((d) => `<option value="${d}"${d === r.day ? ' selected' : ''}>${dl(d)}</option>`).join('');
+  $('#tm-at').textContent = 'Lấy lúc ' + hhmm(Date.now());
+  const t = r.team;
+  const card = (n, v, sub = '') => `<div class="tm-card"><b>${v}</b><span>${n}</span>${sub ? `<small class="muted">${sub}</small>` : ''}</div>`;
+  $('#tm-cards').innerHTML = card('Đã gọi', `${t.called}/${t.total}`, `${t.pct}% việc giao`) + card('Có đơn', t.co_don) + card('Hẹn lấy', t.hen_lay) + card('Không nghe', t.khong_nghe) + card('Chưa cần', t.chua_can) + card('Đã mở việc', `${t.opened}/${t.people}`, 'người');
+  $('#tm-note').textContent = (r.late ? 'Người gọi chưa tới một nửa việc tô đỏ. ' : 'Đến 17h người gọi chưa tới một nửa việc sẽ tô đỏ. ') + (r.dataTo ? `Số bán hàng đã dán đến ${r.dataTo.slice(8, 10)}/${r.dataTo.slice(5, 7)}.` : '');
+  $('#tm-rows').innerHTML = r.rows.length ? `<tr><th>Người</th><th>Tiến độ</th><th>Có đơn</th><th>Hẹn lấy</th><th>Không nghe</th><th>Chưa cần</th><th>Cuộc đầu</th><th>Cuộc cuối</th><th>Khách giữ</th></tr>` + r.rows.map((x) => {
+    const low = r.late && x.total && x.pct < 50;
+    return `<tr class="tm-row${low ? ' tm-low' : ''}" data-tm="${esc(x.u)}" tabindex="0"><td><b>${esc(x.name)}</b></td><td>${x.built ? `<div class="tm-prog"><div class="ca-bar"><i style="width:${x.pct}%"></i></div><span>${x.called}/${x.total} (${x.pct}%)</span></div>` : '<span class="muted">chưa mở việc</span>'}</td><td>${x.co_don}</td><td>${x.hen_lay}</td><td>${x.khong_nghe}</td><td>${x.chua_can}</td><td>${hhmm(x.first)}</td><td>${hhmm(x.last)}</td><td>${x.owned}</td></tr>`;
+  }).join('') : '<tr><td class="muted">Chưa có ai được giao khách.</td></tr>';
+  $$('#tm-rows [data-tm]').forEach((tr) => (tr.onclick = tr.onkeydown = (e) => { if (e.type === 'keydown' && e.key !== 'Enter') return; CA = { ...CA, u: tr.dataset.tm, day: r.day === r.today ? '' : r.day, form: '', card: {} }; show('#v-calls'); loadCalls(); }));
+}
+$('#tm-day').onchange = (e) => { TM.day = e.target.value; loadTeam(); };
+$('#tm-refresh').onclick = () => loadTeam();
 // 0.50.0: dán danh sách khách theo từng nhân viên
 let SLnv = '';
 function renderSlNv() {
