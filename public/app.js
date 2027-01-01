@@ -3857,8 +3857,15 @@ let SLnv = '';
 function renderSlNv() {
   const cur = $('#sl-nv-u').value;
   $('#sl-nv-u').innerHTML = `<option value="">— chọn nhân viên —</option>` + SL.users.map((x) => `<option value="${esc(x.u)}"${x.u === cur ? ' selected' : ''}>${esc((x.name || x.u) + (x.dept ? ' · ' + x.dept : ''))}${SL.listAt?.[x.u] ? ` (đã dán ${caDate(SL.listAt[x.u])})` : ''}</option>`).join('');
-  const l = SL.staffLists?.[0];
-  $('#sl-nv-state').textContent = l ? `Lần dán gần nhất ${caTime(l.at)}: ${l.n} khách cho ${SL.users.find((x) => x.u === l.u)?.name || l.u}.` : 'Chưa dán danh sách theo nhân viên.';
+  const nmU = (u) => SL.users.find((x) => x.u === u)?.name || u;
+  const seen = new Set();
+  const recent = (SL.staffLists || []).filter((l) => !seen.has(l.u) && seen.add(l.u));
+  $('#sl-nv-state').innerHTML = recent.length ? `Đã dán: ${recent.map((l) => `${esc(nmU(l.u))} ${l.n} khách (${caTime(l.at)})${l.undone ? ' <span class="tag off">đã hoàn tác</span>' : ` <button class="link" data-undo="${esc(l.u)}">Hoàn tác</button>`}`).join(' · ')}` : 'Chưa dán danh sách theo nhân viên.';
+  $$('#sl-nv-state [data-undo]').forEach((b) => (b.onclick = async () => {
+    const u = b.dataset.undo;
+    if (!confirm(`Đưa danh sách khách của ${nmU(u)} về như trước lần dán gần nhất? Người giữ khách, thông tin khách và tên nhân viên lần dán đó ghi vào sẽ trở lại như cũ.`)) return;
+    try { const r = await api('/api/admin/sales/stafflist/undo', { body: { u } }); toast(`Đã hoàn tác lần dán của ${nmU(u)}: ${r.cat} khách, ${r.owners} người giữ, bỏ ${r.staff} tên nhân viên ghi nhầm.`); loadCallsAdmin(); } catch (e) { toast(e.message); }
+  }));
 }
 $('#sl-nv-open').onclick = () => { $('#sl-nv').classList.remove('hidden'); $('#sl-nv-u').focus(); };
 $('#sl-nv-close').onclick = () => { $('#sl-nv').classList.add('hidden'); };
@@ -3876,6 +3883,7 @@ $('#sl-nv-preview').onclick = async () => {
     $('#sl-nv-prev').innerHTML = `<div class="sl-prev">
       <p><b>${r.n} khách</b> giao cho <b>${esc(r.name)}</b>${r.staffNames.length ? ` (cột NVKD: ${esc(r.staffNames.join(', '))})` : ''}. ${r.isNew ? `${r.isNew} khách mới chưa có trong AIGate.` : ''}</p>
       ${differ ? `<p>⚠ Tên trong cột NVKD khác tên tài khoản bạn chọn. Kiểm tra lại đã chọn đúng người chưa.</p>` : ''}
+      ${r.sample?.length ? `<div class="tblwrap"><table class="tbl"><tr><th>Mã</th><th>Tên</th><th>Nhóm</th><th>Phân hàng</th><th>NVKD</th><th>Điện thoại</th></tr>${r.sample.map((x) => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.group)}</td><td>${esc(x.cls)}</td><td>${esc(x.staff || '')}</td><td>${esc(x.phone)}</td></tr>`).join('')}</table></div><p class="muted">Anh xem 5 dòng đầu đã đúng cột chưa rồi hãy lưu.</p>` : ''}
       <p class="muted">Phân hàng: ${r.classes.map(([k, v]) => `${esc(k)} ${v}`).join(' · ')}. ${r.noPhone ? `${r.noPhone} khách không có số điện thoại.` : 'Khách nào cũng có số điện thoại.'}</p>
       ${r.removed ? `<p>Thay danh sách cũ: ${r.removed} khách ${esc(r.name)} đang giữ mà không có trong lần dán này sẽ bỏ giữ${r.removedSample.length ? ` (vd ${r.removedSample.slice(0, 5).map((x) => esc(x.name)).join(', ')})` : ''}.</p>` : ''}
       ${r.fromOthers ? `<p>${r.fromOthers} khách đang do người khác giữ sẽ chuyển sang ${esc(r.name)}${r.fromOthersSample.length ? ` (vd ${r.fromOthersSample.slice(0, 5).map((x) => `${esc(x.name)} từ ${esc(x.fromName)}`).join(', ')})` : ''}.</p>` : ''}

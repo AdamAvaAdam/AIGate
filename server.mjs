@@ -43,7 +43,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.50.0';
+const VERSION = '0.50.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -3613,12 +3613,20 @@ async function route(req, res) {
       const imp = sales.staffListImpact(parsed, to);
       const sum = { u: to, name: tu.name || to, n: parsed.list.length, staffNames: parsed.staffNames, classes: parsed.classes, noPhone: parsed.noPhone, warnings: parsed.warnings, isNew: imp.isNew,
         removed: imp.removed.length, removedSample: imp.removed.slice(0, 10), fromOthers: imp.fromOthers.length, fromOthersSample: imp.fromOthers.slice(0, 10).map((x) => ({ ...x, fromName: users().find((y) => y.u === x.from)?.name || x.from })),
-        sample: parsed.list.slice(0, 5).map((x) => ({ code: x.code, name: x.name, cls: x.cls, group: x.group, phone: x.phone ? x.phone.replace(/\d(?=\d{3})/g, '•') : '' })) };
+        sample: parsed.list.slice(0, 5).map((x) => ({ code: x.code, name: x.name, cls: x.cls, group: x.group, staff: x.staff, phone: x.phone ? x.phone.replace(/\d(?=\d{3})/g, '•') : '' })) };
       if (p.endsWith('/preview')) return send(res, 200, sum);
       const r = sales.importStaffList(parsed, to, { by: u.u, today: callToday() });
       logErr('sales', `${u.u} dán danh sách ${r.n} khách cho ${to}: thêm ${r.added}, cập nhật ${r.updated}, bỏ ${r.removed} khách cũ, chuyển ${r.moved} từ người khác`);
       setTimeout(weatherTick, 2000).unref();
       return send(res, 200, { ok: true, ...sum, saved: r });
+    }
+    if (p === '/api/admin/sales/stafflist/undo' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try {
+        const r = sales.undoStaffList(String(b.u || ''), { by: u.u });
+        logErr('sales', `${u.u} hoàn tác lần dán danh sách khách của ${b.u}: ${r.cat} khách, ${r.owners} người giữ, ${r.staff} tên nhân viên${r.legacy ? ' (dựng lại từ dấu vết)' : ''}`);
+        return send(res, 200, { ok: true, ...r });
+      } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if (p === '/api/admin/sales/alias' && m === 'POST') {
       const b = await readJsonBody(req);

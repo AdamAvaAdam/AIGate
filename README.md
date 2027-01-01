@@ -111,6 +111,13 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Dán danh sách an toàn hơn và Hoàn tác (0.50.1)
+
+- Bảng dán không có dòng tiêu đề thì đọc theo mẫu 26 cột của bảng khách hàng Warehouse. Nếu cột NVKD hoặc Phân hàng không đúng chỗ (bảng thiếu hay thừa cột) thì báo lỗi và không lưu; anh chép cả dòng tiêu đề của bảng thì máy đọc theo tên cột.
+- Cột NVKD chỉ nhận tên người (không số, không @, không dấu phẩy); giá trị khác bỏ qua và có cảnh báo. Mỗi lần dán nối tối đa 3 tên NVKD với tài khoản.
+- Xem trước hiện 5 dòng đầu (Mã, Tên, Nhóm, Phân hàng, NVKD, Điện thoại) để anh nhìn đã đúng cột chưa.
+- Mỗi lần dán lưu ảnh chụp trước đó (`undo` trong cấu hình bán hàng, mỗi người một lần gần nhất). Nút **Hoàn tác** cạnh tên người vừa dán đưa danh mục khách, người giữ khách và tên NVKD về như trước lần dán, có ghi lịch sử. Lần dán làm bằng 0.50.0 (chưa có ảnh chụp) thì dựng lại từ dấu vết: bỏ các cột đã đọc vào của lần dán đó, bỏ tên NVKD không phải tên người, người giữ khách về như trước lần dán, đơn hàng nhận lại khách theo tên.
+
 ## Danh sách khách theo từng nhân viên (0.50.0)
 
 - Quản trị → Giao việc → **Copy danh sách khách**: chọn nhân viên, dán bảng khách hàng của người đó chép từ Warehouse (Tên, Mã, Nhóm mẹ, Phân hàng, Tỉnh, Huyện, Địa chỉ, … NVKD, Điện thoại, Đối tác, Điện thoại đối tác; có hoặc không dòng tiêu đề), xem trước rồi lưu.
