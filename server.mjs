@@ -30,7 +30,7 @@ import { appIcon } from './lib/icon.mjs';
 import { genVapid, sendPush, allowedEndpoint } from './lib/push.mjs';
 import { Reminders, parseVnTime, fmtVn, fromNow, REPEATS } from './lib/remind.mjs';
 import { Customers, FIELDS as CUST_FIELDS } from './lib/customers.mjs';
-import { Sales, parseSalesPaste, parseCustomerList, parseStaffList, MAX_PASTE as SALES_MAX, areaOf } from './lib/sales.mjs';
+import { Sales, parseSalesPaste, parseCustomerList, parseStaffList, personLike, MAX_PASTE as SALES_MAX, areaOf } from './lib/sales.mjs';
 import { SqlStore, migrateFromFiles } from './lib/gvstore.mjs';
 import { WasmDatabaseSync } from './lib/sqlite.mjs';
 import { Calls, RESULTS as CALL_RESULTS, NO_REASONS as CALL_REASONS, DEFAULT_QUOTA as CALL_QUOTA, HISTORY_DAYS as CALL_HIST, addDays, vnToday as callToday, byProduct as callByProduct, byCustomer as callByCustomer } from './lib/calltasks.mjs';
@@ -43,7 +43,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.50.1';
+const VERSION = '0.50.2';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -3608,7 +3608,7 @@ async function route(req, res) {
       const tu = users().find((x) => x.u === to && x.active !== false);
       if (!tu) return send(res, 400, { error: 'Chọn nhân viên trước' });
       let text; try { text = (await readBody(req, SALES_MAX + 4096)).toString('utf8'); } catch (e) { return send(res, e.code || 400, { error: e.code === 413 ? 'Danh sách quá lớn' : 'Không đọc được khối dán' }); }
-      let parsed; try { parsed = parseStaffList(text); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
+      let parsed; try { const sc = sales.config(); parsed = parseStaffList(text, { knownStaff: [...Object.values(sc.staff || {}).map((x) => x.name), ...users().map((x) => x.name || '')].filter((n) => n && personLike(n)) }); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
       if (!parsed.list.length) return send(res, 400, { error: 'Không thấy khách nào. Anh chép bảng khách hàng trên Warehouse (cột Tên, Mã, Nhóm mẹ, … NVKD, Điện thoại) rồi dán vào.', warnings: parsed.warnings });
       const imp = sales.staffListImpact(parsed, to);
       const sum = { u: to, name: tu.name || to, n: parsed.list.length, staffNames: parsed.staffNames, classes: parsed.classes, noPhone: parsed.noPhone, warnings: parsed.warnings, isNew: imp.isNew,

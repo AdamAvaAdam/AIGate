@@ -26,6 +26,17 @@ const hdrShift = [hdrFull[0], hdrFull[1], hdrFull[2], ...hdrFull.slice(6)].join(
 let p = parseStaffList([hdrShift, ...bad].join('\n'));
 assert.equal(p.header, true); assert.deepEqual(p.staffNames, ['Nguyễn Thị Phương Anh']); assert.equal(p.list[0].phone, '0901234567'); assert.equal(p.list[0].cls, '');
 assert.ok(!JSON.stringify(p).includes('0991234567'), 'không giữ mã số thuế');
+// 0.50.2: bảng Bravo xếp cột khác thứ tự (Tên, Mã, Nhóm mẹ, Địa chỉ, MST, Email, Điện thoại, Đối tác, ĐT đối tác, …, Vùng, Phân hàng, Tỉnh, Huyện, NVKD, …), không tiêu đề: tự nhận cột
+const bravo = (name, code, cls, nv, phone, contact) => [name, code, 'HN', 'Số 1 Ngõ 2 phố Thử, Quận Thử', '0199990001', 'shop@vidu.vn', phone, contact, '', '1', '001099012345', '', '', '', 'CÔNG TY TNHH THỬ', '', '7000001', 'Thành phố Hà Nội', cls, 'Hà Nội', 'Quận Thử', nv, '10/11/25', '20/06/24', '', 'Số 9 ngõ 21, Quận Thử'].join(T);
+const bravoRows = [bravo('Điện Máy Thử Một HN', '0499.001', 'Loại 2', 'Nguyễn Thị Phương Anh', '0912000001', 'TRẦN VĂN THỬ'), bravo('Khách Lẻ Phương Anh bán', '0499.002', 'Loại 2', 'Nguyễn Thị Phương Anh', '', ''), bravo('Điện Máy Thử Hai HN', '0499.003', '', 'Nguyễn Thị Phương Anh', '0912000003', 'LÊ THỊ THỬ'), bravo('Điện Máy Thử Ba HN', '0499.004', 'Bán buôn', 'Nguyễn Thị Phương Anh', '0912000004', 'PHẠM VĂN THỬ')];
+for (const known of [['Nguyễn Thị Phương Anh'], []]) {
+  p = parseStaffList(bravoRows.join('\n'), { knownStaff: known });
+  assert.equal(p.guessed, true); assert.equal(p.list.length, 3); assert.equal(p.retail, 1);
+  assert.deepEqual(p.staffNames, ['Nguyễn Thị Phương Anh']);
+  assert.deepEqual(p.list[0], { code: '0499.001', name: 'Điện Máy Thử Một HN', group: 'HN', cls: 'Loại 2', prov: 'Hà Nội', dist: 'Quận Thử', addr: 'Số 1 Ngõ 2 phố Thử, Quận Thử', staff: 'Nguyễn Thị Phương Anh', phone: '0912000001', contact: 'TRẦN VĂN THỬ', cphone: '', area: 'HN' });
+  assert.equal(p.list[2].cls, 'Bán buôn');
+  assert.ok(!/0199990001|001099012345|shop@vidu/.test(JSON.stringify(p)), 'không giữ MST, CCCD, email');
+}
 // cột NVKD lẫn số điện thoại: bỏ qua, có cảnh báo
 p = parseStaffList([hdrFull.join(T), kh('A HY', '0321.010', 'Loại 1', '0971234567', '0912000111').join(T), ...good.map((r) => r.join(T))].join('\n'));
 assert.deepEqual(p.staffNames, ['Lê Thị Cúc']); assert.ok(p.warnings.some((w) => /không phải tên người/.test(w)));

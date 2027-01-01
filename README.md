@@ -111,6 +111,11 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Tự nhận cột khi bảng xếp khác thứ tự (0.50.2)
+
+- Bravo có máy xếp cột bảng khách hàng khác thứ tự và không chép dòng tiêu đề. Khi bảng không theo mẫu 26 cột, máy tự nhận cột theo nội dung: cột Phân hàng (Loại 1/2/3, Ko mua, Tổng hợp, Bán buôn…), cột NVKD (tên nhân viên đã có trong AIGate, hoặc một tên người lặp lại ở hầu hết các dòng), cột Email làm mốc cho Điện thoại, Đối tác, ĐT đối tác ngay sau nó, cột Địa chỉ là cột chữ dài đầu tiên, Tỉnh và Huyện ngay sau Phân hàng.
+- Xem trước ghi rõ đã lấy cột nào và hiện 5 dòng đầu để anh soát. Không nhận ra đủ ba cột Phân hàng, NVKD, Email thì báo lỗi và không lưu.
+
 ## Dán danh sách an toàn hơn và Hoàn tác (0.50.1)
 
 - Bảng dán không có dòng tiêu đề thì đọc theo mẫu 26 cột của bảng khách hàng Warehouse. Nếu cột NVKD hoặc Phân hàng không đúng chỗ (bảng thiếu hay thừa cột) thì báo lỗi và không lưu; anh chép cả dòng tiêu đề của bảng thì máy đọc theo tên cột.
