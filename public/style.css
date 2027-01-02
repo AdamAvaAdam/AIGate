@@ -1192,14 +1192,19 @@ dialog#dlg-area .mk-card{display:flex;flex-direction:column}
 .cc-flag{position:absolute;top:2px;right:5px;font-style:normal;font-weight:700;color:var(--warn);font-size:13px}
 .cc-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#e08a1e;vertical-align:middle;margin-left:2px}
 .cc-cell .cc-dot{position:absolute;bottom:5px;right:6px;margin:0}
-.mX{background:var(--accent-soft)!important}
-.mH{background:rgba(224,170,30,.18)!important}
-.mP{background:rgba(120,110,220,.16)!important}
-.mO{background:rgba(179,49,31,.13)!important}
+.mX{background:rgba(30,150,80,.15)!important}
+.mH{background:rgba(224,170,30,.2)!important}
+.mP{background:rgba(59,111,216,.15)!important}
+.mO{background:rgba(214,60,40,.14)!important}
+/* 0.54.2: màu ký hiệu: ✓ xanh lá, ½ vàng, P xanh dương, 0 đỏ */
+.gX{color:#1e9650!important;font-weight:700}
+.gH{color:#c08a06!important;font-weight:700}
+.gP{color:#3b6fd8!important;font-weight:700}
+.gO{color:#c4321f!important;font-weight:700}
 .cc-seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .cc-seg button{border:none;border-right:1px solid var(--line);background:var(--panel);min-width:38px;padding:8px 6px;font-weight:600;color:var(--ink)}
 .cc-seg button:last-child{border-right:none}
-.cc-seg button.on{box-shadow:inset 0 -3px 0 var(--accent)}
+.cc-seg button.on{box-shadow:inset 0 -3px 0 currentColor}
 .cc-day .cc-min{width:76px}
 .cc-day .cc-note{min-width:160px}
 .cc-dayhead,.cc-monthhead{gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}

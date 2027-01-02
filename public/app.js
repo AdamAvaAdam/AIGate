@@ -3975,8 +3975,10 @@ $('#sl-save').onclick = async () => {
 // ---------- Chấm công (0.54.0) ----------
 // Nhân viên: xem dòng của mình cả tháng, bấm một ngày để xem chi tiết và báo sai (phải ghi lý do).
 // Quản trị cao nhất: chấm từng ngày (bấm là lưu), bảng tháng có suất ăn, xem lại báo sai, chọn người được chấm.
-// 0.54.1: ngày đủ hiện là V (anh chọn cho đẹp); dữ liệu vẫn lưu mã X nên số đã chấm hiện và tính như cũ
-const CC_SHORT = { X: 'V', H: '½', P: 'P', 0: '0' };
+// 0.54.2: ngày đủ hiện dấu tích ✓ xanh lá (V nghe như "vắng"), ½ vàng, P xanh dương, 0 đỏ. Dữ liệu vẫn lưu mã X nên số đã chấm hiện và tính như cũ
+const CC_SHORT = { X: '✓', H: '½', P: 'P', 0: '0' };
+const ccCls = (v) => (v === '0' ? 'O' : v);
+const ccGlyph = (v) => `<span class="g${ccCls(v)}">${CC_SHORT[v]}</span>`;
 const CC_WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const ccWd = (k) => CC_WD[new Date(k + 'T00:00:00Z').getUTCDay()];
 const ccDmy = (k) => k.split('-').reverse().join('/');
@@ -3996,13 +3998,13 @@ async function loadCc() {
   const card = (lab, val, sub = '') => `<div><small>${esc(lab)}</small><b>${val}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
   $('#cc-sum').innerHTML = card('Tổng công', ccNum(t.cong)) + card('Đi làm đủ', t.full) + card('Nửa ngày', t.half) + card('Nghỉ phép', t.leave) + card('Nghỉ không phép', t.off)
     + card('Đi muộn', t.late + ' lần', t.lateMin ? t.lateMin + ' phút' : '') + card('Về sớm', t.early + ' lần', t.earlyMin ? t.earlyMin + ' phút' : '');
-  $('#cc-legend').textContent = `V đi làm đủ · ½ nửa ngày · P nghỉ phép${r.pPaid ? ' (có tính công)' : ' (không tính công)'} · 0 nghỉ không phép. Chấm cam là có đi muộn hoặc về sớm.`;
+  $('#cc-legend').textContent = `✓ đi làm đủ · ½ nửa ngày · P nghỉ phép${r.pPaid ? ' (có tính công)' : ' (không tính công)'} · 0 nghỉ không phép. Chấm cam là có đi muộn hoặc về sớm.`;
   const open = new Set(r.reports.filter((x) => x.status === 'open').map((x) => x.day));
   const days = ccDaysOf(r.month);
   const lead = (new Date(days[0] + 'T00:00:00Z').getUTCDay() + 6) % 7; // tuần bắt đầu thứ Hai
   $('#cc-cal').innerHTML = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((w) => `<div class="cc-wd">${w}</div>`).join('') + '<div></div>'.repeat(lead)
     + days.map((k) => { const e = r.days[k]; const fut = k > r.today;
-      return `<button type="button" class="cc-cell${e?.v ? ' m' + (e.v === '0' ? 'O' : e.v) : ''}${fut ? ' fut' : ''}${k === r.today ? ' today' : ''}" data-day="${k}" title="${esc(ccDmy(k))}"><span class="cc-dn">${+k.slice(8)}</span><b>${e?.v ? CC_SHORT[e.v] : ''}</b>${e && (e.late || e.early) ? '<i class="cc-dot"></i>' : ''}${open.has(k) ? '<i class="cc-flag" title="Đang chờ xem lại">!</i>' : ''}</button>`; }).join('');
+      return `<button type="button" class="cc-cell${e?.v ? ' m' + (e.v === '0' ? 'O' : e.v) : ''}${fut ? ' fut' : ''}${k === r.today ? ' today' : ''}" data-day="${k}" title="${esc(ccDmy(k))}"><span class="cc-dn">${+k.slice(8)}</span><b>${e?.v ? ccGlyph(e.v) : ''}</b>${e && (e.late || e.early) ? '<i class="cc-dot"></i>' : ''}${open.has(k) ? '<i class="cc-flag" title="Đang chờ xem lại">!</i>' : ''}</button>`; }).join('');
   $$('#cc-cal [data-day]').forEach((b) => (b.onclick = () => ccOpenDay(b.dataset.day)));
   $('#cc-reps-card').hidden = !r.reports.length;
   $('#cc-reps').innerHTML = r.reports.map((x) => `<li><div><b>${esc(ccDmy(x.day))}</b> · <span class="cc-st ${x.status}">${CC_STATUS[x.status]}</span></div><div>${esc(x.reason)}</div>${x.reply ? `<div class="muted">Trả lời: ${esc(x.reply)}</div>` : ''}</li>`).join('');
@@ -4054,7 +4056,7 @@ function renderCcDay() {
   $('#ccad-all').hidden = !people.length;
   if (!people.length) { $('#ccad-rows').innerHTML = '<tr><td class="muted">Chưa chọn ai. Mở mục "Người được chấm công và cài đặt" bên dưới, tick người anh chấm rồi bấm Lưu danh sách.</td></tr>'; return; }
   $('#ccad-rows').innerHTML = `<thead><tr><th>Họ tên</th><th>Chấm</th><th>Đi muộn (phút)</th><th>Về sớm (phút)</th><th>Ghi chú, lý do</th></tr></thead><tbody>${people.map((x) => { const e = rows[x.u] || {};
-    return `<tr data-u="${esc(x.u)}"><td>${esc(x.name)}</td><td><span class="cc-seg">${['X', 'H', 'P', '0'].map((v) => `<button type="button" data-v="${v}" class="${e.v === v ? 'on m' + (v === '0' ? 'O' : v) : ''}" title="${esc(r.marks[v])}">${CC_SHORT[v]}</button>`).join('')}</span></td>
+    return `<tr data-u="${esc(x.u)}"><td>${esc(x.name)}</td><td><span class="cc-seg">${['X', 'H', 'P', '0'].map((v) => `<button type="button" data-v="${v}" class="g${ccCls(v)}${e.v === v ? ' on m' + ccCls(v) : ''}" title="${esc(r.marks[v])}">${CC_SHORT[v]}</button>`).join('')}</span></td>
       <td><input type="number" min="0" max="600" inputmode="numeric" class="cc-min" data-k="late" value="${e.late || ''}"></td><td><input type="number" min="0" max="600" inputmode="numeric" class="cc-min" data-k="early" value="${e.early || ''}"></td>
       <td><input class="cc-note" data-k="note" maxlength="200" value="${esc(e.note || '')}" placeholder="vd: đi muộn do hỏng xe"></td></tr>`; }).join('')}</tbody>`;
   $$('#ccad-rows tr[data-u]').forEach((tr) => {
@@ -4094,7 +4096,7 @@ function renderCcMonth() {
   const r = CCA.data, days = ccDaysOf(r.month);
   if (!r.rows.length) { $('#ccad-month-t').innerHTML = '<tr><td class="muted">Tháng này chưa có ai trong danh sách.</td></tr>'; return; }
   $('#ccad-month-t').innerHTML = `<thead><tr><th>Họ tên</th>${days.map((k) => `<th class="cc-d${ccWd(k) === 'CN' ? ' cn' : ''}">${+k.slice(8)}<small>${ccWd(k)}</small></th>`).join('')}<th>Công</th><th>Đủ</th><th>½</th><th>P</th><th>0</th><th>Suất ăn</th><th>Muộn</th><th>Sớm</th></tr></thead>
-    <tbody>${r.rows.map((x) => `<tr><td>${esc(x.name)}</td>${days.map((k) => { const e = x.days[k]; return `<td class="cc-d${e?.v ? ' m' + (e.v === '0' ? 'O' : e.v) : ''}" data-day="${k}" title="${esc(ccDmy(k))}${e ? ': ' + esc(r.marks[e.v] || 'chưa chấm') + (ccLateTxt(e) ? ', ' + esc(ccLateTxt(e)) : '') + (e.note ? ' · ' + esc(e.note) : '') : ''}">${e?.v ? CC_SHORT[e.v] : ''}${e && (e.late || e.early) ? '<i class="cc-dot"></i>' : ''}</td>`; }).join('')}
+    <tbody>${r.rows.map((x) => `<tr><td>${esc(x.name)}</td>${days.map((k) => { const e = x.days[k]; return `<td class="cc-d${e?.v ? ' m' + (e.v === '0' ? 'O' : e.v) : ''}" data-day="${k}" title="${esc(ccDmy(k))}${e ? ': ' + esc(r.marks[e.v] || 'chưa chấm') + (ccLateTxt(e) ? ', ' + esc(ccLateTxt(e)) : '') + (e.note ? ' · ' + esc(e.note) : '') : ''}">${e?.v ? ccGlyph(e.v) : ''}${e && (e.late || e.early) ? '<i class="cc-dot"></i>' : ''}</td>`; }).join('')}
       <td><b>${ccNum(x.totals.cong)}</b></td><td>${x.totals.full}</td><td>${x.totals.half}</td><td>${x.totals.leave}</td><td>${x.totals.off}</td><td>${x.totals.meals}</td><td>${x.totals.late ? `${x.totals.late} lần · ${x.totals.lateMin}′` : ''}</td><td>${x.totals.early ? `${x.totals.early} lần · ${x.totals.earlyMin}′` : ''}</td></tr>`).join('')}</tbody>`;
   $$('#ccad-month-t td[data-day]').forEach((td) => (td.onclick = () => { CCA.day = td.dataset.day; loadCcAdmin(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
 }

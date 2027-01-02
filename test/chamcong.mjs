@@ -26,6 +26,9 @@ const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
   cc.setDay('2027-01-04', [{ u: 'b', v: 'V' }], 'dung');
   assert.equal(cc.day('2027-01-04').b.v, 'X', '0.54.1: gửi V thì lưu như ngày đủ');
   cc.setDay('2027-01-04', [{ u: 'b', v: '' }], 'dung');
+  cc.setDay('2027-01-04', [{ u: 'b', v: '✓' }], 'dung');
+  assert.equal(cc.day('2027-01-04').b.v, 'X', '0.54.2: gửi dấu tích thì lưu như ngày đủ');
+  cc.setDay('2027-01-04', [{ u: 'b', v: '' }], 'dung');
   cc.setDay('2027-01-02', [{ u: 'a', v: 'X', late: 20, note: 'hỏng xe' }, { u: 'b', v: 'H' }], 'dung');
   cc.setDay('2027-01-03', [{ u: 'a', v: 'X', late: 9999 }], 'dung');
   assert.equal(cc.day('2027-01-03').a.late, 600, 'muộn tối đa 600 phút');
