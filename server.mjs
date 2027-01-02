@@ -43,7 +43,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.52.0';
+const VERSION = '0.53.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -2091,8 +2091,43 @@ async function ensureCodeFile(owner, meta) {
   writeJson(P('files', owner, meta.id + '.json'), meta);
   return meta.anth;
 }
+// 0.53.0: file do mã tạo ra trong hộp chạy mã (Excel nhiều sheet, CSV, ảnh biểu đồ…) → tải về, gắn nút tải dưới câu trả lời
+const OUT_MIME = { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', png: 'image/png', jpg: 'image/jpeg', txt: 'text/plain; charset=utf-8', zip: 'application/zip' };
+function codeFileIdsIn(node, out = new Set()) {
+  if (Array.isArray(node)) { for (const x of node) codeFileIdsIn(x, out); return out; }
+  if (node && typeof node === 'object') {
+    if (/code_execution_output$/.test(node.type || '') && typeof node.file_id === 'string') out.add(node.file_id);
+    for (const v of Object.values(node)) if (v && typeof v === 'object') codeFileIdsIn(v, out);
+  }
+  return out;
+}
+async function fetchCodeFile(owner, fileId) {
+  const h = { 'x-api-key': dec(settings().apiKeyEnc), 'anthropic-version': '2023-06-01' };
+  const base = filesUrl().replace(/\/+$/, '');
+  const mr = await fetch(`${base}/${encodeURIComponent(fileId)}`, { headers: h, signal: AbortSignal.timeout(30000) });
+  const meta = await mr.json().catch(() => ({}));
+  if (!mr.ok) throw Error(meta?.error?.message || `HTTP ${mr.status}`);
+  const rawName = path.basename(String(meta.filename || 'ket-qua')).replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 100) || 'ket-qua';
+  const ext = (path.extname(rawName).slice(1) || '').toLowerCase();
+  if (!OUT_MIME[ext]) return null; // chỉ nhận loại file người dùng mở được
+  if ((meta.size_bytes || 0) > 25 * 1048576) throw Error('file quá 25 MB');
+  const cr = await fetch(`${base}/${encodeURIComponent(fileId)}/content`, { headers: h, signal: AbortSignal.timeout(120000) });
+  if (!cr.ok) throw Error(`tải nội dung: HTTP ${cr.status}`);
+  const buf = Buffer.from(await cr.arrayBuffer());
+  if (buf.length > 25 * 1048576) throw Error('file quá 25 MB');
+  const id = newId();
+  fs.mkdirSync(P('out', owner), { recursive: true });
+  if (ext === 'xlsx') { fs.writeFileSync(P('out', owner, id + '.xlsx'), buf); writeJson(P('out', owner, id + '.json'), { name: rawName, at: Date.now(), src: 'code' }); }
+  else if (ext === 'pdf') { fs.writeFileSync(P('out', owner, id + '.pdf'), buf); writeJson(P('out', owner, id + '.json'), { name: rawName, at: Date.now(), fmt: 'pdf', src: 'code' }); }
+  else { fs.writeFileSync(P('out', owner, id + '.' + ext), buf); writeJson(P('out', owner, id + '.json'), { name: rawName, at: Date.now(), fmt: ext, src: 'code' }); }
+  return { id, name: rawName };
+}
 const CODE_RULE = (names) => `
-- CHẠY MÃ TRÊN FILE: các file ${names.map((n) => `"${n}"`).join(', ')} đã được đưa NGUYÊN BẢN vào máy chạy mã (công cụ code_execution: Python có pandas, openpyxl, xlrd). Việc cần đọc hết file, ghép/đối chiếu nhiều sheet hay nhiều file theo kiểu mà doi_chieu/tinh_bang/xem_dong không làm được, hoặc tính nhiều bước, thì viết mã Python đọc thẳng file gốc. Tìm file bằng: find / -name "<tên file>" -not -path "/proc/*" 2>/dev/null | head. Luôn in ra số dòng đã đọc của từng bảng (và tên các sheet) để chắc không thiếu; in kết quả gọn (bảng tóm tắt, tối đa khoảng 100 dòng), không in cả bảng lớn. Không sửa file gốc. Số liệu trong câu trả lời phải lấy từ kết quả chạy mã hoặc công cụ; ghi ngắn cách đã tính (ghép theo cột nào, so cột nào). Cần trả file Excel cho người dùng thì vẫn dùng khối xuất Excel của AIGate như thường.`;
+- CHẠY MÃ TRÊN FILE: các file ${names.map((n) => `"${n}"`).join(', ')} đã được đưa NGUYÊN BẢN vào máy chạy mã (công cụ code_execution: Python có pandas, openpyxl, xlrd). Việc cần đọc hết file, ghép/đối chiếu nhiều sheet hay nhiều file theo kiểu mà doi_chieu/tinh_bang/xem_dong không làm được, hoặc tính nhiều bước, thì viết mã Python đọc thẳng file gốc. Tìm file bằng: find / -name "<tên file>" -not -path "/proc/*" 2>/dev/null | head. Luôn in ra số dòng đã đọc của từng bảng (và tên các sheet) để chắc không thiếu; in kết quả gọn (bảng tóm tắt, tối đa khoảng 100 dòng), không in cả bảng lớn. Không sửa file gốc. Số liệu trong câu trả lời phải lấy từ kết quả chạy mã hoặc công cụ; ghi ngắn cách đã tính (ghép theo cột nào, so cột nào). 
+- LÀM HOÀN CHỈNH TRONG MỘT LƯỢT: yêu cầu đã rõ thì làm xong hẳn: đọc file → tính → TỰ KIỂM LẠI (số dòng đã xử lý so với tổng, tổng cộng khớp với file gốc, vài dòng mẫu đúng) → sửa nếu lệch → rồi mới trả lời. Không dừng giữa chừng để hỏi "chị có muốn em làm tiếp không" khi việc đã rõ.
+- FILE MẪU: người dùng gửi một file KẾT QUẢ cũ (bảng rà soát, kiểm tra, báo cáo đã làm trước, tên thường có "Kiem tra", "Ra soat", "Bao cao"…) kèm dữ liệu mới và nói "làm giống/như/theo file…", "ktra giống CT28", "ktra ngày 29 giống ngày 28" thì file cũ là MẪU: mở bằng mã, xem đủ các sheet, tên cột, cách tính, ghi chú, nguồn; làm lại ĐÚNG cấu trúc đó cho dữ liệu mới. KHÔNG so sánh hai file với nhau, trừ khi người dùng hỏi rõ "so sánh", "khác gì", "có giống không". Phần nào của mẫu không tính được từ dữ liệu mới (thiếu cột, thiếu bảng nguồn) thì vẫn làm các phần còn lại, ghi rõ phần đó thiếu dữ liệu gì.
+- FILE KẾT QUẢ: cần trả file (Excel nhiều sheet, CSV…) thì dùng mã tạo file (openpyxl/pandas; làm theo mẫu thì giữ tên sheet, thứ tự cột, định dạng số như mẫu), lưu vào thư mục đầu ra: os.environ.get("OUTPUT_DIR", "/tmp/outputs") (tạo thư mục nếu chưa có), tên file rõ ràng có đuôi .xlsx. Hệ thống tự lấy file về và gắn nút tải dưới câu trả lời. KHÔNG gõ lại cả bảng dài vào câu trả lời hay vào khối xuất Excel; câu trả lời chỉ tóm tắt kết quả chính (số dòng, số lỗi, các điểm cần xem) và nói tên file.
+- HỎI LẠI KHI HAI NGHĨA: câu có thể hiểu hai cách mà làm sai sẽ mất công (vd "kiểm tra giống ngày 28" là làm theo mẫu ngày 28 hay so với ngày 28; không rõ sheet/cột nào) thì hỏi lại MỘT câu ngắn kèm 2 lựa chọn trước khi làm. Ý đã rõ thì làm luôn, không hỏi.`;
 function convFileRows(owner, convFiles, name, sheet) {
   const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && ['excel', 'csv'].includes(m.kind) && fs.existsSync(P('files', owner, m.id + '.bin')));
   const want = String(name || '').toLowerCase();
@@ -2320,6 +2355,11 @@ async function handleChat(u, body, emit) {
     route = { tier, why };
   }
   route.auto = !manualDeep && !research;
+  // 0.53.0: cuộc trò chuyện có file Excel/CSV và bật chạy mã → dùng mô hình kỹ (đọc mẫu, ghép bảng, tự kiểm lại cần mô hình mạnh), trừ khi đang giữ ngân sách
+  if (route.auto && route.tier < 2 && !guard && codeExecOn(s)) {
+    const xls = [...conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []), ...fileMetas].some((f) => { const mt = readJson(P('files', u.u, f.id + '.json'), null); return mt && ['excel', 'csv'].includes(mt.kind); });
+    if (xls) route = { ...route, tier: 2, why: 'có file Excel/CSV: dùng mô hình kỹ' };
+  }
   const model = modelForTier(route.tier, s);
   const deep = tierOfModel(model, s) >= 2;
   if (deep && route.auto) emit?.('status', { text: 'Câu này cần suy nghĩ kỹ, em dùng mô hình mạnh hơn…' });
@@ -2477,6 +2517,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     emit?.('reset', {}); emit?.('status', { text: 'Đã nhận bổ sung, đang làm lại…' });
   };
   let container = null;
+  const codeOutIds = new Set();
   const call = async (opts) => {
     if (run?.adds.length) applyAdds();
     if (run) run.ctrl = new AbortController();
@@ -2527,6 +2568,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     }
     if (run) run.ctrl = null;
     if (x.container?.id) container = x.container.id;
+    if (codeOn) for (const fid of codeFileIdsIn(x.content || [])) if (!codeIds.includes(fid)) codeOutIds.add(fid);
     totalUsd += costUsd(model, x.usage || {});
     for (const k of Object.keys(usageSum)) usageSum[k] += x.usage?.[k] || 0;
     webSearches += x.usage?.server_tool_use?.web_search_requests || 0;
@@ -2639,6 +2681,14 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   // Nguồn tra trên mạng: ưu tiên nguồn được trích dẫn, không có thì 3 kết quả đầu
   const srcs = [...(webCited.size ? webCited : new Map([...webSeen].slice(0, 3)))].slice(0, research ? 12 : 5);
   if (srcs.length && !stopped && !(research && /\n#{1,3}\s*Nguồn/i.test(raw))) raw = raw.trim() + '\n\n**Nguồn tra cứu:** ' + srcs.map(([url, t]) => `[${String(t).replace(/[[\]]/g, '').slice(0, 70)}](${url})`).join(' · ');
+  // 0.53.0: lấy file do mã tạo ra về (tối đa 6 file)
+  if (codeOutIds.size && !stopped) {
+    emit?.('status', { text: 'Đang lấy file kết quả về…' });
+    for (const fid of [...codeOutIds].slice(0, 6)) {
+      try { const f = await fetchCodeFile(u.u, fid); if (f) { toolFiles.push(f); notes.push(`[Đã tạo file: ${f.name}]`); } }
+      catch (e) { logErr('code_out', `${fid}: ${e.message}`); notes.push('[Không lấy được một file kết quả từ máy chạy mã]'); raw = (raw ? raw + '\n\n' : '') + '_(Em đã tạo file kết quả nhưng chưa lấy về được. Anh/chị bảo em "gửi lại file" để thử lại.)_'; }
+    }
+  }
   // 0.47.2: AI chưa viết chữ nào → nhắc viết một lần; vẫn rỗng thì báo lý do và cách làm, không hiện "(AI không trả lời)" trống
   let emptyWhy = '';
   if (!stopped && !raw.trim() && !images.length && !toolFiles.length && j) {
@@ -2659,7 +2709,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
       raw = emptyAnswerText(emptyWhy, callNameOf(u));
     }
   }
-  raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : toolFiles.length ? 'Đã tạo file PDF.' : emptyAnswerText('empty', callNameOf(u)));
+  raw = raw.trim() || (images.length ? 'Đã tạo ảnh.' : toolFiles.length ? 'Đã tạo file.' : emptyAnswerText('empty', callNameOf(u)));
   let { text: shown, files } = materializeExcel(u.u, raw, convFiles);
   for (const f of toolFiles) if (!shown.includes(`[[file:${f.id}:`)) { shown = (shown ? shown + '\n\n' : '') + `[[file:${f.id}:${f.name}]]`; files.push(f); }
   const vnd = totalUsd * s.usdVnd;
@@ -3605,6 +3655,12 @@ async function route(req, res) {
       return send(res, 200, fs.readFileSync(P('out', owner, mm[1] + '.pdf')), {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `attachment; filename="tai-lieu.pdf"; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
+      });
+    }
+    if (meta.fmt && OUT_MIME[meta.fmt] && meta.fmt !== 'pdf') {
+      return send(res, 200, fs.readFileSync(P('out', owner, mm[1] + '.' + meta.fmt)), {
+        'Content-Type': OUT_MIME[meta.fmt], 'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': `attachment; filename="ket-qua.${meta.fmt}"; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
       });
     }
     const buf = fs.readFileSync(P('out', owner, mm[1] + '.xlsx'));

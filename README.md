@@ -111,6 +111,12 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Làm việc với file như Claude/ChatGPT (0.53.0)
+- Câu trong cuộc trò chuyện có file Excel/CSV (và bật chạy mã) tự dùng mô hình kỹ, trừ khi ngân sách tháng trên 90% hoặc người hỏi đã dùng trên 80% hạn mức.
+- Lời dặn AI: làm xong hẳn trong một lượt và tự kiểm lại (số dòng, tổng khớp file gốc); gửi file kết quả cũ kèm dữ liệu mới và nói "làm giống…" thì file cũ là MẪU (đúng sheet, cột, cách tính), không đem hai file ra so; câu hai nghĩa thì hỏi lại một câu ngắn.
+- File do mã tạo ra trong hộp chạy mã (Excel nhiều sheet, CSV, PDF, ảnh…) được tải về (tối đa 6 file, 25 MB/file) và gắn nút tải dưới câu trả lời, nên AI không phải gõ lại bảng dài.
+Kiểm thử: `node test/v053.mjs`.
+
 ## Đối chiếu hai bảng, chạy mã trên file, báo rõ khi thiếu dữ liệu (0.52.0)
 Trước đây bảng trên 200 dòng chỉ đưa AI 120 dòng đầu và 10 dòng cuối, công cụ tinh_bang chỉ tính từng sheet, nên AI không kiểm được giá từng dòng giữa sheet bán hàng và sheet chương trình.
 - **doi_chieu:** máy chủ ghép hai bảng (hai sheet một file, hoặc hai file) theo cột khóa (mã vật tư, có thể thêm mức giá) trên toàn bộ dòng; trả số dòng khớp, lệch (kèm chênh lệch), chỉ có ở một bên, khóa lặp; danh sách theo trang 100 dòng, có số dòng Excel.
