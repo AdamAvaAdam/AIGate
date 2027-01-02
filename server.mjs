@@ -16,7 +16,7 @@ import { toDocx, toPrintHtml } from './lib/report.mjs';
 import { markdownToPdf } from './lib/pdf.mjs';
 import { assemblePdf } from './lib/pdfedit.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
-import { evalExpr, tableCalc, parseNumber } from './lib/calc.mjs';
+import { evalExpr, tableCalc, parseNumber, tableJoin, tableRows, fitJson } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 import { Stock, parseStock, parsePrices, normCode, codesInText, isKnown, SPEC_SYSTEM, specPrompt, parseSpecReply, specText, pushScript, PRICE_RE } from './lib/stock.mjs';
@@ -43,7 +43,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.51.0';
+const VERSION = '0.52.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -160,6 +160,7 @@ const DEFAULT_SETTINGS = {
   webSearchMax: 3,
   // 0.49.0: số bước công cụ (tính, tra, đọc) tối đa mỗi câu. Câu có file được nhiều bước; dừng sớm khi chạm tiền hoặc thời gian bên dưới
   toolStepsFiles: 140,
+  codeExec: 'on', // 0.52.0: file Excel/CSV được đưa vào máy chạy mã của máy chủ AI để AI viết Python đọc trọn file, ghép nhiều bảng
   toolSteps: 12,
   toolMinutes: 10, // quá số phút này thì AI dừng tính, tổng hợp câu trả lời từ phần đã làm
   questionMaxVnd: 50000, // trần tiền một câu (cả với người không giới hạn hạn mức); người có hạn mức còn bị chặn ở phần còn lại của chu kỳ
@@ -433,7 +434,7 @@ function sampleTable(rows) {
     }
   }
   const body = rowsToText([all[0], ...data.slice(0, SAMPLE_HEAD)]) + `\n… (bỏ qua ${data.length - SAMPLE_HEAD - SAMPLE_TAIL} dòng ở giữa) …\n` + rowsToText(data.slice(-SAMPLE_TAIL));
-  return `[BẢNG LỚN: ${data.length} dòng dữ liệu × ${ncol} cột. Dưới đây CHỈ là tên cột, thống kê từng cột và ${SAMPLE_HEAD} dòng đầu + ${SAMPLE_TAIL} dòng cuối. Mọi phép cộng/đếm/lọc/xếp hạng/tìm dòng phải dùng công cụ tinh_bang (nó đọc đủ ${data.length} dòng); không suy ra số từ phần mẫu.]\nThống kê cột:\n- ${cols.join('\n- ')}\n\nMẫu dữ liệu:\n${body}`;
+  return `[BẢNG LỚN: ${data.length} dòng dữ liệu × ${ncol} cột. Dưới đây CHỈ là tên cột, thống kê từng cột và ${SAMPLE_HEAD} dòng đầu + ${SAMPLE_TAIL} dòng cuối. Mọi phép cộng/đếm/lọc/xếp hạng dùng tinh_bang; tìm/liệt kê dòng dùng xem_dong; so với bảng khác dùng doi_chieu (đều đọc đủ ${data.length} dòng); không suy ra số từ phần mẫu. Câu trả lời chỉ dựa trên phần mẫu thì phải nói rõ là chưa đọc hết.]\nThống kê cột:\n- ${cols.join('\n- ')}\n\nMẫu dữ liệu:\n${body}`;
 }
 
 function rowsToText(rows) {
@@ -517,7 +518,7 @@ function fileBlocks(owner, fileIds) {
     } else {
       const text = fs.readFileSync(P('files', owner, id + '.txt'), 'utf8');
       blocks.push({ type: 'text', text: `<file ten="${meta.name}"${meta.fillable ? ' dien_duoc_file_goc="co"' : ''}${meta.truncated ? ' bi_cat="co"' : ''}>\n${text}\n</file>` +
-        (meta.truncated ? `\n(Lưu ý: file quá dài, chỉ hiển thị phần đầu.${['excel', 'csv'].includes(meta.kind) ? ' Cần cộng/đếm/lọc trên toàn bộ bảng thì dùng công cụ tinh_bang (nó đọc đủ mọi dòng).' : ' Hãy nói rõ với người dùng nếu câu trả lời cần phần bị cắt.'})` : '') });
+        (meta.truncated ? `\n(Lưu ý: file quá dài, chỉ hiển thị phần đầu.${['excel', 'csv'].includes(meta.kind) ? ' Cần cộng/đếm/lọc trên toàn bộ bảng thì dùng tinh_bang, xem dòng thì xem_dong, so hai bảng thì doi_chieu (đều đọc đủ mọi dòng).' : ' Hãy nói rõ với người dùng nếu câu trả lời cần phần bị cắt.'})` : '') });
     }
   }
   return blocks;
@@ -678,7 +679,7 @@ function emptyAnswerText(why, call) {
   return `Em chưa đưa ra được câu trả lời cho câu này (máy chủ AI trả về rỗng). ${G} gửi lại và nói cụ thể hơn: cần kiểm tra gì, so file nào với file nào. Vẫn bị thì ${g} báo quản trị.`;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
-const TOOL_STATUS = { khop_ma_hang: 'Đang dò mã hàng trong danh mục…', tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_khach: 'Đang xem sổ tay khách hàng…', ghi_khach: 'Đang ghi vào sổ tay khách hàng…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)', xu_ly_pdf: 'Đang làm file PDF…' };
+const TOOL_STATUS = { khop_ma_hang: 'Đang dò mã hàng trong danh mục…', tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', doi_chieu: 'Đang đối chiếu hai bảng trên toàn bộ dòng…', xem_dong: 'Đang đọc các dòng trong bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_khach: 'Đang xem sổ tay khách hàng…', ghi_khach: 'Đang ghi vào sổ tay khách hàng…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)', xu_ly_pdf: 'Đang làm file PDF…' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -1979,6 +1980,22 @@ function dataTools(u) {
       nhom_theo: { type: 'array', items: { type: 'string' }, description: 'tên cột (hoặc chữ cột A, B…)' },
       tinh: { type: 'array', items: { type: 'object', properties: { cot: { type: 'string' }, phep: { type: 'string', enum: ['tong', 'dem', 'dem_so', 'trung_binh', 'nho_nhat', 'lon_nhat', 'dem_khac_nhau'] }, ten: { type: 'string' } }, required: ['phep'] } },
       sap_xep: { type: 'object', properties: { cot: { type: 'string' }, giam: { type: 'boolean' } } }, gioi_han: { type: 'integer' } }, required: ['tinh'] } },
+  { name: 'doi_chieu', description: 'Ghép và đối chiếu HAI bảng (hai sheet của một file, hoặc hai file Excel/CSV đã gửi) theo cột khóa (vd mã vật tư, có thể thêm mức giá), trên TOÀN BỘ dòng của cả hai bảng. Trả về tóm tắt: số dòng mỗi bảng, số dòng khớp, lệch (khóa có ở cả hai nhưng cột so sánh khác nhau, kèm chênh lệch), chỉ có ở bảng A, chỉ có ở bảng B, khóa lặp lại; rồi danh sách dòng của một nhóm theo trang tối đa 100 dòng (dong_excel = số dòng trong Excel). Dùng khi kiểm giá bán so với bảng giá/chương trình, đối chiếu hai danh sách, tìm mã thiếu. Khóa khớp không phân biệt hoa thường, khoảng trắng; số 1.000 và 1000 coi là một.',
+    input_schema: { type: 'object', properties: {
+      bang_a: { type: 'object', description: 'bảng chính (vd sheet bán hàng)', properties: { file: { type: 'string' }, sheet: { type: 'string' }, ten: { type: 'string', description: 'tên ngắn để hiện trong kết quả, vd "Ban"' }, dong_tieu_de: { type: 'integer' }, loc: { type: 'array', items: { type: 'object', properties: { cot: { type: 'string' }, phep: { type: 'string' }, gia_tri: {} }, required: ['cot'] } } } },
+      bang_b: { type: 'object', description: 'bảng đối chiếu (vd sheet CT/bảng giá); bỏ trống file = cùng file với bảng A', properties: { file: { type: 'string' }, sheet: { type: 'string' }, ten: { type: 'string' }, dong_tieu_de: { type: 'integer' }, loc: { type: 'array', items: { type: 'object', properties: { cot: { type: 'string' }, phep: { type: 'string' }, gia_tri: {} }, required: ['cot'] } } } },
+      khoa: { type: 'array', description: 'các cặp cột dùng để ghép (1–4 cặp), vd [{"cot_a": "Mã vật tư", "cot_b": "Mã VT"}]', items: { type: 'object', properties: { cot_a: { type: 'string' }, cot_b: { type: 'string' } }, required: ['cot_a'] } },
+      so_sanh: { type: 'array', description: 'các cặp cột cần so khi khóa đã khớp, vd [{"cot_a": "Đơn giá", "cot_b": "Giá CT", "sai_so": 0}]. Một khóa có nhiều dòng ở bảng B thì khớp nếu trùng một dòng bất kỳ.', items: { type: 'object', properties: { cot_a: { type: 'string' }, cot_b: { type: 'string' }, sai_so: { type: 'number' } }, required: ['cot_a'] } },
+      hien_a: { type: 'array', items: { type: 'string' }, description: 'cột bảng A hiện thêm trong danh sách (vd tên hàng, số chứng từ)' },
+      hien_b: { type: 'array', items: { type: 'string' } },
+      xem: { type: 'string', enum: ['lech', 'chi_a', 'chi_b', 'khop'], description: 'nhóm dòng muốn xem (mặc định lech)' },
+      tu_dong: { type: 'integer', description: 'xem từ dòng thứ mấy của nhóm (mặc định 1)' }, so_dong: { type: 'integer', description: 'số dòng mỗi trang, tối đa 100 (mặc định 50)' } }, required: ['bang_a', 'bang_b', 'khoa'] } },
+  { name: 'xem_dong', description: 'Đọc các dòng THỰC của một bảng trong file Excel/CSV đã gửi (kể cả phần giữa bị ẩn khi hiển thị), có lọc và chọn cột, theo trang tối đa 100 dòng; kèm số dòng trong Excel. Dùng khi cần liệt kê, tìm một mã, xem chi tiết dòng. Đọc hết bảng thì gọi tiếp với tu_dong mà kết quả gợi ý.',
+    input_schema: { type: 'object', properties: {
+      file: { type: 'string' }, sheet: { type: 'string' }, dong_tieu_de: { type: 'integer' },
+      loc: { type: 'array', items: { type: 'object', properties: { cot: { type: 'string' }, phep: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'chua', 'khong_chua', 'bat_dau', 'trong', 'trong_trong', 'khac_trong'] }, gia_tri: {} }, required: ['cot'] } },
+      cot: { type: 'array', items: { type: 'string' }, description: 'chỉ lấy các cột này (bỏ trống = mọi cột có dữ liệu, tối đa 30)' },
+      tu_dong: { type: 'integer' }, so_dong: { type: 'integer', description: 'tối đa 100, mặc định 50' } } } },
   { name: 'xu_ly_pdf', description: 'Tạo MỘT file PDF bằng cách ghép các trang có sẵn, giữ nguyên trang gốc: gộp nhiều PDF, lấy ra / tách một số trang, bỏ trang, xoay, đổi thứ tự, gom ảnh (JPG/PNG) người dùng đã gửi thành PDF (mỗi ảnh một trang A4). Các phần ghép theo đúng thứ tự trong "phan". Tách thành nhiều file thì gọi nhiều lần. File PDF có mật khẩu thì không mở được.',
     input_schema: { type: 'object', properties: {
       ten_file: { type: 'string', description: 'tên file kết quả, không cần .pdf, vd "Hoa don thang 12 (gop)"' },
@@ -2043,6 +2060,39 @@ function linkResult(r) {
   if (r.kind === 'image') return { text: `${head}\nĐây là ảnh, ảnh được gửi kèm ngay sau kết quả này.`, block: { type: 'image', source: { type: 'base64', media_type: r.mime, data: r.data.toString('base64') } } };
   return { text: `${head}${r.note ? '\nLưu ý: ' + r.note : ''}${r.truncated ? '\nLưu ý: trang dài, chỉ đọc được phần đầu.' : ''}\n${rule}\n<noi_dung_trang>\n${r.text || '(trang không có chữ)'}\n</noi_dung_trang>` };
 }
+// ---------- 0.52.0: chạy mã trên file (code execution của máy chủ AI) ----------
+// File Excel/CSV được tải lên kho file của máy chủ AI (giữ 7 ngày rồi tự xóa) và gắn vào "hộp chạy mã" của câu hỏi,
+// để AI viết Python (pandas, openpyxl) đọc TRỌN file gốc, ghép nhiều sheet/nhiều file, như khi gửi file cho Claude/ChatGPT.
+const CODE_TOOL = { type: 'code_execution_20260521', name: 'code_execution' };
+const codeRefused = new Set(); // mô hình máy chủ AI báo chưa hỗ trợ chạy mã
+const CODE_MIME = { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12', xls: 'application/vnd.ms-excel', csv: 'text/csv', tsv: 'text/tab-separated-values' };
+const CODE_FILE_DAYS = 7;
+// Trỏ máy chủ AI sang địa chỉ khác (ANTHROPIC_URL: cổng trung gian, máy thử) mà không khai ANTHROPIC_FILES_URL thì không biết kho file ở đâu → tắt chạy mã
+const filesUrl = () => process.env.ANTHROPIC_FILES_URL || (process.env.ANTHROPIC_URL ? '' : 'https://api.anthropic.com/v1/files');
+const codeExecOn = (s) => s.codeExec !== 'off' && !!filesUrl() && !!s.apiKeyEnc;
+const codeFileName = (meta) => { const ext = meta.ext || 'xlsx'; const base = String(meta.name || 'file').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 80) || 'file'; return `${base}.${ext}`; };
+async function ensureCodeFile(owner, meta) {
+  if (meta.anth?.id && meta.anth.exp > Date.now() + 3600e3 && meta.anth.name === codeFileName(meta)) return meta.anth;
+  const buf = fs.readFileSync(P('files', owner, meta.id + '.bin'));
+  const send = async (withExpiry) => {
+    const fd = new FormData();
+    fd.append('file', new Blob([buf], { type: CODE_MIME[meta.ext] || 'application/octet-stream' }), codeFileName(meta));
+    if (withExpiry) fd.append('expires_in_seconds', String(CODE_FILE_DAYS * 86400));
+    const r = await fetch(filesUrl(), { method: 'POST', headers: { 'x-api-key': dec(settings().apiKeyEnc), 'anthropic-version': '2023-06-01' }, body: fd, signal: AbortSignal.timeout(+process.env.FILES_TIMEOUT_MS || 60000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j?.error?.message || `HTTP ${r.status}`), { status: r.status });
+    return j;
+  };
+  let j;
+  try { j = await send(true); } catch (e) { if (e.status === 400 && /expire/i.test(e.message)) j = await send(false); else throw e; }
+  if (!j.id) throw Error('Máy chủ AI không trả mã file');
+  const exp = j.expires_at ? Date.parse(j.expires_at) : Date.now() + (CODE_FILE_DAYS - 1) * 86400e3;
+  meta.anth = { id: j.id, exp: Number.isFinite(exp) ? exp : Date.now() + 86400e3, name: codeFileName(meta), at: Date.now() };
+  writeJson(P('files', owner, meta.id + '.json'), meta);
+  return meta.anth;
+}
+const CODE_RULE = (names) => `
+- CHẠY MÃ TRÊN FILE: các file ${names.map((n) => `"${n}"`).join(', ')} đã được đưa NGUYÊN BẢN vào máy chạy mã (công cụ code_execution: Python có pandas, openpyxl, xlrd). Việc cần đọc hết file, ghép/đối chiếu nhiều sheet hay nhiều file theo kiểu mà doi_chieu/tinh_bang/xem_dong không làm được, hoặc tính nhiều bước, thì viết mã Python đọc thẳng file gốc. Tìm file bằng: find / -name "<tên file>" -not -path "/proc/*" 2>/dev/null | head. Luôn in ra số dòng đã đọc của từng bảng (và tên các sheet) để chắc không thiếu; in kết quả gọn (bảng tóm tắt, tối đa khoảng 100 dòng), không in cả bảng lớn. Không sửa file gốc. Số liệu trong câu trả lời phải lấy từ kết quả chạy mã hoặc công cụ; ghi ngắn cách đã tính (ghép theo cột nào, so cột nào). Cần trả file Excel cho người dùng thì vẫn dùng khối xuất Excel của AIGate như thường.`;
 function convFileRows(owner, convFiles, name, sheet) {
   const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && ['excel', 'csv'].includes(m.kind) && fs.existsSync(P('files', owner, m.id + '.bin')));
   const want = String(name || '').toLowerCase();
@@ -2051,7 +2101,10 @@ function convFileRows(owner, convFiles, name, sheet) {
   const buf = fs.readFileSync(P('files', owner, meta.id + '.bin'));
   if (meta.kind === 'csv') return { meta, sheet: '', rows: parseCsv(buf.toString('utf8')) };
   const sheets = readSheets(meta.ext, buf);
-  const sh = sheets.find((s) => s.name === sheet) || sheets.find((s) => sheet && s.name.toLowerCase().includes(String(sheet).toLowerCase())) || sheets.find((s) => s.rows.length > 1) || sheets[0];
+  let sh = sheets.find((s) => s.name === sheet) || sheets.find((s) => sheet && s.name.toLowerCase().includes(String(sheet).toLowerCase()));
+  // 0.52.0: hỏi sheet không có thì báo, không lặng lẽ tính trên sheet khác
+  if (!sh && sheet && String(sheet).trim()) throw Error(`File "${meta.name}" không có sheet "${sheet}". Các sheet: ${sheets.map((x) => `"${x.name}"`).join(', ')}.`);
+  sh ||= sheets.find((s) => s.rows.length > 1) || sheets[0];
   return { meta, sheet: sh.name, rows: sh.rows };
 }
 // 0.44.0: ghép trang PDF / ảnh đã gửi thành một file PDF mới
@@ -2094,6 +2147,14 @@ function runDataTool(u, convFiles, name, input, convId) {
   switch (name) {
     case 'tinh_toan': return (input.bieu_thuc || []).slice(0, 30).map((e) => { try { return { bieu_thuc: e, ket_qua: evalExpr(e) }; } catch (err) { return { bieu_thuc: e, loi: err.message }; } });
     case 'tinh_bang': { const t = convFileRows(u.u, convFiles, input.file, input.sheet); return { file: t.meta.name, sheet: t.sheet, ...tableCalc(t.rows, input) }; }
+    case 'doi_chieu': {
+      const a = input.bang_a || {}, b = input.bang_b || {};
+      const ta = convFileRows(u.u, convFiles, a.file, a.sheet), tb = convFileRows(u.u, convFiles, b.file || a.file, b.sheet);
+      const la = a.ten || (ta.sheet || 'A'), lb = b.ten || (tb.sheet || 'B');
+      const r = tableJoin({ rows: ta.rows, dong_tieu_de: a.dong_tieu_de, loc: a.loc, ten: la }, { rows: tb.rows, dong_tieu_de: b.dong_tieu_de, loc: b.loc, ten: lb === la ? lb + ' (2)' : lb }, input);
+      return { bang_a: `${ta.meta.name} / sheet "${ta.sheet}"`, bang_b: `${tb.meta.name} / sheet "${tb.sheet}"`, ...r };
+    }
+    case 'xem_dong': { const t = convFileRows(u.u, convFiles, input.file, input.sheet); return { file: t.meta.name, sheet: t.sheet, ...tableRows({ rows: t.rows, dong_tieu_de: input.dong_tieu_de, loc: input.loc }, input) }; }
     case 'xu_ly_pdf': return pdfTool(u.u, convFiles, convId, input);
     case 'ghi_so_lieu': return ledger.record(u.u, { book: input.mau, day: input.ngay, values: input.so_lieu, kinds: input.loai || {} }, today);
     case 'xem_so_lieu': { const r = ledger.summary(u.u, { book: input.mau, from: input.tu_ngay, to: input.den_ngay, metrics: input.chi_tieu }, today); if (input.goi_y_cho_ngay && r.book) r.goi_y_dien_san = ledger.prefill(u.u, r.book, input.goi_y_cho_ngay, today).goi_y; return r; }
@@ -2313,8 +2374,26 @@ async function handleChat(u, body, emit) {
     return hits.length ? 'Kiến thức công ty liên quan (đã duyệt — đúng hơn hiểu biết chung; dùng thì nói nguồn ngắn gọn):\n' + hits.map((h) => `- [${h.nguon}] ${h.text.replace(/\n+/g, ' ')}`).join('\n') : ''; };
   let kbCtx = kbHits(!!catalog);
   const convFiles = conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []);
+  // 0.52.0: file Excel/CSV của cuộc trò chuyện → đưa vào máy chạy mã (nếu quản trị bật và mô hình hỗ trợ)
+  let codeOn = false;
+  const codeNames = [], codeIds = [], codeMetas = [];
+  if (codeExecOn(s) && !codeRefused.has(model)) {
+    const seen = new Set();
+    const metas = convFiles.map((f) => readJson(P('files', u.u, f.id + '.json'), null))
+      .filter((m) => m && ['excel', 'csv'].includes(m.kind) && CODE_MIME[m.ext] && !seen.has(m.id) && seen.add(m.id) && fs.existsSync(P('files', u.u, m.id + '.bin'))).slice(-10);
+    if (metas.length) {
+      emit?.('status', { text: 'Đang đưa file vào máy tính toán…' });
+      for (const m of metas) {
+        try { const a = await ensureCodeFile(u.u, m); codeIds.push(a.id); codeNames.push(a.name); codeMetas.push(m); }
+        catch (e) { logErr('code_file', `${m.name}: ${e.message}`); }
+      }
+      codeOn = codeIds.length > 0;
+    }
+  }
   const system = systemPrompt(u) + `
-- TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan hoặc tinh_bang; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
+- TÍNH TOÁN: không bao giờ tự nhẩm. Mọi con số tính ra (cộng, trừ, %, lũy kế, chênh lệch) phải qua công cụ tinh_toan, tinh_bang, doi_chieu${codeOn ? ' hoặc chạy mã' : ''}; ghi rõ cách tính. Phép tính quá phức tạp không ghép được bằng công cụ thì nói thẳng là chưa tính chắc được.
+- ĐỐI CHIẾU HAI BẢNG (vd giá bán trong sheet bán hàng so với bảng giá/chương trình, theo mã vật tư và mức giá): dùng doi_chieu, không so bằng mắt trên phần hiển thị. Xem hết danh sách lệch thì gọi tiếp theo trang (tu_dong) đến khi hết.
+- KHÔNG ĐỌC ĐỦ THÌ NÓI RÕ: phần file hiển thị có thể chỉ là MẪU ([BẢNG LỚN…]); kết quả công cụ có thể có CANH_BAO hoặc con_tiep (còn dòng chưa xem). Câu trả lời mà chưa dựa trên đủ dữ liệu thì phải nói đã xem bao nhiêu dòng trên tổng số, phần nào chưa kiểm; không đưa con số như thể đã kiểm hết. Công cụ báo lỗi (sai tên cột, không có sheet) thì sửa lại và gọi lại, hoặc nói rõ với người dùng.
 - SỔ SỐ LIỆU: khi người dùng gửi số báo cáo ngày (bán hàng, kho…), luôn ghi_so_lieu theo đúng tên chỉ tiêu của mẫu. Cần lũy kế/so sánh/điền sẵn (khoán, hạn mức, nợ đầu ngày…) thì xem_so_lieu (có goi_y_cho_ngay). Sổ báo có cảnh báo lệch (vd lũy kế tháng khác số Bravo) thì nhắc người dùng kiểm tra.
 - GHI NHỚ: điều ít thay đổi trong công việc của người này thì ghi_nho (gắn nhãn). Nhóm ghi nhớ của bộ phận này (chủ động nhớ những điều thuộc các nhóm này khi người dùng nhắc tới, kể cả khi họ không bảo "nhớ giúp"): ${memGroupsOf(u.dept).map((g) => g.name + (g.hint ? ' — ' + g.hint : '')).join('; ')}. Câu hỏi nhắc tới khách/mã hàng/xe/quy trình mà phần ghi nhớ đang hiện không có thì tim_ghi_nho trước khi hỏi lại. Họ bảo sai/quên thì quen. Ghi nhớ có thể cũ: nếu mâu thuẫn với điều người dùng vừa nói thì tin điều mới và ghi lại.
 - SỔ TAY KHÁCH HÀNG: điều về một khách cụ thể (hay lấy gì, giá đã báo, thanh toán, người liên hệ, lưu ý, vừa báo giá/chốt/hẹn gì) thì ghi_khach, chủ động ghi khi người dùng kể kể cả khi họ không bảo "ghi lại", rồi nói ngắn một câu là đã ghi vào sổ tay khách. Câu hỏi nhắc tới khách mà thẻ khách chưa có ở dưới thì tra_khach trước khi trả lời hay hỏi lại. Soạn tin, báo giá cho khách thì dùng thông tin trong sổ (tên gọi, mặt hàng hay lấy, lưu ý). Giá trong sổ là giá ĐÃ BÁO trước đây: nói rõ là giá cũ, ghi ngày nào, không coi là giá hiện hành. Sổ chỉ của người đang hỏi; không ghi CCCD, số tài khoản, chuyện đời tư của ai.
@@ -2360,10 +2439,18 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   if (catSkipped) kbCtx = (kbCtx ? kbCtx + '\n' : '') + 'Câu này không kèm cả danh mục sản phẩm. Nếu cần mã hàng, model hay thông số thì tra_kien_thuc trước, không đoán.';
   const refParts = [custCtx, kbCtx, canImage ? `Hôm nay người này còn ${Math.max(0, imageCap(u) - imagesUsedToday(u.u))} ảnh.` : ''].filter(Boolean);
   if (refParts.length && cachedBlock) last.content.push({ type: 'text', text: '[AIGate gửi kèm câu hỏi]\n' + refParts.join('\n') });
+  if (codeOn && last && Array.isArray(last.content)) { tools.push(CODE_TOOL); last.content.unshift(...codeIds.map((id) => ({ type: 'container_upload', file_id: id }))); }
+  const sysText = () => system + (codeOn ? CODE_RULE(codeNames) : '');
+  // Máy chủ AI không nhận chạy mã (mô hình chưa hỗ trợ, file hết hạn…) → bỏ chạy mã, vẫn trả lời bằng các công cụ khác
+  const dropCode = () => {
+    codeOn = false;
+    const ci = tools.indexOf(CODE_TOOL); if (ci >= 0) tools.splice(ci, 1);
+    for (const mm of messages) if (Array.isArray(mm.content)) mm.content = mm.content.filter((b) => b.type !== 'container_upload');
+  };
   const sysOf = () => (catalog ? [
     { type: 'text', text: catalog.text, cache_control: noCacheTtl ? { type: 'ephemeral' } : { type: 'ephemeral', ttl: '1h' } },
-    { type: 'text', text: system, cache_control: { type: 'ephemeral' } },
-  ] : system);
+    { type: 'text', text: sysText(), cache_control: { type: 'ephemeral' } },
+  ] : sysText());
   let ratioDone = false;
   const catChars = (catalog ? catalog.chars : 0) + system.length + JSON.stringify(messages).length + JSON.stringify(tools).length;
 
@@ -2401,6 +2488,16 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     catch (e) {
       // Máy chủ AI không nhận bộ nhớ đệm 1 giờ → dùng loại 5 phút từ nay
       if (catalog && !noCacheTtl && e.status === 400 && /ttl/i.test(e.raw || '')) { logErr('cache_ttl', e.raw); noCacheTtl = true; return call(opts); }
+      // 0.52.0: chạy mã bị từ chối → bỏ chạy mã cho câu này (mô hình không hỗ trợ thì nhớ luôn), trả lời tiếp bằng công cụ khác
+      if (codeOn && !opts._codeDropped && e.status === 400 && /code_execution|container/i.test(e.raw || '')) {
+        logErr('code_exec', `${model}: ${e.raw}`);
+        if (/file/i.test(e.raw || '') && /not found|expired|does not exist|invalid/i.test(e.raw || '')) for (const m of codeMetas) { delete m.anth; writeJson(P('files', u.u, m.id + '.json'), m); }
+        else if (/code_execution/i.test(e.raw || '') && /support|not available|not enabled|not allowed/i.test(e.raw || '')) codeRefused.add(model);
+        dropCode(); container = null;
+        let o2 = { ...opts, _codeDropped: true };
+        if (o2.extra?.container) { const { container: _c, ...rest } = o2.extra; o2.extra = Object.keys(rest).length ? rest : undefined; }
+        return call(o2);
+      }
       // Model không cho ép gọi công cụ (tool_choice) → gọi lại không ép, lời dặn trong tin nhắn vẫn bảo AI dùng tao_anh
       if (opts.toolChoice && /tool_choice/i.test(e.message)) {
         logErr('tool_choice', `${model}: ${e.message}`);
@@ -2446,7 +2543,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   const onBlock = emit ? (b) => {
     if (b.type === 'server_tool_use' && b.name === 'web_search') { searchShown++; emit('status', { text: `${research ? `Tìm hiểu sâu (lượt ${searchShown}/${searchMax}): đang tìm` : 'Đang tìm trên mạng'}: “${String(b.input?.query || '').slice(0, 80)}”…` }); }
     if (b.type === 'web_search_tool_result') emit('status', { text: 'Đang đọc kết quả tìm kiếm…' });
-    if (b.type === 'server_tool_use' && /code_execution/.test(b.name || '')) emit('status', { text: 'Đang lọc kết quả tìm kiếm…' });
+    if (b.type === 'server_tool_use' && /code_execution/.test(b.name || '')) emit('status', { text: codeOn && !research ? 'Đang chạy tính toán trên file…' : 'Đang lọc kết quả tìm kiếm…' });
   } : undefined;
   // Tìm hiểu sâu chạy nhiều bước: đánh dấu bộ nhớ đệm ở kết quả mới nhất để mỗi bước sau không tính lại toàn bộ trang đã đọc
   const baseCache = cachedBlock;
@@ -2503,7 +2600,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
             if (c.name === 'khop_ma_hang') { orderLines += out.so_dong; notes.push(`[Đã khớp mã đơn khách: ${out.so_dong} dòng, ${out.chac} chắc, ${out.can_xem} cần xem, ${out.khong_thay} không thấy]`); }
             if (c.name === 'ghi_khach') notes.push(`[Đã ghi sổ tay khách hàng: ${out.the_khach.ten_khach}${out.khach_moi ? ' (khách mới)' : ''}]`);
             if (c.name === 'ghi_so_lieu') notes.push(`[Đã ghi sổ "${out.book}" ngày ${out.day.split('-').reverse().join('/')}: ${out.changed.length} chỉ tiêu${out.warnings.length ? '; cảnh báo: ' + out.warnings.join(' ') : ''}]`);
-            results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(out).slice(0, 30000) });
+            results.push({ type: 'tool_result', tool_use_id: c.id, content: fitJson(out, 30000) });
           } catch (e) { results.push({ type: 'tool_result', tool_use_id: c.id, content: e.message, is_error: true }); }
           continue;
         }
@@ -2572,7 +2669,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   writeJson(convPath(u.u, conv.id), conv);
   if (!stopped && !research) { const gs = gapSentence(raw); if (gs) noteGap({ u: u.u, conv: conv.id, idx: conv.msgs.length - 1, kind: 'ai', q: String(text || '').slice(0, 400), a: gs.slice(0, 300) }); }
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(toolSteps ? { steps: toolSteps } : {}), ...(wrapWhy ? { wrap: wrapWhy } : {}), ...(catalog ? { cat: 1 } : {}), ...(topic ? { catWhy: topic.why } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(toolSteps ? { steps: toolSteps } : {}), ...(codeOn ? { code: codeIds.length } : {}), ...(wrapWhy ? { wrap: wrapWhy } : {}), ...(catalog ? { cat: 1 } : {}), ...(topic ? { catWhy: topic.why } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
@@ -3710,6 +3807,7 @@ async function route(req, res) {
       const next = { ...s };
       if (b.webSearch === 'on' || b.webSearch === 'off') next.webSearch = b.webSearch;
       if (b.webSearchMax !== undefined && +b.webSearchMax >= 1 && +b.webSearchMax <= 10) next.webSearchMax = Math.round(+b.webSearchMax);
+      if (b.codeExec === 'on' || b.codeExec === 'off') next.codeExec = b.codeExec;
       if (b.toolStepsFiles !== undefined && b.toolStepsFiles !== '' && +b.toolStepsFiles >= 8 && +b.toolStepsFiles <= 140) next.toolStepsFiles = Math.round(+b.toolStepsFiles);
       if (b.toolSteps !== undefined && b.toolSteps !== '' && +b.toolSteps >= 4 && +b.toolSteps <= 140) next.toolSteps = Math.round(+b.toolSteps);
       if (b.toolMinutes !== undefined && b.toolMinutes !== '' && +b.toolMinutes >= 2 && +b.toolMinutes <= 30) next.toolMinutes = Math.round(+b.toolMinutes);

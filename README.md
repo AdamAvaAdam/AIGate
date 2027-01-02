@@ -111,6 +111,14 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 - Dữ liệu: `/var/lib/aigate/market/` (`config.json`, `latest.json`, `seen.json` giá lần trước 45 ngày, `history.jsonl`). Đường dẫn: `GET /api/market` (bảng tin theo quyền), `GET|POST /api/admin/market`, `POST /api/admin/market/run`. Lượt tự động đầu tiên chạy khi máy chủ đã bật được 10 phút và đã qua giờ hẹn.
 - Kiểm thử: `node test/market.mjs`.
 
+## Đối chiếu hai bảng, chạy mã trên file, báo rõ khi thiếu dữ liệu (0.52.0)
+Trước đây bảng trên 200 dòng chỉ đưa AI 120 dòng đầu và 10 dòng cuối, công cụ tinh_bang chỉ tính từng sheet, nên AI không kiểm được giá từng dòng giữa sheet bán hàng và sheet chương trình.
+- **doi_chieu:** máy chủ ghép hai bảng (hai sheet một file, hoặc hai file) theo cột khóa (mã vật tư, có thể thêm mức giá) trên toàn bộ dòng; trả số dòng khớp, lệch (kèm chênh lệch), chỉ có ở một bên, khóa lặp; danh sách theo trang 100 dòng, có số dòng Excel.
+- **xem_dong:** đọc dòng thật ở bất kỳ đâu trong bảng (có lọc, chọn cột), theo trang 100 dòng.
+- **Chạy mã trên file** (Quản trị → Khóa & cài đặt → "Chạy mã trên file Excel/CSV", mặc định Bật): file Excel/CSV của cuộc trò chuyện được gửi lên kho file của máy chủ AI (tự xóa sau 7 ngày) và gắn vào hộp chạy mã, AI viết Python (pandas) đọc trọn file như khi gửi file cho Claude/ChatGPT. Mô hình không hỗ trợ thì tự bỏ, vẫn trả lời bằng các công cụ khác. Chạy thử với AI giả (ANTHROPIC_URL) thì phải khai thêm ANTHROPIC_FILES_URL, không thì chạy mã tắt.
+- **Báo rõ khi thiếu:** kết quả công cụ quá dài được rút gọn có CANH_BAO thay vì cắt ngầm; tinh_bang báo khi chỉ hiện 200 nhóm; hỏi sheet không có thì báo tên các sheet; lời dặn AI nói rõ đã xem bao nhiêu dòng khi chưa đọc đủ.
+Kiểm thử: `node test/v052.mjs`.
+
 ## Tổng quan > Giao việc (0.51.0)
 
 - Thẻ mới **Giao việc** cạnh Tổng quan trong Quản trị: chọn ngày (hôm nay hoặc ngày trước), xem cả đội: đã gọi trên số việc giao và phần trăm, có đơn, hẹn lấy, không nghe, chưa cần, số người đã mở việc.
