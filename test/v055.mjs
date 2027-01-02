@@ -34,6 +34,24 @@ const fake = http.createServer((req, res) => {
     bodies.push(body);
     if (!body.stream) return json(200, { content: [{ type: 'text', text: 'json' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 2 } });
     if (mode === 'hang') { if (hangsLeft-- > 0) return hang(res); return sse(res, 'Em đã làm xong phần đầu: 1.200 dòng. Anh nhắn "làm tiếp" để em làm phần còn lại.'); }
+    if (mode === 'slowcode') {
+      // chạy mã mất 2,5 giây không gửi gì (lâu hơn mức chờ thường 1,2 giây, ít hơn mức chờ khi đang chạy mã)
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const w = (e) => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+      w({ type: 'message_start', message: { usage: { input_tokens: 100 }, container: { id: 'cont_9' } } });
+      w({ type: 'content_block_start', index: 0, content_block: { type: 'server_tool_use', id: 's1', name: 'bash_code_execution', input: {} } });
+      w({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command: '# Đọc sheet Ban 29.12\npython3 doc.py' }) } });
+      w({ type: 'content_block_stop', index: 0 });
+      return setTimeout(() => {
+        w({ type: 'content_block_start', index: 1, content_block: { type: 'bash_code_execution_tool_result', tool_use_id: 's1', content: { type: 'bash_code_execution_result', stdout: 'chuan bi\nĐã đọc 152.300 dòng sheet Ban\n', stderr: '', return_code: 0, content: [] } } });
+        w({ type: 'content_block_stop', index: 1 });
+        w({ type: 'content_block_start', index: 2, content_block: { type: 'text', text: '' } });
+        w({ type: 'content_block_delta', index: 2, delta: { type: 'text_delta', text: 'Sheet Ban có 152.300 dòng.' } });
+        w({ type: 'content_block_stop', index: 2 });
+        w({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 10 } });
+        w({ type: 'message_stop' }); res.end();
+      }, 2500);
+    }
     if (mode === 'box') return sse(res, 'Đã đọc file.', { container: { id: 'cont_9', expires_at: new Date(Date.now() + 30 * 86400e3).toISOString() } });
     if (mode === 'boxgone') {
       if (body.container) return json(400, { type: 'error', error: { type: 'invalid_request_error', message: 'container cont_9 not found or expired' } });
@@ -42,7 +60,7 @@ const fake = http.createServer((req, res) => {
     return sse(res, 'OK');
   });
 }).listen(5751);
-const srv = spawn(process.execPath, ['server.mjs'], { cwd: ROOT, env: { ...process.env, PORT: '5752', DATA_DIR: tmp, CLAUDE_IDLE_MS: '1200', ANTHROPIC_URL: 'http://127.0.0.1:5751/v1/messages', ANTHROPIC_FILES_URL: 'http://127.0.0.1:5751/v1/files' }, stdio: ['ignore', 'pipe', 'inherit'] });
+const srv = spawn(process.execPath, ['server.mjs'], { cwd: ROOT, env: { ...process.env, PORT: '5752', DATA_DIR: tmp, CLAUDE_IDLE_MS: '1200', CLAUDE_CODE_IDLE_MS: '5000', ANTHROPIC_URL: 'http://127.0.0.1:5751/v1/messages', ANTHROPIC_FILES_URL: 'http://127.0.0.1:5751/v1/files' }, stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((rs) => srv.stdout.once('data', rs));
 let cookie = '';
 async function call(p, body, raw) {
@@ -122,6 +140,14 @@ try {
   assert.ok(bodies[0].tools.some((t) => t.type === 'code_execution_20260521'));
   const conv = JSON.parse(fs.readFileSync(path.join(tmp, 'convs', 'thuykt', a.convId + '.json'), 'utf8'));
   assert.equal(conv.codeContainer?.id, 'cont_9');
+
+  // 5b) Máy chạy mã chạy một lệnh lâu (không gửi gì về) → chờ theo mức riêng khi chạy mã, không cắt; báo bước và kết quả cho người dùng
+  a = await ask('slowcode', 'đếm dòng sheet Ban', { convId: a.convId });
+  assert.equal(bodies.length, 1, 'không phải chạy lại');
+  assert.match(a.message.text, /152\.300 dòng/);
+  assert.ok(a.evs.some((e) => e.ev === 'status' && e.d.text === 'Bước 1: Đọc sheet Ban 29.12…'), JSON.stringify(a.evs.filter((e) => e.ev === 'status')));
+  assert.ok(a.evs.some((e) => e.ev === 'status' && e.d.text === 'Xong bước 1: Đã đọc 152.300 dòng sheet Ban'));
+  assert.match(JSON.stringify(bodies[0].system), /BÁO TIẾN ĐỘ/);
 
   // 6) Câu sau trong cùng cuộc ("làm tiếp") dùng lại hộp cũ; hộp đã hết hạn → tự dùng hộp mới, không lỗi
   mode = 'box'; bodies.length = 0;

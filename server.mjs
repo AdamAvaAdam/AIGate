@@ -640,7 +640,7 @@ const NO_FORCED_TOOL = /claude-(sonnet|opus)-5-5|claude-(fable|mythos)-5-[12]/;
 const canForceTool = (model) => !NO_FORCED_TOOL.test(String(model || ''));
 
 const textOfMsg = (x) => (x?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
-async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock, extra, betas }) {
+async function callClaude({ model, system, messages, maxTokens, tools, toolChoice, onText, signal, onBlock, onPhase, extra, betas }) {
   const s = settings();
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
@@ -650,10 +650,13 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
   let byUs = false;
   const kill = () => { byUs = true; ctrl.abort(); };
   const hardMs = onText ? +process.env.CLAUDE_HARD_MS || 20 * 60000 : +process.env.CLAUDE_TIMEOUT_MS || 600000;
+  // Chờ theo việc đang làm: máy chạy mã đang chạy một lệnh (không có chữ nào gửi về) được chờ tới 10 phút,
+  // AI đang suy nghĩ (chữ suy nghĩ không hiện) 6 phút, còn lại 3 phút. Tín hiệu giữ kết nối của máy chủ AI cũng tính là còn sống.
   const idleMs = onText ? +process.env.CLAUDE_IDLE_MS || 180000 : 0;
+  const idleFor = (ph) => ph === 'code' ? +process.env.CLAUDE_CODE_IDLE_MS || Math.max(idleMs, 600000) : ph === 'think' ? +process.env.CLAUDE_THINK_IDLE_MS || Math.max(idleMs, 360000) : idleMs;
   const timer = setTimeout(kill, hardMs);
   let idle = idleMs ? setTimeout(kill, idleMs) : null;
-  const alive = idleMs ? () => { clearTimeout(idle); idle = setTimeout(kill, idleMs); } : null;
+  const alive = idleMs ? (ph) => { clearTimeout(idle); idle = setTimeout(kill, idleFor(ph)); } : null;
   if (signal) { if (signal.aborted) ctrl.abort(); else signal.addEventListener('abort', () => ctrl.abort(), { once: true }); }
   try {
     const r = await fetch(process.env.ANTHROPIC_URL || 'https://api.anthropic.com/v1/messages', {
@@ -662,7 +665,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', ...(betas?.length ? { 'anthropic-beta': betas.join(',') } : {}) },
       body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(extra || {}), ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}), ...(onText ? { stream: true } : {}) }),
     });
-    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal, onBlock, alive);
+    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal, onBlock, alive, onPhase);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const msg = j?.error?.message || `HTTP ${r.status}`;
@@ -682,14 +685,18 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
 }
 
 // Đọc câu trả lời dạng stream (chữ hiện dần) và dựng lại thành đúng dạng như trả lời thường
-async function readClaudeStream(r, onText, signal, onBlock, alive) {
+async function readClaudeStream(r, onText, signal, onBlock, alive, onPhase) {
   const msg = { content: [], stop_reason: null, usage: {} };
   const json = {};
   let buf = '';
   const dec = new TextDecoder();
+  // 0.55.0: đang làm gì (suy nghĩ / chạy mã / viết) để chờ đúng lâu và báo tiến độ cho người dùng
+  let phase = 'wait';
+  const setPhase = (ph) => { if (ph === phase) return; phase = ph; if (alive) alive(ph); if (onPhase) try { onPhase(ph); } catch {} };
+  const isCode = (n) => /code_execution/.test(n || '');
   try {
   for await (const chunk of r.body) {
-    if (alive) alive();
+    if (alive) alive(phase);
     buf += dec.decode(chunk, { stream: true });
     let k;
     while ((k = buf.indexOf('\n\n')) >= 0) {
@@ -698,7 +705,10 @@ async function readClaudeStream(r, onText, signal, onBlock, alive) {
       if (!data) continue;
       let ev; try { ev = JSON.parse(data); } catch { continue; }
       if (ev.type === 'message_start') { Object.assign(msg.usage, ev.message?.usage || {}); if (ev.message?.container) msg.container = ev.message.container; }
-      else if (ev.type === 'content_block_start') { msg.content[ev.index] = { ...ev.content_block }; if (ev.content_block.type === 'tool_use' || ev.content_block.type === 'server_tool_use') { json[ev.index] = ''; msg.content[ev.index].input = {}; } }
+      else if (ev.type === 'content_block_start') {
+        const t = ev.content_block.type;
+        setPhase(t === 'thinking' || t === 'redacted_thinking' ? 'think' : t === 'server_tool_use' && isCode(ev.content_block.name) ? 'code_input' : 'write');
+        msg.content[ev.index] = { ...ev.content_block }; if (ev.content_block.type === 'tool_use' || ev.content_block.type === 'server_tool_use') { json[ev.index] = ''; msg.content[ev.index].input = {}; } }
       else if (ev.type === 'content_block_delta') {
         const b = msg.content[ev.index];
         if (ev.delta.type === 'text_delta') { b.text = (b.text || '') + ev.delta.text; try { onText(ev.delta.text); } catch {} }
@@ -706,7 +716,12 @@ async function readClaudeStream(r, onText, signal, onBlock, alive) {
         else if (ev.delta.type === 'thinking_delta') b.thinking = (b.thinking || '') + ev.delta.thinking;
         else if (ev.delta.type === 'signature_delta') b.signature = (b.signature || '') + ev.delta.signature;
         else if (ev.delta.type === 'citations_delta') (b.citations ||= []).push(ev.delta.citation);
-      } else if (ev.type === 'content_block_stop') { if (json[ev.index] !== undefined) { try { msg.content[ev.index].input = JSON.parse(json[ev.index] || '{}'); } catch { msg.content[ev.index].input = {}; } } if (onBlock && msg.content[ev.index]) try { onBlock(msg.content[ev.index]); } catch {} }
+      } else if (ev.type === 'content_block_stop') {
+        const sb = msg.content[ev.index];
+        // mã đã viết xong, máy chạy mã bắt đầu chạy: tới khi có kết quả sẽ không có chữ nào gửi về
+        if (sb?.type === 'server_tool_use' && isCode(sb.name)) setPhase('code');
+        else if (sb?.type === 'thinking' || sb?.type === 'redacted_thinking') setPhase('wait');
+        if (json[ev.index] !== undefined) { try { msg.content[ev.index].input = JSON.parse(json[ev.index] || '{}'); } catch { msg.content[ev.index].input = {}; } } if (onBlock && msg.content[ev.index]) try { onBlock(msg.content[ev.index]); } catch {} }
       else if (ev.type === 'message_delta') { if (ev.delta?.stop_reason) msg.stop_reason = ev.delta.stop_reason; if (ev.delta?.container) msg.container = ev.delta.container; Object.assign(msg.usage, ev.usage || {}); }
       else if (ev.type === 'message_stop') msg.done = true;
       else if (ev.type === 'error') throw Object.assign(new Error('Lỗi từ máy chủ AI: ' + (ev.error?.message || 'không rõ')), { code: 502 });
@@ -2197,6 +2212,7 @@ const CODE_RULE = (names) => `
 - FILE MẪU: người dùng gửi một file KẾT QUẢ cũ (bảng rà soát, kiểm tra, báo cáo đã làm trước, tên thường có "Kiem tra", "Ra soat", "Bao cao"…) kèm dữ liệu mới và nói "làm giống/như/theo file…", "ktra giống CT28", "ktra ngày 29 giống ngày 28" thì file cũ là MẪU: mở bằng mã, xem đủ các sheet, tên cột, cách tính, ghi chú, nguồn; làm lại ĐÚNG cấu trúc đó cho dữ liệu mới. KHÔNG so sánh hai file với nhau, trừ khi người dùng hỏi rõ "so sánh", "khác gì", "có giống không". Phần nào của mẫu không tính được từ dữ liệu mới (thiếu cột, thiếu bảng nguồn) thì vẫn làm các phần còn lại, ghi rõ phần đó thiếu dữ liệu gì.
 - FILE KẾT QUẢ: cần trả file (Excel nhiều sheet, CSV…) thì dùng mã tạo file (openpyxl/pandas; làm theo mẫu thì giữ tên sheet, thứ tự cột, định dạng số như mẫu), lưu ở /tmp/ket_qua/ rồi CHÉP vào $OUTPUT_DIR và liệt kê thư mục đó NGAY TRONG CÙNG MỘT LỆNH bash, vd: python3 /tmp/lam.py && cp "/tmp/ket_qua/Kiem tra gia 29-12.xlsx" "$OUTPUT_DIR/" && ls "$OUTPUT_DIR" ($OUTPUT_DIR là thư mục mới cho từng lệnh, chỉ file chép vào đó trong cùng lệnh mới được lấy về). Tên file rõ ràng có đuôi .xlsx. Hệ thống tự lấy file về và gắn nút tải dưới câu trả lời; dừng giữa chừng thì chép phần đã xong vào $OUTPUT_DIR trước. KHÔNG gõ lại cả bảng dài vào câu trả lời hay vào khối xuất Excel; câu trả lời chỉ tóm tắt kết quả chính (số dòng, số lỗi, các điểm cần xem) và nói tên file.
 - CHIA NHỎ TỪNG BƯỚC: mỗi lệnh chạy mã chỉ làm một phần và nên xong trong khoảng 1 phút (đọc file, dựng một sheet, kiểm một phần…); ghi kết quả trung gian ra /tmp (file .csv/.parquet) để bước sau dùng tiếp, không tính lại từ đầu. Máy chạy mã được giữ theo cuộc trò chuyện: đầu mỗi câu hỏi mới, xem /tmp đã có sẵn gì (ls /tmp/data /tmp/ket_qua) rồi làm tiếp, nhất là khi người dùng bảo "làm tiếp".
+- BÁO TIẾN ĐỘ: dòng đầu của mỗi lệnh bash là một dòng chú thích tiếng Việt ngắn nói bước này làm gì, vd "# Đọc sheet Ban 29.12"; người dùng thấy dòng này trong lúc chờ. Cuối mỗi lệnh in một dòng tóm tắt kết quả, vd print("Đã đọc 152.300 dòng sheet Ban"). Giữa các bước viết 1 câu ngắn cho người dùng biết đã xong gì, sắp làm gì.
 - FILE LỚN (file đánh dấu [FILE LỚN …]): chuyển sang CSV MỘT LẦN, chạy nền: nohup python3 -c "..." > /tmp/data/chuyen.log 2>&1 & dùng openpyxl.load_workbook(path, read_only=True, data_only=True) đọc từng dòng (iter_rows values_only) ghi ra /tmp/data/<tên file>__<tên sheet>.csv, in tiến độ mỗi 50.000 dòng; sau đó kiểm tra log cho tới khi xong (mỗi lần kiểm đợi tối đa khoảng 1 phút). File .xls cũ thì dùng pandas.read_excel. Có CSV rồi thì dùng pandas đọc CSV (chỉ các cột cần, usecols). Không mở cả file bằng pandas.read_excel khi file lớn.
 - HỎI LẠI KHI HAI NGHĨA: câu có thể hiểu hai cách mà làm sai sẽ mất công (vd "kiểm tra giống ngày 28" là làm theo mẫu ngày 28 hay so với ngày 28; không rõ sheet/cột nào) thì hỏi lại MỘT câu ngắn kèm 2 lựa chọn trước khi làm. Ý đã rõ thì làm luôn, không hỏi.`;
 function convFileRows(owner, convFiles, name, sheet) {
@@ -2601,6 +2617,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   };
   const call = async (opts) => {
     if (run?.adds.length) applyAdds();
+    if (emit) opts = { ...opts, onPhase: notePhase };
     if (run) run.ctrl = new AbortController();
     if (research || toolSteps >= 2) markCache(); // 0.49.0: chuỗi công cụ dài → đọc lại kết quả các bước trước từ bộ nhớ đệm (rẻ ~10 lần)
     // Bản tra mạng mới chạy mã trong một "hộp" của máy chủ AI: các lượt gọi sau trong cùng câu hỏi phải gửi lại mã hộp
@@ -2684,10 +2701,38 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   };
   const webSeen = new Map(), webCited = new Map();
   let webSearches = 0, searchShown = 0, orderLines = 0, codeRuns = 0;
+  // 0.55.0: báo tiến độ trong lúc chờ (chạy mã / suy nghĩ lâu không có chữ gửi về): cứ 15 giây cập nhật "đã chạy bao lâu"
+  let phase = 'wait', phaseAt = Date.now(), codeLabel = '';
+  const notePhase = (ph) => { phase = ph; phaseAt = Date.now(); };
+  const ago = (ms) => { const sec = Math.round(ms / 1000); return sec < 60 ? `${sec} giây` : `${Math.floor(sec / 60)} phút${sec % 60 ? ' ' + (sec % 60) + ' giây' : ''}`; };
+  const tick = emit ? setInterval(() => {
+    const dt = Date.now() - phaseAt;
+    if (dt < 20000) return;
+    if (phase === 'code') emit('status', { text: `${codeLabel || `Đang chạy tính toán trên file (bước ${codeRuns || 1})`} · đã chạy ${ago(dt)}…` });
+    else if (phase === 'think') emit('status', { text: `Đang suy nghĩ (${ago(dt)})…` });
+  }, 15000) : null;
+  if (tick) tick.unref?.();
+  const stepLabel = (b) => {
+    const cmd = String(b.input?.command || '');
+    const first = cmd.split('\n').map((x) => x.trim()).find(Boolean) || '';
+    const note = /^#\s*(.{3,})/.exec(first)?.[1];
+    if (note) return `Bước ${codeRuns}: ${note.slice(0, 90)}`;
+    if (b.input?.path && /create|str_replace/.test(cmd)) return `Bước ${codeRuns}: viết ${String(b.input.path).split('/').pop().slice(0, 60)}`;
+    return `Đang chạy tính toán trên file (bước ${codeRuns})`;
+  };
   const onBlock = emit ? (b) => {
     if (b.type === 'server_tool_use' && b.name === 'web_search') { searchShown++; emit('status', { text: `${research ? `Tìm hiểu sâu (lượt ${searchShown}/${searchMax}): đang tìm` : 'Đang tìm trên mạng'}: “${String(b.input?.query || '').slice(0, 80)}”…` }); }
     if (b.type === 'web_search_tool_result') emit('status', { text: 'Đang đọc kết quả tìm kiếm…' });
-    if (b.type === 'server_tool_use' && /code_execution|bash_code_execution|text_editor_code_execution/.test(b.name || '')) { if (codeOn && !research) codeRuns++; emit('status', { text: codeOn && !research ? `Đang chạy tính toán trên file (bước ${codeRuns})…` : 'Đang lọc kết quả tìm kiếm…' }); }
+    if (b.type === 'server_tool_use' && /code_execution/.test(b.name || '')) {
+      if (codeOn && !research) { codeRuns++; codeLabel = stepLabel(b); }
+      emit('status', { text: codeOn && !research ? codeLabel + '…' : 'Đang lọc kết quả tìm kiếm…' });
+    }
+    // chạy xong một lệnh: hiện dòng tóm tắt cuối cùng mã in ra (vd "Đã đọc 152.300 dòng")
+    if (codeOn && !research && /code_execution_tool_result$/.test(b.type || '')) {
+      const out = String(b.content?.stdout || '').trim().split('\n').map((x) => x.trim()).filter(Boolean).pop() || '';
+      const bad = b.content?.return_code ? ' (có lỗi, AI đang sửa)' : b.content?.error_code ? ` (${b.content.error_code === 'execution_time_exceeded' ? 'chạy quá lâu, AI đang chia nhỏ' : 'lỗi'})` : '';
+      emit('status', { text: `Xong bước ${codeRuns}${bad}${out && !bad ? ': ' + out.slice(0, 120) : ''}` });
+    }
   } : undefined;
   // Tìm hiểu sâu chạy nhiều bước: đánh dấu bộ nhớ đệm ở kết quả mới nhất để mỗi bước sau không tính lại toàn bộ trang đã đọc
   const baseCache = cachedBlock;
@@ -2705,6 +2750,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   // 0.55.0: câu chạy mã trên file được lâu hơn (chia nhiều bước ngắn, mỗi bước có giới hạn riêng); chặn chính là tiền của câu
   const qMaxMs = +process.env.TOOL_MAX_MS || Math.max((+s.toolMinutes || 10), codeOn ? 45 : 0) * 60000;
   let toolSteps = 0, wrapUp = false, wrapWhy = '', lastCalls = [];
+  try {
   outer: for (;;) {
     wrapUp = false;
     for (let step = 0; step <= maxSteps; step++) {
@@ -2787,6 +2833,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     if (again || (run?.adds.length && !run.stopped)) { messages.length = baseLen; raw = ''; continue outer; }
     break;
   }
+  } finally { if (tick) clearInterval(tick); }
   if (stopped) raw = raw.trim() ? raw.trim() + '\n\n_(Đã dừng theo yêu cầu.)_' : '_(Đã dừng trước khi AI trả lời.)_';
   // Nguồn tra trên mạng: ưu tiên nguồn được trích dẫn, không có thì 3 kết quả đầu
   const srcs = [...(webCited.size ? webCited : new Map([...webSeen].slice(0, 3)))].slice(0, research ? 12 : 5);
