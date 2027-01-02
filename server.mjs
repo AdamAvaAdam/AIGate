@@ -18,6 +18,7 @@ import { assemblePdf } from './lib/pdfedit.mjs';
 import { readCells, cellsToText, fillXlsx } from './lib/xlsx-fill.mjs';
 import { evalExpr, tableCalc, parseNumber, tableJoin, tableRows, fitJson } from './lib/calc.mjs';
 import { Ledger, shiftDay, deptKeyOf, LEGACY_TAG } from './lib/ledger.mjs';
+import { ChamCong, MARKS as CC_MARKS, validDay as ccDay, validMonth as ccMonth, vnToday as ccToday, REPORT_MIN as CC_REPORT_MIN } from './lib/chamcong.mjs';
 import { Knowledge, SCOPE_ALL } from './lib/knowledge.mjs';
 import { Stock, parseStock, parsePrices, normCode, codesInText, isKnown, SPEC_SYSTEM, specPrompt, parseSpecReply, specText, pushScript, PRICE_RE } from './lib/stock.mjs';
 import { Assets, TYPES as ASSET_TYPES, STATUS as ASSET_STATUS, FIELDS as ASSET_FIELDS, MONEY_FIELDS, COND as KK_COND } from './lib/assets.mjs';
@@ -43,7 +44,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.53.0';
+const VERSION = '0.54.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -352,7 +353,7 @@ function usageView(u) {
   return v;
 }
 const hideMoney = (u, msg) => (isOwner(u) ? msg : (({ vnd, ...x }) => x)(msg));
-const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: can(u, 'deep'), pronoun: u.pronoun || null, roleName: customRoleOf(u)?.name || ROLES[u.role] || ROLES.user, roleId: u.roleId || '', perms: u.perms || {}, eff: permInfo(u), email: u.email || '', manages: u.manages || [] });
+const publicUser = (u) => ({ u: u.u, name: u.name, dept: u.dept || '', role: u.role, active: u.active !== false, dailyVnd: u.dailyVnd ?? null, limitHours: u.limitHours ?? null, imagesPerDay: u.imagesPerDay ?? null, allowDeep: can(u, 'deep'), pronoun: u.pronoun || null, roleName: customRoleOf(u)?.name || ROLES[u.role] || ROLES.user, roleId: u.roleId || '', perms: u.perms || {}, eff: permInfo(u), email: u.email || '', manages: u.manages || [], cc: chamcong.has(u.u) });
 
 // ---------- Chi phí ----------
 function costUsd(model, usage) {
@@ -1000,6 +1001,8 @@ const ledgerPeople = (u) => users().filter((x) => x.u === u.u || isOwner(u) || (
 
 // ---------- Công cụ dữ liệu: máy tính chính xác + sổ số liệu + ghi nhớ ----------
 const ledger = new Ledger(P('ledger'));
+// Chấm công (0.54.0): chỉ quản trị cao nhất chấm và xem cả nhóm; nhân viên trong danh sách xem dòng của mình
+const chamcong = new ChamCong(P('chamcong'));
 const customers = new Customers(P('customers'));
 
 // ---------- Giao việc gọi hàng (0.45.0) ----------
@@ -3671,6 +3674,58 @@ async function route(req, res) {
   }
 
   if (p === '/api/assets' || p.startsWith('/api/assets/')) return assetRoutes(req, res, u, url);
+
+  // --- Chấm công (0.54.0) ---
+  // Nhân viên: chỉ dòng của mình, không có suất ăn. Báo sai một ngày phải ghi lý do.
+  if (p === '/api/cc/me' && m === 'GET') {
+    if (!chamcong.has(u.u)) return send(res, 200, { on: false });
+    const today = ccToday(), month = ccMonth(url.searchParams.get('month')) ? url.searchParams.get('month') : today.slice(0, 7);
+    const row = chamcong.month(month, u.u)[0];
+    const strip = (e) => ({ v: e.v, late: e.late || 0, early: e.early || 0, note: e.note || '' });
+    const { meals, ...t } = row.totals;
+    return send(res, 200, { on: true, name: u.name || u.u, month, today, days: Object.fromEntries(Object.entries(row.days).map(([k, e]) => [k, strip(e)])), totals: t, pPaid: chamcong.config().pPaid,
+      marks: CC_MARKS, min: CC_REPORT_MIN, reports: chamcong.reports({ u: u.u, month }).map(({ u: _u, by, ...r }) => r) }, { 'Cache-Control': 'no-store' });
+  }
+  if (p === '/api/cc/report' && m === 'POST') {
+    const b = await readJsonBody(req);
+    try { const r = chamcong.report(u.u, String(b.day || ''), b.reason); logErr('chamcong', `${u.u} báo sai ngày ${r.day}`); return send(res, 200, { ok: true, report: { id: r.id, day: r.day, reason: r.reason, status: r.status, at: r.at } }); }
+    catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (p.startsWith('/api/admin/cc')) {
+    if (!isOwner(u)) return send(res, 403, { error: 'Chỉ quản trị cao nhất chấm công' });
+    const nameOf = Object.fromEntries(users().map((x) => [x.u, x]));
+    const cfgNow = () => { const c = chamcong.config(); return { ...c, people: c.staff.filter((x) => nameOf[x]).map((x) => ({ u: x, name: nameOf[x].name || x, dept: nameOf[x].dept || '', active: nameOf[x].active !== false })) }; };
+    if (p === '/api/admin/cc' && m === 'GET') {
+      const today = ccToday();
+      const day = ccDay(url.searchParams.get('day')) ? url.searchParams.get('day') : today;
+      const month = ccMonth(url.searchParams.get('month')) ? url.searchParams.get('month') : day.slice(0, 7);
+      const cfg = cfgNow();
+      const rows = chamcong.month(month).filter((r) => nameOf[r.u]).map((r) => ({ ...r, name: nameOf[r.u].name || r.u }));
+      const all = users().filter((x) => x.active !== false).map((x) => ({ u: x.u, name: x.name || x.u, dept: x.dept || '', on: cfg.staff.includes(x.u) }));
+      const reps = chamcong.reports({ open: true }).concat(chamcong.reports().filter((r) => r.status !== 'open').slice(0, 20)).map((r) => ({ ...r, name: nameOf[r.u]?.name || r.u }));
+      return send(res, 200, { today, day, month, cfg, dayRows: chamcong.day(day), rows, all, reports: reps, open: reps.filter((r) => r.status === 'open').length, marks: CC_MARKS }, { 'Cache-Control': 'no-store' });
+    }
+    if (p === '/api/admin/cc/count' && m === 'GET') return send(res, 200, { open: chamcong.reports({ open: true }).length });
+    if (p === '/api/admin/cc/staff' && m === 'POST') {
+      const b = await readJsonBody(req);
+      const staff = chamcong.setStaff(Array.isArray(b.staff) ? b.staff : [], (x) => !!nameOf[x]);
+      if (b.pPaid !== undefined) chamcong.setPPaid(b.pPaid);
+      logErr('chamcong', `${u.u} lưu danh sách chấm công ${staff.length} người`);
+      return send(res, 200, { ok: true, cfg: cfgNow() });
+    }
+    if (p === '/api/admin/cc/day' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { return send(res, 200, { ok: true, rows: chamcong.setDay(String(b.day || ''), Array.isArray(b.rows) ? b.rows.slice(0, 200) : [], u.u) }); }
+      catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/cc/report' && m === 'POST') {
+      const b = await readJsonBody(req);
+      try { return send(res, 200, { ok: true, report: chamcong.resolve(String(b.id || ''), String(b.action || ''), b.reply, u.u) }); }
+      catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/admin/cc/history' && m === 'GET') return send(res, 200, { list: chamcong.history(String(url.searchParams.get('u') || ''), ccDay(url.searchParams.get('day')) ? url.searchParams.get('day') : '') });
+    return send(res, 404, { error: 'Không có' });
+  }
 
   // --- Giao việc gọi hàng (0.45.0) ---
   // 0.47.0: dải Việc hôm nay trên khung chat chính — nhân viên thấy việc của mình, quản trị và trưởng bộ phận thấy cả nhóm

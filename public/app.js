@@ -101,7 +101,7 @@ function md(src) {
 
 // ---------- Màn hình ----------
 // 0.34.0: các trang phụ ghi một bước vào lịch sử, nên nút quay lại của điện thoại/trình duyệt đưa về khung trò chuyện thay vì thoát app
-const SUB_VIEWS = ['#v-admin', '#v-ledger', '#v-assets', '#v-cust', '#v-coach', '#v-calls'];
+const SUB_VIEWS = ['#v-admin', '#v-ledger', '#v-assets', '#v-cust', '#v-coach', '#v-calls', '#v-cc'];
 let viewPopping = false;
 if (history.state?.aigSub) history.replaceState(null, '', location.href); // tải lại trang khi đang ở trang phụ
 function show(id) {
@@ -190,6 +190,7 @@ function enterMain() {
   $('#sb-name').textContent = me.name;
   $('#me-role').textContent = me.roleId ? me.roleName : me.role === 'truongbp' ? `Trưởng phòng ${me.dept || ''}`.trim() : ROLE_VI[me.role] || '';
   $('#btn-admin').hidden = $('#rp-admin').hidden = !TABS_FOR[me.role];
+  $('#btn-cc').hidden = !me.cc;
   $('#btn-admin-t').textContent = me.role === 'truongbp' ? 'Duyệt kiến thức' : 'Quản trị';
   panelInit();
   newChat();
@@ -1330,7 +1331,7 @@ $('#ar-save').onclick = async () => {
 
 // ---------- Quản trị ----------
 // Tab quản trị theo vai trò (máy chủ cũng chặn theo đúng vai trò này)
-const TABS_FOR = { owner: ['t-dash', 't-team', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-zalo', 't-calls'], admin: ['t-dash', 't-team', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-calls'], truongbp: ['t-kb'] };
+const TABS_FOR = { owner: ['t-dash', 't-team', 't-key', 't-users', 't-org', 't-usage', 't-sys', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-zalo', 't-calls', 't-cc'], admin: ['t-dash', 't-team', 't-users', 't-org', 't-kb', 't-stock', 't-market', 't-promo', 't-wx', 't-calls'], truongbp: ['t-kb'] };
 const isOwnerMe = () => me?.role === 'owner';
 $('#btn-admin').onclick = () => {
   show('#v-admin');
@@ -1342,7 +1343,7 @@ $('#btn-admin').onclick = () => {
   const saved = admLoad().tab;
   const cur = $$('.tabs button').find((b) => !b.hidden && b.dataset.tab === saved) || $$('.tabs button').find((b) => !b.hidden && b.classList.contains('on')) || $$('.tabs button').find((b) => !b.hidden);
   cur.click();
-  if (isOwnerMe()) loadAdmin(); else loadKb().catch(() => {});
+  if (isOwnerMe()) { loadAdmin(); ccAdminBadge(); } else loadKb().catch(() => {});
 };
 // ---------- Sổ số liệu ----------
 const KIND_VI = { trong_ngay: 'phát sinh trong ngày · cộng dồn', thoi_diem: 'số dư tại thời điểm', co_dinh: 'cố định · tự điền lại', chu: 'ghi chú' };
@@ -1464,6 +1465,7 @@ $$('.tabs button').forEach((b) => (b.onclick = () => {
   if (b.dataset.tab === 't-kb') loadKb();
   if (b.dataset.tab === 't-stock') loadStock();
   if (b.dataset.tab === 't-calls') loadCallsAdmin();
+  if (b.dataset.tab === 't-cc') loadCcAdmin();
   if (b.dataset.tab === 't-team') loadTeam();
   if (b.dataset.tab === 't-market') loadMarketAdmin();
   if (b.dataset.tab === 't-promo') loadPromoAdmin();
@@ -3967,4 +3969,150 @@ $('#sl-save').onclick = async () => {
     $('#sl-paste').value = ''; SLprev = ''; $('#sl-prev').innerHTML = ''; $('#sl-out').textContent = '';
     loadCallsAdmin();
   } catch (e) { $('#sl-out').textContent = ''; $('#sl-save').disabled = false; toast(e.message); }
+};
+
+
+// ---------- Chấm công (0.54.0) ----------
+// Nhân viên: xem dòng của mình cả tháng, bấm một ngày để xem chi tiết và báo sai (phải ghi lý do).
+// Quản trị cao nhất: chấm từng ngày (bấm là lưu), bảng tháng có suất ăn, xem lại báo sai, chọn người được chấm.
+const CC_SHORT = { X: 'X', H: '½', P: 'P', 0: '0' };
+const CC_WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const ccWd = (k) => CC_WD[new Date(k + 'T00:00:00Z').getUTCDay()];
+const ccDmy = (k) => k.split('-').reverse().join('/');
+const ccNum = (n) => (n || 0).toLocaleString('vi-VN', { maximumFractionDigits: 1 });
+const ccDaysOf = (month) => { const [y, m] = month.split('-').map(Number); const n = new Date(Date.UTC(y, m, 0)).getUTCDate(); return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`); };
+const ccShift = (k, d) => new Date(Date.parse(k + 'T00:00:00Z') + d * 86400000).toISOString().slice(0, 10);
+const ccLateTxt = (e) => [e.late ? `đi muộn ${e.late} phút` : '', e.early ? `về sớm ${e.early} phút` : ''].filter(Boolean).join(', ');
+const CC_STATUS = { open: 'Đang chờ xem lại', fixed: 'Đã sửa', kept: 'Giữ nguyên' };
+const CC = { month: '', data: null, day: '' };
+
+async function loadCc() {
+  let r;
+  try { r = await api('/api/cc/me' + (CC.month ? '?month=' + CC.month : '')); } catch (e) { return toast(e.message); }
+  if (!r.on) { toast('Tài khoản này chưa có trong danh sách chấm công'); show('#v-main'); return; }
+  CC.data = r; CC.month = r.month; $('#cc-month').value = r.month;
+  const t = r.totals;
+  const card = (lab, val, sub = '') => `<div><small>${esc(lab)}</small><b>${val}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
+  $('#cc-sum').innerHTML = card('Tổng công', ccNum(t.cong)) + card('Đi làm đủ', t.full) + card('Nửa ngày', t.half) + card('Nghỉ phép', t.leave) + card('Nghỉ không phép', t.off)
+    + card('Đi muộn', t.late + ' lần', t.lateMin ? t.lateMin + ' phút' : '') + card('Về sớm', t.early + ' lần', t.earlyMin ? t.earlyMin + ' phút' : '');
+  $('#cc-legend').textContent = `X đi làm đủ · ½ nửa ngày · P nghỉ phép${r.pPaid ? ' (có tính công)' : ' (không tính công)'} · 0 nghỉ không phép. Chấm cam là có đi muộn hoặc về sớm.`;
+  const open = new Set(r.reports.filter((x) => x.status === 'open').map((x) => x.day));
+  const days = ccDaysOf(r.month);
+  const lead = (new Date(days[0] + 'T00:00:00Z').getUTCDay() + 6) % 7; // tuần bắt đầu thứ Hai
+  $('#cc-cal').innerHTML = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((w) => `<div class="cc-wd">${w}</div>`).join('') + '<div></div>'.repeat(lead)
+    + days.map((k) => { const e = r.days[k]; const fut = k > r.today;
+      return `<button type="button" class="cc-cell${e?.v ? ' m' + (e.v === '0' ? 'O' : e.v) : ''}${fut ? ' fut' : ''}${k === r.today ? ' today' : ''}" data-day="${k}" title="${esc(ccDmy(k))}"><span class="cc-dn">${+k.slice(8)}</span><b>${e?.v ? CC_SHORT[e.v] : ''}</b>${e && (e.late || e.early) ? '<i class="cc-dot"></i>' : ''}${open.has(k) ? '<i class="cc-flag" title="Đang chờ xem lại">!</i>' : ''}</button>`; }).join('');
+  $$('#cc-cal [data-day]').forEach((b) => (b.onclick = () => ccOpenDay(b.dataset.day)));
+  $('#cc-reps-card').hidden = !r.reports.length;
+  $('#cc-reps').innerHTML = r.reports.map((x) => `<li><div><b>${esc(ccDmy(x.day))}</b> · <span class="cc-st ${x.status}">${CC_STATUS[x.status]}</span></div><div>${esc(x.reason)}</div>${x.reply ? `<div class="muted">Trả lời: ${esc(x.reply)}</div>` : ''}</li>`).join('');
+}
+function ccOpenDay(k) {
+  const r = CC.data; if (!r) return;
+  CC.day = k;
+  const e = r.days[k];
+  const rep = r.reports.find((x) => x.day === k && x.status === 'open');
+  $('#cc-d-h').textContent = `${ccWd(k)}, ${ccDmy(k)}`;
+  $('#cc-d-body').innerHTML = `<p><b>${e?.v ? esc(r.marks[e.v]) : 'Chưa chấm'}</b>${e && (e.late || e.early) ? ` · ${esc(ccLateTxt(e))}` : ''}</p>${e?.note ? `<p class="muted">Ghi chú: ${esc(e.note)}</p>` : ''}${rep ? `<p class="muted">Đã báo sai ngày này, đang chờ xem lại: ${esc(rep.reason)}</p>` : ''}`;
+  const can = k <= r.today && !rep;
+  $('#cc-d-lab').hidden = $('#cc-d-send').hidden = !can;
+  $('#f-cc-rep').reason.value = ''; $('#cc-d-err').textContent = '';
+  $('#dlg-cc').showModal();
+}
+$('#cc-d-close').onclick = () => $('#dlg-cc').close();
+$('#f-cc-rep').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const why = e.target.reason.value.trim(), min = CC.data?.min || 10;
+  if (why.length < min) { $('#cc-d-err').textContent = `Ghi rõ sai chỗ nào và đúng phải là gì (ít nhất ${min} chữ).`; return; }
+  $('#cc-d-send').disabled = true;
+  try { await api('/api/cc/report', { body: { day: CC.day, reason: why } }); $('#dlg-cc').close(); toast('Đã gửi báo sai, quản lý sẽ xem lại'); loadCc(); }
+  catch (err) { $('#cc-d-err').textContent = err.message; }
+  $('#cc-d-send').disabled = false;
+});
+$('#btn-cc').onclick = () => { CC.month = ''; show('#v-cc'); $('#v-main').classList.remove('open'); loadCc(); };
+$('#btn-cc-back').onclick = () => show('#v-main');
+$('#cc-month').onchange = (e) => { CC.month = e.target.value; loadCc(); };
+
+// Quản trị
+const CCA = { day: '', month: '', data: null };
+async function ccAdminBadge() {
+  try { const r = await api('/api/admin/cc/count'); const b = $('#ccad-badge'); b.hidden = !r.open; b.textContent = r.open || ''; } catch {}
+}
+async function loadCcAdmin() {
+  let r;
+  try { r = await api('/api/admin/cc?' + new URLSearchParams({ ...(CCA.day ? { day: CCA.day } : {}), ...(CCA.month ? { month: CCA.month } : {}) })); } catch (e) { return toast(e.message); }
+  CCA.data = r; CCA.day = r.day; CCA.month = r.month;
+  $('#ccad-day').value = r.day; $('#ccad-month').value = r.month;
+  const b = $('#ccad-badge'); b.hidden = !r.open; b.textContent = r.open || '';
+  renderCcDay(); renderCcReps(); renderCcMonth(); renderCcPick();
+}
+function renderCcDay() {
+  const r = CCA.data, people = r.cfg.people.filter((x) => x.active);
+  const rows = r.dayRows;
+  const done = people.filter((x) => rows[x.u]?.v).length;
+  $('#ccad-daynote').textContent = people.length ? `${ccWd(r.day)} · đã chấm ${done}/${people.length} người${r.day > r.today ? ' · ngày chưa tới' : ''}` : '';
+  $('#ccad-all').hidden = !people.length;
+  if (!people.length) { $('#ccad-rows').innerHTML = '<tr><td class="muted">Chưa chọn ai. Mở mục "Người được chấm công và cài đặt" bên dưới, tick người anh chấm rồi bấm Lưu danh sách.</td></tr>'; return; }
+  $('#ccad-rows').innerHTML = `<thead><tr><th>Họ tên</th><th>Chấm</th><th>Đi muộn (phút)</th><th>Về sớm (phút)</th><th>Ghi chú, lý do</th></tr></thead><tbody>${people.map((x) => { const e = rows[x.u] || {};
+    return `<tr data-u="${esc(x.u)}"><td>${esc(x.name)}</td><td><span class="cc-seg">${['X', 'H', 'P', '0'].map((v) => `<button type="button" data-v="${v}" class="${e.v === v ? 'on m' + (v === '0' ? 'O' : v) : ''}" title="${esc(r.marks[v])}">${CC_SHORT[v]}</button>`).join('')}</span></td>
+      <td><input type="number" min="0" max="600" inputmode="numeric" class="cc-min" data-k="late" value="${e.late || ''}"></td><td><input type="number" min="0" max="600" inputmode="numeric" class="cc-min" data-k="early" value="${e.early || ''}"></td>
+      <td><input class="cc-note" data-k="note" maxlength="200" value="${esc(e.note || '')}" placeholder="vd: đi muộn do hỏng xe"></td></tr>`; }).join('')}</tbody>`;
+  $$('#ccad-rows tr[data-u]').forEach((tr) => {
+    const u = tr.dataset.u;
+    $$('.cc-seg button', tr).forEach((btn) => (btn.onclick = () => { const cur = CCA.data.dayRows[u]?.v || ''; ccSave([{ ...ccRow(tr), v: cur === btn.dataset.v ? '' : btn.dataset.v }]); }));
+    $$('input', tr).forEach((inp) => (inp.onchange = () => ccSave([ccRow(tr)], false)));
+  });
+}
+const ccRow = (tr) => ({ u: tr.dataset.u, v: CCA.data.dayRows[tr.dataset.u]?.v || '', late: +$('[data-k=late]', tr).value || 0, early: +$('[data-k=early]', tr).value || 0, note: $('[data-k=note]', tr).value });
+async function ccSave(rows, redraw = true) {
+  const day = CCA.day;
+  try {
+    const r = await api('/api/admin/cc/day', { body: { day, rows } });
+    if (day !== CCA.day) return;
+    for (const x of r.rows) { if (x.v || x.late || x.early || x.note) CCA.data.dayRows[x.u] = x; else delete CCA.data.dayRows[x.u]; }
+    if (redraw) renderCcDay(); else { const p = CCA.data.cfg.people.filter((x) => x.active); $('#ccad-daynote').textContent = `${ccWd(CCA.day)} · đã chấm ${p.filter((x) => CCA.data.dayRows[x.u]?.v).length}/${p.length} người${CCA.day > CCA.data.today ? ' · ngày chưa tới' : ''}`; }
+    toast('Đã lưu');
+    ccRefreshMonth();
+  } catch (e) { toast(e.message); renderCcDay(); }
+}
+async function ccRefreshMonth() {
+  try { const r = await api('/api/admin/cc?' + new URLSearchParams({ day: CCA.day, month: CCA.month })); CCA.data.rows = r.rows; renderCcMonth(); } catch {}
+}
+function renderCcReps() {
+  const list = CCA.data.reports.filter((x) => x.status === 'open');
+  $('#ccad-reps-wrap').hidden = !list.length;
+  $('#ccad-reps').innerHTML = list.map((x) => `<li data-id="${esc(x.id)}"><div><b>${esc(x.name)}</b> · ${esc(ccWd(x.day))} ${esc(ccDmy(x.day))}${x.was ? ` · lúc báo đang là ${esc(CC_SHORT[x.was.v] || 'trống')}${x.was.late || x.was.early ? ', ' + esc(ccLateTxt(x.was)) : ''}` : ' · lúc báo chưa chấm'}</div><div>${esc(x.reason)}</div>
+    <div class="row"><input class="cc-reply" maxlength="300" placeholder="Nhắn lại cho nhân viên (không bắt buộc)"><button class="btn" type="button" data-go="${esc(x.day)}">Mở ngày này</button><button class="btn primary" type="button" data-act="fixed">Đã sửa</button><button class="btn" type="button" data-act="kept">Giữ nguyên</button></div></li>`).join('');
+  $$('#ccad-reps [data-go]').forEach((b) => (b.onclick = () => { CCA.day = b.dataset.go; CCA.month = b.dataset.go.slice(0, 7); loadCcAdmin(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
+  $$('#ccad-reps [data-act]').forEach((b) => (b.onclick = async () => {
+    const li = b.closest('li');
+    try { await api('/api/admin/cc/report', { body: { id: li.dataset.id, action: b.dataset.act, reply: $('.cc-reply', li).value } }); toast(b.dataset.act === 'fixed' ? 'Đã báo nhân viên là đã sửa' : 'Đã báo nhân viên là giữ nguyên'); loadCcAdmin(); }
+    catch (e) { toast(e.message); }
+  }));
+}
+function renderCcMonth() {
+  const r = CCA.data, days = ccDaysOf(r.month);
+  if (!r.rows.length) { $('#ccad-month-t').innerHTML = '<tr><td class="muted">Tháng này chưa có ai trong danh sách.</td></tr>'; return; }
+  $('#ccad-month-t').innerHTML = `<thead><tr><th>Họ tên</th>${days.map((k) => `<th class="cc-d${ccWd(k) === 'CN' ? ' cn' : ''}">${+k.slice(8)}<small>${ccWd(k)}</small></th>`).join('')}<th>Công</th><th>Đủ</th><th>½</th><th>P</th><th>0</th><th>Suất ăn</th><th>Muộn</th><th>Sớm</th></tr></thead>
+    <tbody>${r.rows.map((x) => `<tr><td>${esc(x.name)}</td>${days.map((k) => { const e = x.days[k]; return `<td class="cc-d${e?.v ? ' m' + (e.v === '0' ? 'O' : e.v) : ''}" data-day="${k}" title="${esc(ccDmy(k))}${e ? ': ' + esc(r.marks[e.v] || 'chưa chấm') + (ccLateTxt(e) ? ', ' + esc(ccLateTxt(e)) : '') + (e.note ? ' · ' + esc(e.note) : '') : ''}">${e?.v ? CC_SHORT[e.v] : ''}${e && (e.late || e.early) ? '<i class="cc-dot"></i>' : ''}</td>`; }).join('')}
+      <td><b>${ccNum(x.totals.cong)}</b></td><td>${x.totals.full}</td><td>${x.totals.half}</td><td>${x.totals.leave}</td><td>${x.totals.off}</td><td>${x.totals.meals}</td><td>${x.totals.late ? `${x.totals.late} lần · ${x.totals.lateMin}′` : ''}</td><td>${x.totals.early ? `${x.totals.early} lần · ${x.totals.earlyMin}′` : ''}</td></tr>`).join('')}</tbody>`;
+  $$('#ccad-month-t td[data-day]').forEach((td) => (td.onclick = () => { CCA.day = td.dataset.day; loadCcAdmin(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
+}
+function renderCcPick() {
+  const r = CCA.data;
+  $('#ccad-pick').innerHTML = r.all.map((x) => `<label class="row" style="gap:8px"><input type="checkbox" value="${esc(x.u)}"${x.on ? ' checked' : ''} style="width:auto"> ${esc(x.name)}${x.dept ? ` <span class="muted">· ${esc(x.dept)}</span>` : ''}</label>`).join('');
+  $('#ccad-ppaid').checked = !!r.cfg.pPaid;
+}
+$('#ccad-save').onclick = async () => {
+  const staff = $$('#ccad-pick input:checked').map((x) => x.value);
+  try { await api('/api/admin/cc/staff', { body: { staff, pPaid: $('#ccad-ppaid').checked } }); toast(`Đã lưu: ${staff.length} người được chấm công`); loadCcAdmin(); } catch (e) { toast(e.message); }
+};
+$('#ccad-day').onchange = (e) => { if (!e.target.value) return; CCA.day = e.target.value; CCA.month = CCA.day.slice(0, 7); loadCcAdmin(); };
+$('#ccad-prev').onclick = () => { CCA.day = ccShift(CCA.day, -1); CCA.month = CCA.day.slice(0, 7); loadCcAdmin(); };
+$('#ccad-next').onclick = () => { CCA.day = ccShift(CCA.day, 1); CCA.month = CCA.day.slice(0, 7); loadCcAdmin(); };
+$('#ccad-month').onchange = (e) => { if (!e.target.value) return; CCA.month = e.target.value; loadCcAdmin(); };
+$('#ccad-all').onclick = () => {
+  const people = CCA.data.cfg.people.filter((x) => x.active && !CCA.data.dayRows[x.u]?.v);
+  if (!people.length) return toast('Ngày này đã chấm đủ mọi người');
+  const trs = Object.fromEntries($$('#ccad-rows tr[data-u]').map((tr) => [tr.dataset.u, tr]));
+  ccSave(people.map((x) => ({ ...(trs[x.u] ? ccRow(trs[x.u]) : { u: x.u }), v: 'X' })));
 };
