@@ -44,7 +44,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.54.2';
+const VERSION = '0.55.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -115,7 +115,7 @@ function runBackup(by) {
   const t0 = Date.now();
   bkRunning = makeBackup({ dataDir: DATA, outDir: BK_DIR, key: Buffer.from(dec(c.keyEnc), 'hex'), salt: Buffer.from(c.salt, 'hex'), keep: c.keep,
     // 0.46.0: SQLite Giao việc đang chạy thì chụp ra giaoviec-saoluu.db (an toàn khi đang ghi) rồi đóng gói bản chụp, không đóng gói file đang chạy
-    prepare: () => { if (gvSql && !gvBroken) gvSql.snapshot(P(GV_SNAP)); }, exclude: gvSql && !gvBroken ? [GV_DB, GV_DB + '-journal', GV_DB + '-wal', GV_DB + '-shm'] : [] })
+    prepare: () => { if (gvSql && !gvBroken) gvSql.snapshot(P(GV_SNAP)); }, exclude: [...(gvSql && !gvBroken ? [GV_DB, GV_DB + '-journal', GV_DB + '-wal', GV_DB + '-shm'] : []), ...bigBins().map((b) => b.rel), 'files/*/*.upload'] })
     .then((r) => {
       const c2 = bkCfg(); c2.last = { at: Date.now(), ok: true, name: r.name, size: r.size, ms: Date.now() - t0, by }; c2.lastDay = vnDate(); saveBkCfg(c2);
       logErr('backup', `${by}: tạo ${r.name} ${Math.round(r.size / 1048576)} MB trong ${Math.round((Date.now() - t0) / 1000)} giây`);
@@ -137,6 +137,41 @@ function backupTick() {
   runBackup('tự động').catch(() => {});
 }
 setInterval(backupTick, +process.env.BACKUP_TICK_MS || 5 * 60000).unref();
+// 0.55.0: file Excel/CSV lớn (>15 MB, chỉ để máy chạy mã đọc): không đưa vào bản sao lưu, tự xóa sau 7 ngày (bản trên máy chủ AI cũng hết hạn 7 ngày)
+const BIG_KEEP_DAYS = +process.env.BIG_KEEP_DAYS || 7;
+function bigBins() {
+  const out = [];
+  let us = [];
+  try { us = fs.readdirSync(P('files')); } catch { return out; }
+  for (const uDir of us) {
+    let names = [];
+    try { names = fs.readdirSync(P('files', uDir)).filter((n) => n.endsWith('.json')); } catch { continue; }
+    for (const n of names) {
+      const meta = readJson(P('files', uDir, n), null);
+      if (!meta?.big || !fs.existsSync(P('files', uDir, meta.id + '.bin'))) continue;
+      out.push({ u: uDir, meta, rel: `files/${uDir}/${meta.id}.bin` });
+    }
+  }
+  return out;
+}
+function bigFileTick() {
+  const old = Date.now() - BIG_KEEP_DAYS * 86400000;
+  for (const b of bigBins()) {
+    if ((b.meta.at || 0) > old) continue;
+    try {
+      fs.unlinkSync(P('files', b.u, b.meta.id + '.bin'));
+      b.meta.note = `file lớn ${(b.meta.size / 1048576).toFixed(1)} MB · đã xóa sau ${BIG_KEEP_DAYS} ngày, cần thì gửi lại`;
+      b.meta.gone = Date.now(); delete b.meta.anth;
+      writeJson(P('files', b.u, b.meta.id + '.json'), b.meta);
+      fs.writeFileSync(P('files', b.u, b.meta.id + '.txt'), `[FILE LỚN ĐÃ XÓA: "${b.meta.name}" đã được xóa khỏi máy chủ sau ${BIG_KEEP_DAYS} ngày. Cần tính trên file này thì nói người dùng gửi lại file.]`);
+    } catch (e) { logErr('big_file', `${b.rel}: ${e.message}`); }
+  }
+  // file tải dở (mất mạng giữa chừng) quá 1 ngày
+  let us = []; try { us = fs.readdirSync(P('files')); } catch {}
+  for (const uDir of us) { try { for (const n of fs.readdirSync(P('files', uDir))) if (n.endsWith('.upload') && fs.statSync(P('files', uDir, n)).mtimeMs < Date.now() - 86400000) fs.unlinkSync(P('files', uDir, n)); } catch {} }
+}
+setInterval(bigFileTick, +process.env.BIG_TICK_MS || 3600000).unref();
+setTimeout(bigFileTick, 90000).unref();
 setTimeout(backupTick, 60000).unref(); // máy chủ vừa khởi động lại sau giờ hẹn
 
 // Mã thiết lập lần đầu (chỉ người cài máy chủ biết)
@@ -161,6 +196,7 @@ const DEFAULT_SETTINGS = {
   webSearchMax: 3,
   // 0.49.0: số bước công cụ (tính, tra, đọc) tối đa mỗi câu. Câu có file được nhiều bước; dừng sớm khi chạm tiền hoặc thời gian bên dưới
   toolStepsFiles: 140,
+  maxUploadMB: 200, // 0.55.0: file Excel/CSV lớn hơn 15 MB không đọc trên máy chủ, chuyển thẳng cho máy chạy mã
   codeExec: 'on', // 0.52.0: file Excel/CSV được đưa vào máy chạy mã của máy chủ AI để AI viết Python đọc trọn file, ghép nhiều bảng
   toolSteps: 12,
   toolMinutes: 10, // quá số phút này thì AI dừng tính, tổng hợp câu trả lời từ phần đã làm
@@ -300,11 +336,27 @@ function readBody(req, limit) {
     const chunks = []; let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > limit) { reject(Object.assign(new Error('File quá lớn (tối đa 15 MB)'), { code: 413 })); req.destroy(); return; }
+      if (size > limit) { reject(Object.assign(new Error(`File quá lớn (tối đa ${Math.round(limit / 1048576)} MB)`), { code: 413 })); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
+  });
+}
+// 0.55.0: nhận file lớn thẳng xuống ổ (không giữ cả file trong bộ nhớ)
+function readBodyToFile(req, limit, file) {
+  return new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(file); let size = 0, done = false;
+    const fail = (e) => { if (done) return; done = true; out.destroy(); fs.rm(file, { force: true }, () => {}); reject(e); };
+    req.on('data', (c) => {
+      size += c.length;
+      // quá cỡ: báo lỗi nhưng vẫn đọc bỏ phần còn lại (tới ~600 MB) để trình duyệt nhận được lời báo thay vì "mất kết nối"
+      if (done) { if (size > limit + 600 * 1048576) req.destroy(); return; }
+      if (size > limit) { fail(Object.assign(new Error(`File quá lớn (tối đa ${Math.round(limit / 1048576)} MB). File Excel rất lớn thì lưu thành CSV hoặc lọc bớt (vd theo tháng) rồi gửi lại.`), { code: 413 })); req.resume(); return; }
+      if (!out.write(c)) { req.pause(); out.once('drain', () => { if (!done) req.resume(); }); }
+    });
+    req.on('end', () => { if (done) return; out.end(() => { done = true; resolve(size); }); });
+    req.on('error', fail); out.on('error', fail);
   });
 }
 async function readJsonBody(req) {
@@ -593,7 +645,15 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
   if (!s.apiKeyEnc) throw Object.assign(new Error('Quản trị chưa nhập khóa API. Báo anh Dũng vào trang Quản trị để nhập.'), { code: 503 });
   const key = dec(s.apiKeyEnc);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 600000);
+  // 0.55.0: trả lời dạng stream thì chỉ cắt khi máy chủ AI im lặng quá lâu (mặc định 3 phút không có dữ liệu), trần 20 phút một lượt gọi;
+  // trước đây cắt cứng 10 phút dù AI vẫn đang chạy mã → lỗi "AI trả lời quá lâu" và mất hết phần đã làm
+  let byUs = false;
+  const kill = () => { byUs = true; ctrl.abort(); };
+  const hardMs = onText ? +process.env.CLAUDE_HARD_MS || 20 * 60000 : +process.env.CLAUDE_TIMEOUT_MS || 600000;
+  const idleMs = onText ? +process.env.CLAUDE_IDLE_MS || 180000 : 0;
+  const timer = setTimeout(kill, hardMs);
+  let idle = idleMs ? setTimeout(kill, idleMs) : null;
+  const alive = idleMs ? () => { clearTimeout(idle); idle = setTimeout(kill, idleMs); } : null;
   if (signal) { if (signal.aborted) ctrl.abort(); else signal.addEventListener('abort', () => ctrl.abort(), { once: true }); }
   try {
     const r = await fetch(process.env.ANTHROPIC_URL || 'https://api.anthropic.com/v1/messages', {
@@ -602,7 +662,7 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', ...(betas?.length ? { 'anthropic-beta': betas.join(',') } : {}) },
       body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(extra || {}), ...(tools ? { tools } : {}), ...(toolChoice ? { tool_choice: toolChoice } : {}), ...(onText ? { stream: true } : {}) }),
     });
-    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal, onBlock);
+    if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream')) return await readClaudeStream(r, onText, signal, onBlock, alive);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const msg = j?.error?.message || `HTTP ${r.status}`;
@@ -615,20 +675,21 @@ async function callClaude({ model, system, messages, maxTokens, tools, toolChoic
     }
     return j;
   } catch (e) {
-    if (e.name === 'AbortError' && signal?.aborted) return { content: [], stop_reason: 'aborted', usage: {} };
-    if (e.name === 'AbortError') throw Object.assign(new Error('AI trả lời quá lâu, thử lại hoặc chia nhỏ file.'), { code: 504 });
+    if (e.name === 'AbortError' && signal?.aborted && !byUs) return { content: [], stop_reason: 'aborted', usage: {} };
+    if (e.name === 'AbortError' || byUs) throw Object.assign(new Error('AI trả lời quá lâu, thử lại hoặc chia nhỏ file.'), { code: 504, timeout: true });
     throw e;
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); if (idle) clearTimeout(idle); }
 }
 
 // Đọc câu trả lời dạng stream (chữ hiện dần) và dựng lại thành đúng dạng như trả lời thường
-async function readClaudeStream(r, onText, signal, onBlock) {
+async function readClaudeStream(r, onText, signal, onBlock, alive) {
   const msg = { content: [], stop_reason: null, usage: {} };
   const json = {};
   let buf = '';
   const dec = new TextDecoder();
   try {
   for await (const chunk of r.body) {
+    if (alive) alive();
     buf += dec.decode(chunk, { stream: true });
     let k;
     while ((k = buf.indexOf('\n\n')) >= 0) {
@@ -654,7 +715,7 @@ async function readClaudeStream(r, onText, signal, onBlock) {
   // 0.47.2: luồng hết mà không có message_stop = kết nối bị ngắt giữa chừng (trước đây coi như trả lời rỗng)
   if (!msg.done && !msg.stop_reason) msg.cut = true;
   } catch (e) {
-    if (!signal?.aborted) throw e;
+    if (!signal?.aborted || e.name !== 'AbortError') throw e;
     // Bị dừng giữa chừng (người dùng bổ sung / bấm dừng): giữ phần đã viết, ước tính token ra để tính tiền
     msg.stop_reason = 'aborted';
     const chars = msg.content.filter(Boolean).reduce((a, b) => a + (b.text || b.thinking || '').length, 0);
@@ -671,6 +732,8 @@ const WRAP_UP_NOTE = {
   tien: '[Hệ thống AIGate] Câu hỏi này đã dùng gần hết số tiền được phép cho một câu (theo hạn mức của người hỏi / ngân sách cổng).' + WRAP_TAIL,
   gio: '[Hệ thống AIGate] Câu hỏi này đã chạy quá lâu, người hỏi đang chờ.' + WRAP_TAIL,
 };
+// 0.55.0: một bước chạy quá lâu hai lần liền → không báo lỗi đỏ, bảo AI viết từ phần đã làm và hẹn "làm tiếp"
+const TIMEOUT_NOTE = '[Hệ thống AIGate] Bước vừa rồi chạy quá lâu nên bị dừng (kết quả trung gian đã lưu trong /tmp của máy chạy mã vẫn còn).' + WRAP_TAIL + ' Nói rõ người dùng nhắn "làm tiếp" thì em chạy tiếp từ chỗ đang dừng, không phải làm lại từ đầu.';
 const EMPTY_NUDGE = '[Hệ thống AIGate] Em chưa viết câu trả lời nào cho người dùng. Hãy viết câu trả lời ngay bây giờ bằng chữ, từ những gì đã đọc và đã tính; phần nào chưa làm được thì nói rõ lý do. Không gọi thêm công cụ.';
 function emptyAnswerText(why, call) {
   const g = call || 'anh/chị', G = g[0].toUpperCase() + g.slice(1);
@@ -700,7 +763,7 @@ function materializeFills(owner, text, convFiles = []) {
   return text.replace(/```dienfile\s*\n([\s\S]*?)(```|$)/g, (all, json) => {
     try {
       const spec = JSON.parse(json);
-      const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && m.ext === 'xlsx' && fs.existsSync(P('files', owner, m.id + '.bin')));
+      const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && m.ext === 'xlsx' && !m.big && fs.existsSync(P('files', owner, m.id + '.bin')));
       const want = String(spec.file || '').trim().toLowerCase();
       const meta = [...metas].reverse().find((m) => m.name.toLowerCase() === want) || [...metas].reverse().find((m) => want && m.name.toLowerCase().includes(want.replace(/\.xlsx$/, ''))) || (metas.length ? metas[metas.length - 1] : null);
       if (!meta) return '\n_(Không tìm thấy file Excel gốc trong cuộc trò chuyện để điền. Gửi lại file gốc rồi bảo AI điền lại.)_\n';
@@ -2076,12 +2139,15 @@ const codeExecOn = (s) => s.codeExec !== 'off' && !!filesUrl() && !!s.apiKeyEnc;
 const codeFileName = (meta) => { const ext = meta.ext || 'xlsx'; const base = String(meta.name || 'file').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 80) || 'file'; return `${base}.${ext}`; };
 async function ensureCodeFile(owner, meta) {
   if (meta.anth?.id && meta.anth.exp > Date.now() + 3600e3 && meta.anth.name === codeFileName(meta)) return meta.anth;
-  const buf = fs.readFileSync(P('files', owner, meta.id + '.bin'));
+  const binPath = P('files', owner, meta.id + '.bin');
+  const type = CODE_MIME[meta.ext] || 'application/octet-stream';
   const send = async (withExpiry) => {
     const fd = new FormData();
-    fd.append('file', new Blob([buf], { type: CODE_MIME[meta.ext] || 'application/octet-stream' }), codeFileName(meta));
+    // 0.55.0: file lớn gửi thẳng từ ổ, không đọc cả file vào bộ nhớ
+    const blob = typeof fs.openAsBlob === 'function' ? await fs.openAsBlob(binPath, { type }) : new Blob([fs.readFileSync(binPath)], { type });
+    fd.append('file', blob, codeFileName(meta));
     if (withExpiry) fd.append('expires_in_seconds', String(CODE_FILE_DAYS * 86400));
-    const r = await fetch(filesUrl(), { method: 'POST', headers: { 'x-api-key': dec(settings().apiKeyEnc), 'anthropic-version': '2023-06-01' }, body: fd, signal: AbortSignal.timeout(+process.env.FILES_TIMEOUT_MS || 60000) });
+    const r = await fetch(filesUrl(), { method: 'POST', headers: { 'x-api-key': dec(settings().apiKeyEnc), 'anthropic-version': '2023-06-01' }, body: fd, signal: AbortSignal.timeout(+process.env.FILES_TIMEOUT_MS || Math.max(60000, Math.ceil((meta.size || 0) / 1048576) * 6000)) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(j?.error?.message || `HTTP ${r.status}`), { status: r.status });
     return j;
@@ -2129,13 +2195,18 @@ const CODE_RULE = (names) => `
 - CHẠY MÃ TRÊN FILE: các file ${names.map((n) => `"${n}"`).join(', ')} đã được đưa NGUYÊN BẢN vào máy chạy mã (công cụ code_execution: Python có pandas, openpyxl, xlrd). Việc cần đọc hết file, ghép/đối chiếu nhiều sheet hay nhiều file theo kiểu mà doi_chieu/tinh_bang/xem_dong không làm được, hoặc tính nhiều bước, thì viết mã Python đọc thẳng file gốc. Tìm file bằng: find / -name "<tên file>" -not -path "/proc/*" 2>/dev/null | head. Luôn in ra số dòng đã đọc của từng bảng (và tên các sheet) để chắc không thiếu; in kết quả gọn (bảng tóm tắt, tối đa khoảng 100 dòng), không in cả bảng lớn. Không sửa file gốc. Số liệu trong câu trả lời phải lấy từ kết quả chạy mã hoặc công cụ; ghi ngắn cách đã tính (ghép theo cột nào, so cột nào). 
 - LÀM HOÀN CHỈNH TRONG MỘT LƯỢT: yêu cầu đã rõ thì làm xong hẳn: đọc file → tính → TỰ KIỂM LẠI (số dòng đã xử lý so với tổng, tổng cộng khớp với file gốc, vài dòng mẫu đúng) → sửa nếu lệch → rồi mới trả lời. Không dừng giữa chừng để hỏi "chị có muốn em làm tiếp không" khi việc đã rõ.
 - FILE MẪU: người dùng gửi một file KẾT QUẢ cũ (bảng rà soát, kiểm tra, báo cáo đã làm trước, tên thường có "Kiem tra", "Ra soat", "Bao cao"…) kèm dữ liệu mới và nói "làm giống/như/theo file…", "ktra giống CT28", "ktra ngày 29 giống ngày 28" thì file cũ là MẪU: mở bằng mã, xem đủ các sheet, tên cột, cách tính, ghi chú, nguồn; làm lại ĐÚNG cấu trúc đó cho dữ liệu mới. KHÔNG so sánh hai file với nhau, trừ khi người dùng hỏi rõ "so sánh", "khác gì", "có giống không". Phần nào của mẫu không tính được từ dữ liệu mới (thiếu cột, thiếu bảng nguồn) thì vẫn làm các phần còn lại, ghi rõ phần đó thiếu dữ liệu gì.
-- FILE KẾT QUẢ: cần trả file (Excel nhiều sheet, CSV…) thì dùng mã tạo file (openpyxl/pandas; làm theo mẫu thì giữ tên sheet, thứ tự cột, định dạng số như mẫu), lưu vào thư mục đầu ra: os.environ.get("OUTPUT_DIR", "/tmp/outputs") (tạo thư mục nếu chưa có), tên file rõ ràng có đuôi .xlsx. Hệ thống tự lấy file về và gắn nút tải dưới câu trả lời. KHÔNG gõ lại cả bảng dài vào câu trả lời hay vào khối xuất Excel; câu trả lời chỉ tóm tắt kết quả chính (số dòng, số lỗi, các điểm cần xem) và nói tên file.
+- FILE KẾT QUẢ: cần trả file (Excel nhiều sheet, CSV…) thì dùng mã tạo file (openpyxl/pandas; làm theo mẫu thì giữ tên sheet, thứ tự cột, định dạng số như mẫu), lưu ở /tmp/ket_qua/ rồi CHÉP vào $OUTPUT_DIR và liệt kê thư mục đó NGAY TRONG CÙNG MỘT LỆNH bash, vd: python3 /tmp/lam.py && cp "/tmp/ket_qua/Kiem tra gia 29-12.xlsx" "$OUTPUT_DIR/" && ls "$OUTPUT_DIR" ($OUTPUT_DIR là thư mục mới cho từng lệnh, chỉ file chép vào đó trong cùng lệnh mới được lấy về). Tên file rõ ràng có đuôi .xlsx. Hệ thống tự lấy file về và gắn nút tải dưới câu trả lời; dừng giữa chừng thì chép phần đã xong vào $OUTPUT_DIR trước. KHÔNG gõ lại cả bảng dài vào câu trả lời hay vào khối xuất Excel; câu trả lời chỉ tóm tắt kết quả chính (số dòng, số lỗi, các điểm cần xem) và nói tên file.
+- CHIA NHỎ TỪNG BƯỚC: mỗi lệnh chạy mã chỉ làm một phần và nên xong trong khoảng 1 phút (đọc file, dựng một sheet, kiểm một phần…); ghi kết quả trung gian ra /tmp (file .csv/.parquet) để bước sau dùng tiếp, không tính lại từ đầu. Máy chạy mã được giữ theo cuộc trò chuyện: đầu mỗi câu hỏi mới, xem /tmp đã có sẵn gì (ls /tmp/data /tmp/ket_qua) rồi làm tiếp, nhất là khi người dùng bảo "làm tiếp".
+- FILE LỚN (file đánh dấu [FILE LỚN …]): chuyển sang CSV MỘT LẦN, chạy nền: nohup python3 -c "..." > /tmp/data/chuyen.log 2>&1 & dùng openpyxl.load_workbook(path, read_only=True, data_only=True) đọc từng dòng (iter_rows values_only) ghi ra /tmp/data/<tên file>__<tên sheet>.csv, in tiến độ mỗi 50.000 dòng; sau đó kiểm tra log cho tới khi xong (mỗi lần kiểm đợi tối đa khoảng 1 phút). File .xls cũ thì dùng pandas.read_excel. Có CSV rồi thì dùng pandas đọc CSV (chỉ các cột cần, usecols). Không mở cả file bằng pandas.read_excel khi file lớn.
 - HỎI LẠI KHI HAI NGHĨA: câu có thể hiểu hai cách mà làm sai sẽ mất công (vd "kiểm tra giống ngày 28" là làm theo mẫu ngày 28 hay so với ngày 28; không rõ sheet/cột nào) thì hỏi lại MỘT câu ngắn kèm 2 lựa chọn trước khi làm. Ý đã rõ thì làm luôn, không hỏi.`;
 function convFileRows(owner, convFiles, name, sheet) {
   const metas = convFiles.map((f) => readJson(P('files', owner, f.id + '.json'), null)).filter((m) => m && ['excel', 'csv'].includes(m.kind) && fs.existsSync(P('files', owner, m.id + '.bin')));
   const want = String(name || '').toLowerCase();
+  const bigHit = [...metas].reverse().find((m) => m.big && (m.name.toLowerCase() === want || (want && m.name.toLowerCase().includes(want.replace(/\.(xlsx|xlsm|xls|csv|tsv)$/, '')))));
+  if (bigHit) throw Error(`File "${bigHit.name}" lớn (${(bigHit.size / 1048576).toFixed(1)} MB) nên công cụ này không mở được. Dùng chạy mã (code_execution): chuyển sang CSV rồi tính bằng Python.`);
   const meta = [...metas].reverse().find((m) => m.name.toLowerCase() === want) || [...metas].reverse().find((m) => want && m.name.toLowerCase().includes(want.replace(/\.(xlsx|xlsm|xls|csv|tsv)$/, ''))) || metas.at(-1);
   if (!meta) throw Error('Không có file Excel/CSV nào trong cuộc trò chuyện (file gửi trước bản 0.5.0 cần gửi lại).');
+  if (meta.big) throw Error(`File "${meta.name}" lớn (${(meta.size / 1048576).toFixed(1)} MB) nên công cụ này không mở được. Dùng chạy mã (code_execution).`);
   const buf = fs.readFileSync(P('files', owner, meta.id + '.bin'));
   if (meta.kind === 'csv') return { meta, sheet: '', rows: parseCsv(buf.toString('utf8')) };
   const sheets = readSheets(meta.ext, buf);
@@ -2519,8 +2590,15 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     lastM.content.push({ type: 'text', text: '[Người dùng BỔ SUNG trong lúc em đang làm — ưu tiên thông tin này; nếu mâu thuẫn với yêu cầu ban đầu thì làm theo phần bổ sung. Trả lời một lần, đầy đủ, như thể đã biết từ đầu.]\n' + adds.join('\n') });
     emit?.('reset', {}); emit?.('status', { text: 'Đã nhận bổ sung, đang làm lại…' });
   };
-  let container = null;
+  // 0.55.0: giữ "hộp" chạy mã theo cuộc trò chuyện (máy chủ AI giữ tới 30 ngày) → câu sau / "làm tiếp" dùng lại file trung gian trong /tmp
+  let container = codeOn && conv.codeContainer?.id && Date.now() - (conv.codeContainer.at || 0) < 25 * 86400000 ? conv.codeContainer.id : null;
   const codeOutIds = new Set();
+  let timeouts = 0;
+  const noteTimeout = () => {
+    const lm = messages[messages.length - 1];
+    if (lm?.role === 'user') { if (typeof lm.content === 'string') lm.content = [{ type: 'text', text: lm.content }]; lm.content.push({ type: 'text', text: TIMEOUT_NOTE }); }
+    else messages.push({ role: 'user', content: [{ type: 'text', text: TIMEOUT_NOTE }] });
+  };
   const call = async (opts) => {
     if (run?.adds.length) applyAdds();
     if (run) run.ctrl = new AbortController();
@@ -2530,6 +2608,27 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     let x;
     try { x = await callClaude({ model, system: sysOf(), messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts }); }
     catch (e) {
+      // 0.55.0: máy chủ AI im lặng quá lâu (thường là một lệnh chạy mã nặng) → thử lại một lần (hộp chạy mã và file trong /tmp vẫn giữ);
+      // lại quá lâu → bảo AI viết câu trả lời từ phần đã làm, không chạy thêm; vẫn không được thì trả câu hẹn "làm tiếp" thay vì lỗi đỏ
+      if (e.timeout && !run?.stopped) {
+        timeouts++;
+        logErr('ai_lau', `${model}: lần ${timeouts}${opts._toWrap ? ' (đang tổng hợp)' : ''}`);
+        emit?.('reset', {});
+        if (!opts._toRetry && !opts._toWrap) { emit?.('status', { text: 'Bước này chạy lâu, em đang chạy lại (phần đã làm vẫn giữ)…' }); return call({ ...opts, _toRetry: true }); }
+        const later = { content: [{ type: 'text', text: `Phần việc này chạy lâu hơn giới hạn nên em tạm dừng ở đây. Các kết quả trung gian em đã giữ lại; ${callNameOf(u) || 'anh/chị'} nhắn **"làm tiếp"** để em chạy tiếp từ chỗ đang dừng.` }], stop_reason: 'end_turn', usage: {}, timedOut: true };
+        if (opts._toWrap) return later;
+        noteTimeout(); emit?.('status', { text: 'Em đang viết câu trả lời từ phần đã làm…' });
+        try { return await call({ toolChoice: { type: 'none' }, _toWrap: true }); }
+        catch (e2) { logErr('ai_lau_tong_hop', e2.message); return later; }
+      }
+      // 0.55.0: hộp chạy mã cũ đã hết hạn / không còn → bỏ, chạy hộp mới (file được gửi lại qua container_upload)
+      if (container && !opts._newBox && e.status === 400 && /container/i.test(e.raw || '') && /not found|expired|does not exist|invalid|no such/i.test(e.raw || '')) {
+        logErr('code_box', `hộp cũ không dùng được: ${String(e.raw).slice(0, 200)}`);
+        container = null; delete conv.codeContainer;
+        let o2 = { ...opts, _newBox: true };
+        if (o2.extra?.container) { const { container: _c, ...rest } = o2.extra; o2.extra = Object.keys(rest).length ? rest : undefined; }
+        return call(o2);
+      }
       // Máy chủ AI không nhận bộ nhớ đệm 1 giờ → dùng loại 5 phút từ nay
       if (catalog && !noCacheTtl && e.status === 400 && /ttl/i.test(e.raw || '')) { logErr('cache_ttl', e.raw); noCacheTtl = true; return call(opts); }
       // 0.52.0: chạy mã bị từ chối → bỏ chạy mã cho câu này (mô hình không hỗ trợ thì nhớ luôn), trả lời tiếp bằng công cụ khác
@@ -2570,7 +2669,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
       if (b.type === 'text') for (const c of b.citations || []) if (c.url) webCited.set(c.url, c.title || c.url);
     }
     if (run) run.ctrl = null;
-    if (x.container?.id) container = x.container.id;
+    if (x.container?.id) { container = x.container.id; if (codeOn) conv.codeContainer = { id: container, at: Date.now() }; }
     if (codeOn) for (const fid of codeFileIdsIn(x.content || [])) if (!codeIds.includes(fid)) codeOutIds.add(fid);
     totalUsd += costUsd(model, x.usage || {});
     for (const k of Object.keys(usageSum)) usageSum[k] += x.usage?.[k] || 0;
@@ -2584,11 +2683,11 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     return x;
   };
   const webSeen = new Map(), webCited = new Map();
-  let webSearches = 0, searchShown = 0, orderLines = 0;
+  let webSearches = 0, searchShown = 0, orderLines = 0, codeRuns = 0;
   const onBlock = emit ? (b) => {
     if (b.type === 'server_tool_use' && b.name === 'web_search') { searchShown++; emit('status', { text: `${research ? `Tìm hiểu sâu (lượt ${searchShown}/${searchMax}): đang tìm` : 'Đang tìm trên mạng'}: “${String(b.input?.query || '').slice(0, 80)}”…` }); }
     if (b.type === 'web_search_tool_result') emit('status', { text: 'Đang đọc kết quả tìm kiếm…' });
-    if (b.type === 'server_tool_use' && /code_execution/.test(b.name || '')) emit('status', { text: codeOn && !research ? 'Đang chạy tính toán trên file…' : 'Đang lọc kết quả tìm kiếm…' });
+    if (b.type === 'server_tool_use' && /code_execution|bash_code_execution|text_editor_code_execution/.test(b.name || '')) { if (codeOn && !research) codeRuns++; emit('status', { text: codeOn && !research ? `Đang chạy tính toán trên file (bước ${codeRuns})…` : 'Đang lọc kết quả tìm kiếm…' }); }
   } : undefined;
   // Tìm hiểu sâu chạy nhiều bước: đánh dấu bộ nhớ đệm ở kết quả mới nhất để mỗi bước sau không tính lại toàn bộ trang đã đọc
   const baseCache = cachedBlock;
@@ -2603,7 +2702,8 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   const maxSteps = Math.max(research ? 14 : 0, convFiles.length ? (+s.toolStepsFiles || 140) : (+s.toolSteps || 12));
   const qStart = Date.now();
   const qMaxVnd = Math.min(+s.questionMaxVnd || 50000, win.cap > 0 ? Math.max(0, win.cap - win.used) : Infinity, s.monthlyVnd > 0 ? Math.max(0, s.monthlyVnd - monthSpent) : Infinity);
-  const qMaxMs = +process.env.TOOL_MAX_MS || (+s.toolMinutes || 10) * 60000;
+  // 0.55.0: câu chạy mã trên file được lâu hơn (chia nhiều bước ngắn, mỗi bước có giới hạn riêng); chặn chính là tiền của câu
+  const qMaxMs = +process.env.TOOL_MAX_MS || Math.max((+s.toolMinutes || 10), codeOn ? 45 : 0) * 60000;
   let toolSteps = 0, wrapUp = false, wrapWhy = '', lastCalls = [];
   outer: for (;;) {
     wrapUp = false;
@@ -2611,7 +2711,14 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
       // Bước chốt: đã hết lượt công cụ → bảo AI không gọi thêm, viết câu trả lời từ kết quả đã có
       j = await call({ toolChoice: wrapUp ? { type: 'none' } : tools && body.image && step === 0 && !restarts && canForceTool(model) ? { type: 'tool', name: 'tao_anh' } : undefined });
       if (j.stop_reason === 'aborted') break;
-      if (j.stop_reason === 'pause_turn' && !wrapUp && step < maxSteps - 1) { messages.push({ role: 'assistant', content: j.content }); continue; }
+      if (j.stop_reason === 'pause_turn' && !wrapUp && step < maxSteps - 1) {
+        messages.push({ role: 'assistant', content: j.content });
+        const spentP = totalUsd * s.usdVnd + imageVnd;
+        // 0.55.0: chạy mã nhiều lượt cũng tính tiền/giờ như công cụ thường → tới ngưỡng thì chốt, không chạy vô hạn
+        if (spentP >= qMaxVnd * 0.85 || Date.now() - qStart >= qMaxMs) { wrapWhy = spentP >= qMaxVnd * 0.85 ? 'tien' : 'gio'; wrapUp = true; messages.push({ role: 'user', content: [{ type: 'text', text: WRAP_UP_NOTE[wrapWhy] }] }); }
+        else emit?.('status', { text: `Đang chạy tính toán trên file (bước ${codeRuns || 1})…` });
+        continue;
+      }
       const calls = (j.content || []).filter((b) => b.type === 'tool_use');
       if (j.stop_reason !== 'tool_use' || !calls.length || wrapUp) { if (calls.length) lastCalls = calls.map((c) => c.name); break; }
       toolSteps++;
@@ -3210,7 +3317,8 @@ async function route(req, res) {
   // --- Thiết lập lần đầu ---
   if (p === '/api/state' && m === 'GET') {
     const u = currentUser(req);
-    return send(res, 200, { needSetup: !users().length, user: u && publicUser(u), version: VERSION, owner: settings().legalName || '' });
+    const sSt = settings();
+    return send(res, 200, { needSetup: !users().length, user: u && publicUser(u), version: VERSION, owner: sSt.legalName || '', maxUploadMB: codeExecOn(sSt) ? Math.max(15, +sSt.maxUploadMB || 200) : 15 });
   }
   if (p === '/api/setup' && m === 'POST') {
     if (users().length) return send(res, 400, { error: 'Đã thiết lập rồi' });
@@ -3392,12 +3500,32 @@ async function route(req, res) {
 
   if (p === '/api/upload' && m === 'POST') {
     const name = decodeURIComponent(String(req.headers['x-file-name'] || 'file')).replace(/[\\/]/g, '_').slice(0, 120);
-    const buf = await readBody(req, MAX_UPLOAD);
-    if (!buf.length) return send(res, 400, { error: 'File rỗng' });
-    const info = extractFile(name, buf);
     const id = newId();
     const dir = P('files', u.u);
     fs.mkdirSync(dir, { recursive: true });
+    // 0.55.0: nhận thẳng xuống ổ; file Excel/CSV trên 15 MB không đọc trên máy chủ (tốn RAM) mà để AI đọc bằng chạy mã
+    const sUp = settings();
+    const bigOk = codeExecOn(sUp);
+    const upLimit = bigOk ? Math.max(15, +sUp.maxUploadMB || 200) * 1048576 : MAX_UPLOAD;
+    const tmpUp = path.join(dir, id + '.upload');
+    let upSize;
+    try { upSize = await readBodyToFile(req, upLimit, tmpUp); }
+    catch (e) { if (e.code === 413 && !bigOk) e.message = 'File quá lớn (tối đa 15 MB). Muốn gửi file lớn hơn thì quản trị bật "Chạy mã trên file" ở Quản trị → Cài đặt.'; throw e; }
+    if (!upSize) { fs.rmSync(tmpUp, { force: true }); return send(res, 400, { error: 'File rỗng' }); }
+    if (upSize > MAX_UPLOAD) {
+      const ext = (path.extname(name).slice(1) || '').toLowerCase();
+      const kind = KINDS[ext];
+      if (!['excel', 'csv'].includes(kind) || !CODE_MIME[ext]) { fs.rmSync(tmpUp, { force: true }); return send(res, 413, { error: `File .${ext || '?'} này quá lớn (tối đa 15 MB). Chỉ file Excel (.xlsx, .xls) và CSV mới gửi được tới ${Math.round(upLimit / 1048576)} MB.` }); }
+      fs.renameSync(tmpUp, path.join(dir, id + '.bin'));
+      const mb = (upSize / 1048576).toFixed(1);
+      const text = `[FILE LỚN ${mb} MB: máy chủ không mở file này để xem trước. Đọc bằng chạy mã (code_execution): file gốc nằm trong máy chạy mã với tên "${codeFileName({ name, ext })}". Chuyển sang CSV một lần rồi làm việc trên CSV (xem lời dặn FILE LỚN).]`;
+      fs.writeFileSync(path.join(dir, id + '.txt'), text);
+      const meta = { id, name, ext, kind, size: upSize, chars: text.length, truncated: false, note: `file lớn ${mb} MB · AI đọc bằng chạy mã`, fillable: false, big: true, at: Date.now() };
+      writeJson(path.join(dir, id + '.json'), meta);
+      return send(res, 200, meta);
+    }
+    const buf = fs.readFileSync(tmpUp); fs.rmSync(tmpUp, { force: true });
+    const info = extractFile(name, buf);
     if (info.kind === 'image' || info.kind === 'pdf') {
       if (info.kind === 'image' && buf.length > 5 * 1024 * 1024) return send(res, 400, { error: 'Ảnh quá lớn (tối đa 5 MB). Chụp lại nhỏ hơn.' });
       if (info.kind === 'pdf' && buf.length > 10 * 1024 * 1024) return send(res, 400, { error: 'PDF quá lớn (tối đa 10 MB).' });
@@ -3919,6 +4047,7 @@ async function route(req, res) {
       if (b.webSearch === 'on' || b.webSearch === 'off') next.webSearch = b.webSearch;
       if (b.webSearchMax !== undefined && +b.webSearchMax >= 1 && +b.webSearchMax <= 10) next.webSearchMax = Math.round(+b.webSearchMax);
       if (b.codeExec === 'on' || b.codeExec === 'off') next.codeExec = b.codeExec;
+      if (b.maxUploadMB !== undefined && b.maxUploadMB !== '' && +b.maxUploadMB >= 15 && +b.maxUploadMB <= 500) next.maxUploadMB = Math.round(+b.maxUploadMB);
       if (b.toolStepsFiles !== undefined && b.toolStepsFiles !== '' && +b.toolStepsFiles >= 8 && +b.toolStepsFiles <= 140) next.toolStepsFiles = Math.round(+b.toolStepsFiles);
       if (b.toolSteps !== undefined && b.toolSteps !== '' && +b.toolSteps >= 4 && +b.toolSteps <= 140) next.toolSteps = Math.round(+b.toolSteps);
       if (b.toolMinutes !== undefined && b.toolMinutes !== '' && +b.toolMinutes >= 2 && +b.toolMinutes <= 30) next.toolMinutes = Math.round(+b.toolMinutes);
@@ -4493,7 +4622,8 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) send(res, code, { error: code === 500 ? 'Lỗi máy chủ: ' + (e.message || e) : e.message });
   }
 });
-server.requestTimeout = 300000;
+// 0.55.0: tải file lớn (tới 200 MB) trên mạng chậm cần lâu hơn 5 phút
+server.requestTimeout = +process.env.REQUEST_TIMEOUT_MS || 20 * 60000;
 // Giữ kết nối lâu hơn Caddy (mặc định 2 phút) để tránh lỗi 502 khi Caddy dùng lại kết nối Node vừa đóng
 server.keepAliveTimeout = 130000;
 server.headersTimeout = 131000;

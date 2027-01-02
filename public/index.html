@@ -409,6 +409,7 @@
           <label>AI tự tra thông tin trên mạng (thông số, bảo hành hãng, quy định…; khoảng 265đ/lượt tìm)<select name="webSearch"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
           <label>Số lượt tìm tối đa mỗi câu hỏi<input name="webSearchMax" type="number" min="1" max="10"></label>
           <label>Chạy mã trên file Excel/CSV: AI viết Python đọc trọn file, ghép nhiều sheet/nhiều file như khi gửi file cho Claude/ChatGPT (file được gửi lên kho file của máy chủ AI, tự xóa sau 7 ngày; thêm vài chục giây mỗi câu, tiền tính như đọc chữ)<select name="codeExec"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
+          <label>Cỡ file Excel/CSV lớn nhất được gửi khi bật chạy mã (15–500 MB; file trên 15 MB chỉ máy chạy mã đọc, tự xóa sau 7 ngày, không vào bản sao lưu)<input name="maxUploadMB" type="number" min="15" max="500"></label>
           <label>Số bước tính/tra tối đa mỗi câu có file đính kèm (8–140; AI tự dừng sớm khi xong việc)<input name="toolStepsFiles" type="number" min="8" max="140"></label>
           <label>Số bước tính/tra tối đa mỗi câu không có file (4–140)<input name="toolSteps" type="number" min="4" max="140"></label>
           <label>Thời gian tối đa một câu (phút, 2–30; quá thì AI dừng tính và trả lời từ phần đã làm)<input name="toolMinutes" type="number" min="2" max="30"></label>

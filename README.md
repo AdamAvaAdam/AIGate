@@ -121,6 +121,15 @@ Quản trị cao nhất chấm công ngay trên AIGate, mỗi nhân viên trong 
 - Chỉ quản trị cao nhất vào được (quản trị khác, trưởng phòng không xem). Mỗi lần sửa ghi lịch sử (3.000 lần gần nhất).
 - Dữ liệu: `/var/lib/aigate/chamcong/chamcong.json`. Mã: `lib/chamcong.mjs`. Kiểm thử: `node test/chamcong.mjs`.
 
+## Việc nặng chạy nhiều bước, file lớn tới 200 MB (0.55.0)
+
+- **Không còn cắt cứng 10 phút:** trước đây một lượt gọi AI quá 10 phút là báo "AI trả lời quá lâu" và mất hết phần đã làm. Nay chỉ dừng khi máy chủ AI im lặng quá 3 phút (đổi bằng biến `CLAUDE_IDLE_MS`), trần 20 phút một lượt (`CLAUDE_HARD_MS`). Bị dừng thì tự chạy lại một lần; lại dừng thì AI viết câu trả lời từ phần đã làm và hẹn người dùng nhắn "làm tiếp", không hiện lỗi đỏ.
+- **Chia nhiều bước ngắn như ChatGPT:** lời dặn bảo AI chạy từng lệnh khoảng 1 phút, giữ kết quả trung gian trong `/tmp`. Câu có chạy mã được làm tới 45 phút; chặn chính là tiền của câu (Quản trị → Cài đặt → trần một câu).
+- **Giữ máy chạy mã theo cuộc trò chuyện:** câu sau hoặc "làm tiếp" dùng lại đúng máy cũ (máy chủ AI giữ tới 30 ngày), file trung gian còn nguyên. Máy cũ hết hạn thì tự dùng máy mới.
+- **File Excel/CSV lớn:** khi bật "Chạy mã trên file", file Excel/CSV được gửi tới 200 MB (Quản trị → Cài đặt, 15–500 MB). File trên 15 MB không đọc trên máy chủ AIGate (tránh hết bộ nhớ VPS), chỉ gửi cho máy chạy mã; AI tự chuyển sang CSV một lần rồi tính bằng pandas. File lớn không vào bản sao lưu và tự xóa sau 7 ngày (`BIG_KEEP_DAYS`). Tắt chạy mã thì giới hạn vẫn 15 MB.
+- **Sửa nút tải file kết quả:** 0.53 dặn AI lưu file ở `/tmp/outputs` nên có lúc file không về. Nay AI lưu vào `$OUTPUT_DIR` ngay trong cùng lệnh.
+- Tải file lớn trên mạng chậm: máy chủ chờ nhận tới 20 phút (`REQUEST_TIMEOUT_MS`).
+
 ## Làm việc với file như Claude/ChatGPT (0.53.0)
 - Câu trong cuộc trò chuyện có file Excel/CSV (và bật chạy mã) tự dùng mô hình kỹ, trừ khi ngân sách tháng trên 90% hoặc người hỏi đã dùng trên 80% hạn mức.
 - Lời dặn AI: làm xong hẳn trong một lượt và tự kiểm lại (số dòng, tổng khớp file gốc); gửi file kết quả cũ kèm dữ liệu mới và nói "làm giống…" thì file cũ là MẪU (đúng sheet, cột, cách tính), không đem hai file ra so; câu hai nghĩa thì hỏi lại một câu ngắn.

@@ -128,6 +128,7 @@ function showAuth(setup) {
   $('[name=code]').required = setup;
 }
 
+let maxUploadMB = 15; // 0.55.0: máy chủ báo (bật chạy mã thì file Excel/CSV được tới 200 MB)
 async function boot() {
   const rm = /^#reset=([A-Za-z0-9_-]{20,})$/.exec(location.hash);
   if (rm) { resetToken = rm[1]; history.replaceState(null, '', location.pathname); show('#v-auth'); authView('#f-reset'); return; }
@@ -137,6 +138,7 @@ async function boot() {
     if (s.needSetup) return showAuth(true);
     if (!s.user) return showAuth(false);
     me = s.user;
+    if (s.maxUploadMB) maxUploadMB = +s.maxUploadMB;
     enterMain();
   } catch (e) { $('#auth-err').textContent = e.message; showAuth(false); }
 }
@@ -415,8 +417,10 @@ $('#att').addEventListener('click', (e) => {
 });
 async function uploadFiles(list) {
   for (const file of list) {
-    if (file.size > 15 * 1024 * 1024) { toast(`${file.name}: quá 15 MB`); continue; }
-    const item = { name: file.name, uploading: true };
+    const mb = file.size / 1048576;
+    if (mb > maxUploadMB) { toast(`${file.name}: quá ${maxUploadMB} MB. Lưu thành CSV hoặc lọc bớt cột/dòng rồi gửi lại.`); continue; }
+    if (mb > 15 && !/\.(xlsx|xlsm|xls|csv|tsv)$/i.test(file.name)) { toast(`${file.name}: quá 15 MB (chỉ file Excel/CSV được lớn hơn)`); continue; }
+    const item = { name: file.name, uploading: true, note: mb > 15 ? `đang tải lên ${Math.round(mb)} MB, có thể mất vài phút` : '' };
     pending.push(item); renderAtt();
     try {
       const meta = await api('/api/upload', { raw: true, body: file, headers: { 'x-file-name': encodeURIComponent(file.name), 'content-type': 'application/octet-stream' } });
@@ -1808,7 +1812,7 @@ async function loadAdmin() {
   $('#key-state').innerHTML = s.keyTail ? `Đã có khóa, kết thúc bằng <b>…${esc(s.keyTail)}</b>. Nhập khóa mới để thay.` : '<b style="color:var(--warn)">Chưa có khóa.</b> Tạo ở platform.claude.com → Settings → API Keys (nên dùng workspace riêng có đặt hạn mức tiền).';
   const f = $('#f-set');
   $('#mem-suggest').innerHTML = s.memSuggest?.length ? 'AI đề xuất nhóm mới (thêm vào ô trên nếu thấy hợp): ' + s.memSuggest.map((x) => `<b>${esc(x.name)}</b> (${x.count} điều, vd: ${esc(x.vd.slice(0, 60))})`).join(' · ') : '';
-  for (const k of ['remind', 'research', 'researchModel', 'researchSearches', 'researchLinks', 'researchPerDay', 'researchSearchNew', 'catalogFull', 'catalogWhen', 'catalogMaxChars', 'voiceInput', 'sttModel', 'sttMaxSec', 'webSearch', 'webSearchMax', 'codeExec', 'toolStepsFiles', 'toolSteps', 'toolMinutes', 'questionMaxVnd', 'linkRead', 'linkMax', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
+  for (const k of ['remind', 'research', 'researchModel', 'researchSearches', 'researchLinks', 'researchPerDay', 'researchSearchNew', 'catalogFull', 'catalogWhen', 'catalogMaxChars', 'voiceInput', 'sttModel', 'sttMaxSec', 'webSearch', 'webSearchMax', 'codeExec', 'maxUploadMB', 'toolStepsFiles', 'toolSteps', 'toolMinutes', 'questionMaxVnd', 'linkRead', 'linkMax', 'memoryGroups', 'limitHours', 'memoryLimits', 'modelFast', 'modelDeep', 'modelMax', 'autoRoute', 'defaultDailyVnd', 'monthlyVnd', 'usdVnd', 'orgName', 'legalName', 'extraPrompt', 'imageProvider', 'imagesPerDay', 'geminiImageModel', 'openaiImageModel', 'imageVndGemini', 'imageVndOpenai']) f.elements[k].value = s[k] ?? '';
   const fm = $('#f-mail');
   for (const k of ['adminEmail', 'smtpUser', 'smtpHost', 'smtpPort']) fm.elements[k].value = s[k] ?? '';
   fm.smtpPass.value = '';
@@ -1835,7 +1839,7 @@ $('#f-set').addEventListener('submit', async (e) => {
   try {
     await api('/api/admin/settings', { body: {
       remind: f.remind.value, research: f.research.value, researchModel: f.researchModel.value, researchSearches: f.researchSearches.value, researchLinks: f.researchLinks.value, researchPerDay: f.researchPerDay.value, researchSearchNew: f.researchSearchNew.value, catalogFull: f.catalogFull.value, catalogWhen: f.catalogWhen.value, catalogMaxChars: f.catalogMaxChars.value, voiceInput: f.voiceInput.value, sttModel: f.sttModel.value, sttMaxSec: f.sttMaxSec.value,
-      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, codeExec: f.codeExec.value, toolStepsFiles: f.toolStepsFiles.value, toolSteps: f.toolSteps.value, toolMinutes: f.toolMinutes.value, questionMaxVnd: f.questionMaxVnd.value, linkRead: f.linkRead.value, linkMax: f.linkMax.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
+      webSearch: f.webSearch.value, webSearchMax: f.webSearchMax.value, codeExec: f.codeExec.value, maxUploadMB: f.maxUploadMB.value, toolStepsFiles: f.toolStepsFiles.value, toolSteps: f.toolSteps.value, toolMinutes: f.toolMinutes.value, questionMaxVnd: f.questionMaxVnd.value, linkRead: f.linkRead.value, linkMax: f.linkMax.value, memoryGroups: f.memoryGroups.value, limitHours: f.limitHours.value, memoryLimits: f.memoryLimits.value, modelFast: f.modelFast.value, modelDeep: f.modelDeep.value, modelMax: f.modelMax.value, autoRoute: f.autoRoute.value, defaultDailyVnd: f.defaultDailyVnd.value,
       monthlyVnd: f.monthlyVnd.value, usdVnd: f.usdVnd.value, orgName: f.orgName.value, legalName: f.legalName.value, extraPrompt: f.extraPrompt.value,
       imageProvider: f.imageProvider.value, imagesPerDay: f.imagesPerDay.value, geminiImageModel: f.geminiImageModel.value,
       openaiImageModel: f.openaiImageModel.value, imageVndGemini: f.imageVndGemini.value, imageVndOpenai: f.imageVndOpenai.value,
