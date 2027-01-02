@@ -45,6 +45,7 @@ const fake = http.createServer((req, res) => {
       if (body.model === OPUS && body.messages.some((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'thinking'))) return json(400, { type: 'error', error: { type: 'invalid_request_error', message: 'thinking block from a different model cannot be used' } });
       return sse(res, [{ type: 'text', text: 'Đã khớp tổng.' }], 'end_turn');
     }
+    if (mode === 'noopus' && body.model === OPUS) return json(404, { type: 'error', error: { type: 'not_found_error', message: 'model: claude-opus-5-6' } });
     if (mode === 'empty') return n === 1 ? sse(res, [{ type: 'text', text: '' }], 'end_turn') : sse(res, [{ type: 'text', text: 'Đây là câu trả lời.' }], 'end_turn');
     return sse(res, [{ type: 'text', text: 'OK' }], 'end_turn');
   });
@@ -118,6 +119,14 @@ try {
   assert.equal(bodies[0].model, OPUS);
   a = await ask('', 'cảm ơn em', { convId: convE });
   assert.equal(bodies[0].model, SON, 'chỉ câu ngay sau 👎');
+
+  // 5b) Máy chủ AI không nhận Opus → quay lại Sonnet, vẫn có câu trả lời
+  mode = 'noopus';
+  a = await ask('noopus', 'sai rồi nhé', { convId: convE });
+  assert.equal(bodies[0].model, OPUS);
+  assert.equal(bodies[1].model, SON);
+  assert.equal(a.message.text, 'OK');
+  assert.match(convMsg(convE).esc, /quay lại/);
 
   // 6) Tắt ở Quản trị → không chuyển, không có công cụ xin
   await call('/api/login', { u: 'dung', pw: 'matkhau123' });

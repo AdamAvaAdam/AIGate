@@ -2464,11 +2464,11 @@ async function handleChat(u, body, emit) {
   // 0.56.0: chuyển mô hình mạnh hơn (Opus) giữa chừng khi có dấu hiệu làm không nổi
   const escModel = s.escalate !== 'off' && !research && !guard ? (s.escalateModel || s.modelMax || '') : '';
   const canEsc = () => !!escModel && model !== escModel && tierOfModel(model, s) >= 2 && !!s.prices[escModel];
-  let escWhy = '';
+  let escWhy = '', escFrom = '';
   const escalate = (why) => {
     if (!canEsc()) return false;
     logErr('chuyen_opus', `${u.u}: ${model} → ${escModel} (${why})`);
-    model = escModel; deep = true; escWhy = why;
+    escFrom = model; model = escModel; deep = true; escWhy = why;
     emit?.('status', { text: 'Em chuyển sang mô hình mạnh hơn để làm cho chắc…' });
     return true;
   };
@@ -2656,6 +2656,12 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
         logErr('chuyen_opus', 'bỏ khối suy nghĩ cũ: ' + String(e.raw).slice(0, 160));
         for (const mm of messages) if (mm.role === 'assistant' && Array.isArray(mm.content)) mm.content = mm.content.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking');
         return call({ ...opts, _noThink: true });
+      }
+      // máy chủ AI không nhận mô hình mạnh hơn (tài khoản chưa được dùng, sai tên…) → quay lại mô hình cũ, làm tiếp, không báo lỗi
+      if (escWhy && escFrom && model === escModel && [400, 403, 404].includes(e.status) && !/thinking/i.test(e.raw || '')) {
+        logErr('chuyen_opus', `${escModel} không dùng được, quay lại ${escFrom}: ${String(e.raw || e.message).slice(0, 160)}`);
+        model = escFrom; escWhy += ' (không dùng được, quay lại)'; escFrom = '';
+        return call(opts);
       }
       // 0.55.0: máy chủ AI im lặng quá lâu (thường là một lệnh chạy mã nặng) → thử lại một lần (hộp chạy mã và file trong /tmp vẫn giữ);
       // lại quá lâu → bảo AI viết câu trả lời từ phần đã làm, không chạy thêm; vẫn không được thì trả câu hẹn "làm tiếp" thay vì lỗi đỏ
