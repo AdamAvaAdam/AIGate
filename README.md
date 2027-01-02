@@ -121,6 +121,12 @@ Quản trị cao nhất chấm công ngay trên AIGate, mỗi nhân viên trong 
 - Chỉ quản trị cao nhất vào được (quản trị khác, trưởng phòng không xem). Mỗi lần sửa ghi lịch sử (3.000 lần gần nhất).
 - Dữ liệu: `/var/lib/aigate/chamcong/chamcong.json`. Mã: `lib/chamcong.mjs`. Kiểm thử: `node test/chamcong.mjs`.
 
+## Tự chuyển sang mô hình mạnh hơn khi làm không nổi (0.56.0)
+
+- Câu đang làm bằng mô hình kỹ (Sonnet) chuyển sang mô hình mạnh hơn (mặc định `claude-opus-5-5`) khi: lệnh chạy mã lỗi 3 lần liền; AI tự xin qua công cụ `nho_mo_hinh_manh` (tự kiểm thấy số lệch chưa tìm ra vì sao, thử 2 cách vẫn lỗi, không chắc đúng ý); AI trả lời rỗng; câu trước trong cuộc bị 👎 hoặc người dùng nhắn "sai", "chưa đúng", "nhầm"… (chỉ câu ngay sau).
+- Chuyển giữa chừng: máy chạy mã và file trung gian trong `/tmp` giữ nguyên, không làm lại từ đầu. Trần tiền một câu vẫn giữ; không chuyển khi đang giữ ngân sách (trên 80% hạn mức / 90% ngân sách tháng) hay khi Tìm hiểu sâu.
+- Quản trị → Cài đặt: bật/tắt, đổi tên mô hình. Nhật ký lỗi ghi dòng `chuyen_opus` kèm lý do; câu trả lời lưu `esc`.
+
 ## Việc nặng chạy nhiều bước, file lớn tới 200 MB (0.55.0)
 
 - **Không còn cắt cứng 10 phút:** trước đây một lượt gọi AI quá 10 phút là báo "AI trả lời quá lâu" và mất hết phần đã làm. Nay chỉ dừng khi máy chủ AI im lặng quá 3 phút (đổi bằng biến `CLAUDE_IDLE_MS`), trần 20 phút một lượt (`CLAUDE_HARD_MS`). Bị dừng thì tự chạy lại một lần; lại dừng thì AI viết câu trả lời từ phần đã làm và hẹn người dùng nhắn "làm tiếp", không hiện lỗi đỏ.

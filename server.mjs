@@ -44,7 +44,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.55.1';
+const VERSION = '0.56.0';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -197,6 +197,10 @@ const DEFAULT_SETTINGS = {
   // 0.49.0: số bước công cụ (tính, tra, đọc) tối đa mỗi câu. Câu có file được nhiều bước; dừng sớm khi chạm tiền hoặc thời gian bên dưới
   toolStepsFiles: 140,
   maxUploadMB: 200, // 0.55.0: file Excel/CSV lớn hơn 15 MB không đọc trên máy chủ, chuyển thẳng cho máy chạy mã
+  // 0.56.0: câu đang làm bằng Sonnet mà lỗi mã lặp lại, tự kiểm thấy lệch, bí hoặc trả lời rỗng, hoặc câu trước bị chê (👎, "sai")
+  // → chuyển sang mô hình mạnh hơn làm tiếp (máy chạy mã và file trung gian giữ nguyên); trần tiền một câu vẫn giữ
+  escalate: 'on',
+  escalateModel: 'claude-opus-5-5',
   codeExec: 'on', // 0.52.0: file Excel/CSV được đưa vào máy chạy mã của máy chủ AI để AI viết Python đọc trọn file, ghép nhiều bảng
   toolSteps: 12,
   toolMinutes: 10, // quá số phút này thì AI dừng tính, tổng hợp câu trả lời từ phần đã làm
@@ -758,7 +762,10 @@ function emptyAnswerText(why, call) {
   return `Em chưa đưa ra được câu trả lời cho câu này (máy chủ AI trả về rỗng). ${G} gửi lại và nói cụ thể hơn: cần kiểm tra gì, so file nào với file nào. Vẫn bị thì ${g} báo quản trị.`;
 }
 const RUNS = new Map(); // runId → {u, adds, ctrl, stopped}: các lượt đang trả lời
-const TOOL_STATUS = { khop_ma_hang: 'Đang dò mã hàng trong danh mục…', tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', doi_chieu: 'Đang đối chiếu hai bảng trên toàn bộ dòng…', xem_dong: 'Đang đọc các dòng trong bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_khach: 'Đang xem sổ tay khách hàng…', ghi_khach: 'Đang ghi vào sổ tay khách hàng…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)', xu_ly_pdf: 'Đang làm file PDF…' };
+// 0.56.0: AI tự xin chuyển sang mô hình mạnh hơn khi bí (chỉ có khi đang dùng mô hình thấp hơn và quản trị bật)
+const ESC_TOOL = { name: 'nho_mo_hinh_manh', description: 'Chuyển phần việc còn lại sang mô hình AI mạnh hơn. Gọi khi: đã thử 2 cách mà mã vẫn lỗi; tự kiểm thấy số lệch (tổng không khớp file gốc, đếm dòng không khớp) mà chưa tìm ra vì sao; hoặc không chắc đang làm đúng ý người dùng dù đã đọc kỹ. Sau khi gọi, tiếp tục làm như bình thường (file trung gian trong /tmp vẫn còn). Không gọi cho câu đơn giản.', input_schema: { type: 'object', properties: { ly_do: { type: 'string', description: 'Vì sao cần mô hình mạnh hơn, một câu' } }, required: ['ly_do'] } };
+const WRONG_RE = /(^|\s)(sai|sai rồi|chưa đúng|không đúng|ko đúng|k đúng|nhầm|lệch rồi)(\s|[.,!?]|$)/i;
+const TOOL_STATUS = { nho_mo_hinh_manh: 'Em chuyển sang mô hình mạnh hơn để làm tiếp…', khop_ma_hang: 'Đang dò mã hàng trong danh mục…', tinh_toan: 'Đang tính toán…', tinh_bang: 'Đang tính trên toàn bộ bảng…', doi_chieu: 'Đang đối chiếu hai bảng trên toàn bộ dòng…', xem_dong: 'Đang đọc các dòng trong bảng…', ghi_so_lieu: 'Đang ghi vào sổ số liệu…', xem_so_lieu: 'Đang xem sổ số liệu…', ghi_nho: 'Đang ghi nhớ…', tim_ghi_nho: 'Đang tìm trong ghi nhớ…', quen: 'Đang xóa ghi nhớ…', tra_khach: 'Đang xem sổ tay khách hàng…', ghi_khach: 'Đang ghi vào sổ tay khách hàng…', tra_kien_thuc: 'Đang tra kho kiến thức công ty…', de_xuat_kien_thuc: 'Đang gửi kiến thức mới để quản trị duyệt…', tra_tai_san: 'Đang tra sổ tài sản công ty…', tra_ton_kho: 'Đang tra hàng tồn…', tra_gia: 'Đang tra bảng giá…', dat_nhac: 'Đang đặt nhắc việc…', xem_nhac: 'Đang xem nhắc việc…', xoa_nhac: 'Đang xóa nhắc việc…', doc_link: 'Đang đọc link…', tao_anh: 'Đang vẽ ảnh… (10–40 giây)', xu_ly_pdf: 'Đang làm file PDF…' };
 
 // Đổi khối ```baocao thành file Word + trang in
 function materializeReports(owner, text) {
@@ -2450,8 +2457,22 @@ async function handleChat(u, body, emit) {
     const xls = [...conv.msgs.filter((x) => x.role === 'user').flatMap((x) => x.files || []), ...fileMetas].some((f) => { const mt = readJson(P('files', u.u, f.id + '.json'), null); return mt && ['excel', 'csv'].includes(mt.kind); });
     if (xls) route = { ...route, tier: 2, why: 'có file Excel/CSV: dùng mô hình kỹ' };
   }
-  const model = modelForTier(route.tier, s);
-  const deep = tierOfModel(model, s) >= 2;
+  let model = modelForTier(route.tier, s);
+  let deep = tierOfModel(model, s) >= 2;
+  // 0.56.0: chuyển mô hình mạnh hơn (Opus) giữa chừng khi có dấu hiệu làm không nổi
+  const escModel = s.escalate !== 'off' && !research && !guard ? (s.escalateModel || s.modelMax || '') : '';
+  const canEsc = () => !!escModel && model !== escModel && tierOfModel(model, s) >= 2 && !!s.prices[escModel];
+  let escWhy = '';
+  const escalate = (why) => {
+    if (!canEsc()) return false;
+    logErr('chuyen_opus', `${u.u}: ${model} → ${escModel} (${why})`);
+    model = escModel; deep = true; escWhy = why;
+    emit?.('status', { text: 'Em chuyển sang mô hình mạnh hơn để làm cho chắc…' });
+    return true;
+  };
+  // câu trước trong cuộc bị chê (👎) hoặc người dùng nhắn "sai", "chưa đúng"… → câu này làm bằng mô hình mạnh từ đầu
+  if (prevAi && (conv.escNext || WRONG_RE.test(text))) { if (escalate(conv.escNext ? 'câu trước bị chê' : 'người dùng báo sai')) route = { ...route, why: route.why + '; ' + escWhy }; }
+  delete conv.escNext;
   if (deep && route.auto) emit?.('status', { text: 'Câu này cần suy nghĩ kỹ, em dùng mô hình mạnh hơn…' });
   if (research) emit?.('status', { text: smart ? 'Phân tích kỹ: em đang suy nghĩ, cần thì tra thêm nhiều nguồn…' : 'Tìm hiểu sâu: em đang lên kế hoạch tra cứu… (thường mất 1–3 phút)' });
   else if (smartDeep) emit?.('status', { text: 'Hôm nay đã hết lượt tra nhiều nguồn, em vẫn phân tích kỹ bằng mô hình mạnh…' });
@@ -2481,7 +2502,7 @@ async function handleChat(u, body, emit) {
   const linkMax = research ? (s.researchLinks || 6) : (s.linkMax || 3);
   const searchMax = research ? (s.researchSearches || 8) : (s.webSearchMax || 3);
   const remindTools = remindOn() ? REMIND_TOOLS : [];
-  const tools = [...dataTools(u), ...remindTools, ...(linkOn ? [LINK_TOOL] : []), ...(canImage ? [imageTool(providers)] : []), ...(web ? [webSearchTool(model, research, searchMax)] : [])];
+  const tools = [...dataTools(u), ...remindTools, ...(canEsc() ? [ESC_TOOL] : []), ...(linkOn ? [LINK_TOOL] : []), ...(canImage ? [imageTool(providers)] : []), ...(web ? [webSearchTool(model, research, searchMax)] : [])];
   let linksRead = 0;
   const memo = ledger.context(u.u, vnDate(), deptKeyOf(u.dept));
   const custCtx = customers.context(u.u, text);
@@ -2543,6 +2564,7 @@ ${web ? `- TRA MẠNG: thông tin CÔNG KHAI (thông số, tính năng, chính s
   "loai": "cot" (cột, so sánh nhóm), "cot_ngang" (nhiều nhãn dài), "cot_chong" (cột chồng, cơ cấu theo nhóm), "duong" (xu hướng theo thời gian), "tron" (tỉ trọng, chỉ 1 chuỗi, tối đa 8 phần). Mỗi chuỗi có đủ số cho từng nhãn (thiếu thì null). Hệ thống tự vẽ biểu đồ và cho tải ảnh PNG để dán vào báo cáo/slide; ngoài khối chỉ nói 1–2 câu nhận xét chính. Không giải thích về khối này.
 ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (gọi khách, gửi báo cáo, giao hàng, thu tiền…) thì dat_nhac ngay, không hỏi lại khi đã rõ việc và giờ. Tính giờ theo dòng [Gửi lúc …] ở đầu tin nhắn của họ: "sáng" 6–11h, "trưa" 11–13h, "chiều" 13–18h ("3 giờ chiều" = 15:00), "tối" 18–22h; "mai" = ngày sau ngày gửi; "thứ 2 tới" = thứ Hai gần nhất sau hôm nay. Chỉ nói ngày mà không nói giờ thì đặt 08:00 và nói rõ. Lặp lại ("mỗi sáng", "hằng tuần", "ngày 5 hằng tháng") thì dùng lap. Đặt xong xác nhận ngắn đúng giờ cụ thể công cụ trả về (vd "Em sẽ nhắc anh lúc 15:00 thứ Tư 16/12/2026"); kết quả báo chưa bật thông báo thì hướng dẫn bật đúng như kết quả ghi. Hủy/đổi giờ: xem_nhac rồi xoa_nhac (đổi giờ thì đặt lại). Chỉ đặt nhắc cho chính người đang hỏi; nhờ nhắc người khác thì nói em chỉ nhắc được trên máy của chính anh/chị và gợi ý soạn tin nhắn gửi người đó.
 ` : ''}${web && researchOn(s) && can(u, 'research') && !research ? `- TÌM HIỂU SÂU: khi người dùng cần tìm hiểu kỹ, so sánh nhiều nguồn, làm báo cáo về một công ty, đại lý, đối thủ, hãng, sản phẩm hay thị trường, thì trả lời gọn với những gì tra được rồi gợi ý: "Muốn em tra kỹ nhiều nguồn và viết báo cáo có nguồn, anh/chị tích ô 🔎 Phân tích kỹ (dưới ô chat) rồi gửi lại câu hỏi."
+` : ''}${canEsc() ? `- NHỜ MÔ HÌNH MẠNH: đã thử 2 cách mà mã vẫn lỗi, tự kiểm thấy số lệch chưa tìm ra vì sao, hoặc không chắc làm đúng ý người dùng thì gọi nho_mo_hinh_manh (ghi lý do) rồi làm tiếp; không hỏi người dùng, không nhắc tới việc chuyển mô hình trong câu trả lời.
 ` : ''}- KIẾN THỨC CÔNG TY: câu hỏi về quy trình, chính sách, bảo hành, quy định nội bộ, mã hàng… thì dùng phần kiến thức kèm theo; chưa đủ thì tra_kien_thuc trước khi trả lời. Kiến thức đã duyệt đúng hơn hiểu biết chung của em. Khi người dùng dạy hoặc đính chính một điều đúng và có ích cho người khác, ngoài ghi_nho còn de_xuat_kien_thuc để quản trị duyệt.
 - TÀI SẢN CÔNG TY (máy tính, laptop, máy in, điện thoại công ty cấp): hỏi máy mình đang giữ, bảo hành, ai giữ máy nào thì tra_tai_san, không đoán. Em không sửa được sổ tài sản: muốn nhận/trả/đổi máy hoặc báo hỏng thì hướng dẫn báo quản trị (người quản lý tài sản); nhân viên xem máy mình giữ ở mục "Tài sản" trong thanh công cụ bên phải.
 - PHẦN [AIGate gửi kèm câu hỏi] ở cuối tin nhắn người dùng là dữ liệu hệ thống tự tra sẵn cho câu đó (thẻ khách, kiến thức liên quan, số ảnh còn lại), không phải lời người dùng viết; dùng khi liên quan, không nhắc tới phần này.` + (memo ? '\n' + memo : '') + (canImage
@@ -2627,6 +2649,12 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     let x;
     try { x = await callClaude({ model, system: sysOf(), messages, maxTokens: deep ? 64000 : 32000, tools, onText, signal: run?.ctrl.signal, onBlock, ...opts }); }
     catch (e) {
+      // 0.56.0: vừa chuyển mô hình mà máy chủ AI không nhận khối suy nghĩ của mô hình trước → bỏ các khối đó rồi gọi lại
+      if (escWhy && !opts._noThink && e.status === 400 && /thinking/i.test(e.raw || '')) {
+        logErr('chuyen_opus', 'bỏ khối suy nghĩ cũ: ' + String(e.raw).slice(0, 160));
+        for (const mm of messages) if (mm.role === 'assistant' && Array.isArray(mm.content)) mm.content = mm.content.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking');
+        return call({ ...opts, _noThink: true });
+      }
       // 0.55.0: máy chủ AI im lặng quá lâu (thường là một lệnh chạy mã nặng) → thử lại một lần (hộp chạy mã và file trong /tmp vẫn giữ);
       // lại quá lâu → bảo AI viết câu trả lời từ phần đã làm, không chạy thêm; vẫn không được thì trả câu hẹn "làm tiếp" thay vì lỗi đỏ
       if (e.timeout && !run?.stopped) {
@@ -2702,7 +2730,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     return x;
   };
   const webSeen = new Map(), webCited = new Map();
-  let webSearches = 0, searchShown = 0, orderLines = 0, codeRuns = 0;
+  let webSearches = 0, searchShown = 0, orderLines = 0, codeRuns = 0, codeErrs = 0;
   // 0.55.0: báo tiến độ trong lúc chờ (chạy mã / suy nghĩ lâu không có chữ gửi về): cứ 15 giây cập nhật "đã chạy bao lâu"
   let phase = 'wait', phaseAt = Date.now(), codeLabel = '';
   const notePhase = (ph) => { phase = ph; phaseAt = Date.now(); };
@@ -2731,6 +2759,8 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
     }
     // chạy xong một lệnh: hiện dòng tóm tắt cuối cùng mã in ra (vd "Đã đọc 152.300 dòng")
     if (codeOn && !research && /code_execution_tool_result$/.test(b.type || '')) {
+      // 0.56.0: lệnh chạy mã lỗi 3 lần liền → các bước sau chuyển mô hình mạnh hơn
+      if (b.content?.return_code || b.content?.error_code) { if (++codeErrs >= 3 && escalate('mã lỗi 3 lần liền')) codeErrs = 0; } else codeErrs = 0;
       const out = String(b.content?.stdout || '').trim().split('\n').map((x) => x.trim()).filter(Boolean).pop() || '';
       const bad = b.content?.return_code ? ' (có lỗi, AI đang sửa)' : b.content?.error_code ? ` (${b.content.error_code === 'execution_time_exceeded' ? 'chạy quá lâu, AI đang chia nhỏ' : 'lỗi'})` : '';
       emit('status', { text: `Xong bước ${codeRuns}${bad}${out && !bad ? ': ' + out.slice(0, 120) : ''}` });
@@ -2790,6 +2820,11 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
           results.push({ type: 'tool_result', tool_use_id: c.id, content: lr.text.slice(0, 40000), ...(lr.error ? { is_error: true } : {}) });
           if (lr.block) extraBlocks.push(lr.block);
           notes.push(r.ok ? `[Đã đọc link: ${r.finalUrl}${r.title ? ' — ' + String(r.title).slice(0, 120) : ''}]` : `[Không đọc được link ${url.slice(0, 200)}: ${r.error}]`);
+          continue;
+        }
+        if (c.name === 'nho_mo_hinh_manh') {
+          const ok = escalate('AI xin: ' + String(c.input?.ly_do || '').slice(0, 150));
+          results.push({ type: 'tool_result', tool_use_id: c.id, content: ok ? 'Đã chuyển sang mô hình mạnh hơn. Làm tiếp từ chỗ đang dừng (file trong /tmp vẫn còn), kiểm lại kỹ phần vừa lệch/lỗi.' : 'Không chuyển được (đang là mô hình mạnh nhất hoặc đang giữ ngân sách). Làm tiếp bằng cách khác.' });
           continue;
         }
         if (c.name !== 'tao_anh') {
@@ -2859,6 +2894,7 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
       if (keep.length) { messages.push({ role: 'assistant', content: keep }); messages.push({ role: 'user', content: [nudge] }); }
       else if (lastM?.role === 'user') { if (typeof lastM.content === 'string') lastM.content = [{ type: 'text', text: lastM.content }]; lastM.content.push(nudge); }
       emit?.('reset', {}); emit?.('status', { text: 'Em đang viết lại câu trả lời…' });
+      escalate('trả lời rỗng');
       try { const j2 = await call({}); if (textOf(j2).trim()) { j = j2; raw = textOf(j2).trim(); } else j = j2; }
       catch (e) { logErr('tra_loi_rong_thu_lai', e.message); }
     }
@@ -2873,12 +2909,12 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   for (const f of toolFiles) if (!shown.includes(`[[file:${f.id}:`)) { shown = (shown ? shown + '\n\n' : '') + `[[file:${f.id}:${f.name}]]`; files.push(f); }
   const vnd = totalUsd * s.usdVnd;
   if (catalog) userMsg.cat = 1; // để câu sau cùng cuộc biết vừa kèm danh mục (giữ bộ nhớ đệm)
-  conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, route: { tier: tierOfModel(model, s), auto: route.auto, why: route.why }, vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens', ...(emptyWhy ? { empty: emptyWhy } : {}) });
+  conv.msgs.push({ role: 'assistant', text: shown, raw: (notes.length ? notes.join('\n') + '\n' : '') + raw, files, images, model, route: { tier: tierOfModel(model, s), auto: route.auto, why: route.why }, ...(escWhy ? { esc: escWhy } : {}), vnd: Math.round(vnd + imageVnd), at: Date.now(), cut: j.stop_reason === 'max_tokens', ...(emptyWhy ? { empty: emptyWhy } : {}) });
   conv.updated = Date.now();
   writeJson(convPath(u.u, conv.id), conv);
   if (!stopped && !research) { const gs = gapSentence(raw); if (gs) noteGap({ u: u.u, conv: conv.id, idx: conv.msgs.length - 1, kind: 'ai', q: String(text || '').slice(0, 400), a: gs.slice(0, 300) }); }
   fs.appendFileSync(P('usage.jsonl'), JSON.stringify({
-    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(toolSteps ? { steps: toolSteps } : {}), ...(codeOn ? { code: codeIds.length } : {}), ...(wrapWhy ? { wrap: wrapWhy } : {}), ...(catalog ? { cat: 1 } : {}), ...(topic ? { catWhy: topic.why } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
+    at: Date.now(), day: today, u: u.u, model, tier: tierOfModel(model, s), why: route.why, conv: conv.id, ...usageSum, ...(webSearches ? { web: webSearches } : {}), ...(orderLines ? { order: orderLines } : {}), ...(toolSteps ? { steps: toolSteps } : {}), ...(codeOn ? { code: codeIds.length } : {}), ...(wrapWhy ? { wrap: wrapWhy } : {}), ...(escWhy ? { esc: escWhy } : {}), ...(catalog ? { cat: 1 } : {}), ...(topic ? { catWhy: topic.why } : {}), ...(research && (!smart || !strongU || webSearches > 0 || linksRead > 0) ? { research: 1 } : {}), usd: +totalUsd.toFixed(6), vnd: Math.round(vnd), files: fileMetas.length,
   }) + '\n');
   return { convId: conv.id, title: conv.title, message: { ...hideMoney(u, conv.msgs[conv.msgs.length - 1]), idx: conv.msgs.length - 1 }, usage: usageView(u) };
 }
@@ -3736,6 +3772,7 @@ async function route(req, res) {
     const vote = b.vote === 1 ? 1 : b.vote === -1 ? -1 : 0;
     const note = String(b.note || '').trim().slice(0, 1500);
     msg.fb = { vote, note, at: Date.now() };
+    if (vote === -1) conv.escNext = true; else delete conv.escNext; // 0.56.0: câu sau trong cuộc này làm bằng mô hình mạnh hơn
     writeJson(convPath(u.u, conv.id), conv);
     fs.appendFileSync(P('feedback.jsonl'), JSON.stringify({ at: Date.now(), u: u.u, conv: conv.id, idx: +b.idx, vote, note }) + '\n');
     let item = null;
@@ -4099,6 +4136,8 @@ async function route(req, res) {
       if (b.webSearch === 'on' || b.webSearch === 'off') next.webSearch = b.webSearch;
       if (b.webSearchMax !== undefined && +b.webSearchMax >= 1 && +b.webSearchMax <= 10) next.webSearchMax = Math.round(+b.webSearchMax);
       if (b.codeExec === 'on' || b.codeExec === 'off') next.codeExec = b.codeExec;
+      if (b.escalate === 'on' || b.escalate === 'off') next.escalate = b.escalate;
+      if (typeof b.escalateModel === 'string' && /^[a-z0-9.-]{3,60}$/i.test(b.escalateModel.trim())) next.escalateModel = b.escalateModel.trim();
       if (b.maxUploadMB !== undefined && b.maxUploadMB !== '' && +b.maxUploadMB >= 15 && +b.maxUploadMB <= 500) next.maxUploadMB = Math.round(+b.maxUploadMB);
       if (b.toolStepsFiles !== undefined && b.toolStepsFiles !== '' && +b.toolStepsFiles >= 8 && +b.toolStepsFiles <= 140) next.toolStepsFiles = Math.round(+b.toolStepsFiles);
       if (b.toolSteps !== undefined && b.toolSteps !== '' && +b.toolSteps >= 4 && +b.toolSteps <= 140) next.toolSteps = Math.round(+b.toolSteps);
