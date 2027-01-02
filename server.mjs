@@ -44,7 +44,7 @@ import { Market, ourIndex, bulletin as marketBulletin, ALL_ROLES as MARKET_ROLES
 import { goodsVocab, goodsQuestion } from './lib/topic.mjs';
 import { quickRoute, classifyPrompt, CLASSIFY_SYSTEM, parseTier, modelForTier, tierOfModel } from './lib/route.mjs';
 
-const VERSION = '0.55.0';
+const VERSION = '0.55.1';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 5200;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -2212,7 +2212,7 @@ const CODE_RULE = (names) => `
 - FILE MẪU: người dùng gửi một file KẾT QUẢ cũ (bảng rà soát, kiểm tra, báo cáo đã làm trước, tên thường có "Kiem tra", "Ra soat", "Bao cao"…) kèm dữ liệu mới và nói "làm giống/như/theo file…", "ktra giống CT28", "ktra ngày 29 giống ngày 28" thì file cũ là MẪU: mở bằng mã, xem đủ các sheet, tên cột, cách tính, ghi chú, nguồn; làm lại ĐÚNG cấu trúc đó cho dữ liệu mới. KHÔNG so sánh hai file với nhau, trừ khi người dùng hỏi rõ "so sánh", "khác gì", "có giống không". Phần nào của mẫu không tính được từ dữ liệu mới (thiếu cột, thiếu bảng nguồn) thì vẫn làm các phần còn lại, ghi rõ phần đó thiếu dữ liệu gì.
 - FILE KẾT QUẢ: cần trả file (Excel nhiều sheet, CSV…) thì dùng mã tạo file (openpyxl/pandas; làm theo mẫu thì giữ tên sheet, thứ tự cột, định dạng số như mẫu), lưu ở /tmp/ket_qua/ rồi CHÉP vào $OUTPUT_DIR và liệt kê thư mục đó NGAY TRONG CÙNG MỘT LỆNH bash, vd: python3 /tmp/lam.py && cp "/tmp/ket_qua/Kiem tra gia 29-12.xlsx" "$OUTPUT_DIR/" && ls "$OUTPUT_DIR" ($OUTPUT_DIR là thư mục mới cho từng lệnh, chỉ file chép vào đó trong cùng lệnh mới được lấy về). Tên file rõ ràng có đuôi .xlsx. Hệ thống tự lấy file về và gắn nút tải dưới câu trả lời; dừng giữa chừng thì chép phần đã xong vào $OUTPUT_DIR trước. KHÔNG gõ lại cả bảng dài vào câu trả lời hay vào khối xuất Excel; câu trả lời chỉ tóm tắt kết quả chính (số dòng, số lỗi, các điểm cần xem) và nói tên file.
 - CHIA NHỎ TỪNG BƯỚC: mỗi lệnh chạy mã chỉ làm một phần và nên xong trong khoảng 1 phút (đọc file, dựng một sheet, kiểm một phần…); ghi kết quả trung gian ra /tmp (file .csv/.parquet) để bước sau dùng tiếp, không tính lại từ đầu. Máy chạy mã được giữ theo cuộc trò chuyện: đầu mỗi câu hỏi mới, xem /tmp đã có sẵn gì (ls /tmp/data /tmp/ket_qua) rồi làm tiếp, nhất là khi người dùng bảo "làm tiếp".
-- BÁO TIẾN ĐỘ: dòng đầu của mỗi lệnh bash là một dòng chú thích tiếng Việt ngắn nói bước này làm gì, vd "# Đọc sheet Ban 29.12"; người dùng thấy dòng này trong lúc chờ. Cuối mỗi lệnh in một dòng tóm tắt kết quả, vd print("Đã đọc 152.300 dòng sheet Ban"). Giữa các bước viết 1 câu ngắn cho người dùng biết đã xong gì, sắp làm gì.
+- BÁO TIẾN ĐỘ: dòng đầu của mỗi lệnh bash là một dòng chú thích tiếng Việt ngắn nói bước này làm gì, vd "# Đọc sheet Ban 29.12"; người dùng thấy dòng này trong lúc chờ. Dòng chú thích này chỉ nằm TRONG lệnh bash, không viết vào câu trả lời. Cuối mỗi lệnh in một dòng tóm tắt kết quả, vd print("Đã đọc 152.300 dòng sheet Ban"). Giữa các bước viết 1 câu ngắn cho người dùng biết đã xong gì, sắp làm gì.
 - FILE LỚN (file đánh dấu [FILE LỚN …]): chuyển sang CSV MỘT LẦN, chạy nền: nohup python3 -c "..." > /tmp/data/chuyen.log 2>&1 & dùng openpyxl.load_workbook(path, read_only=True, data_only=True) đọc từng dòng (iter_rows values_only) ghi ra /tmp/data/<tên file>__<tên sheet>.csv, in tiến độ mỗi 50.000 dòng; sau đó kiểm tra log cho tới khi xong (mỗi lần kiểm đợi tối đa khoảng 1 phút). File .xls cũ thì dùng pandas.read_excel. Có CSV rồi thì dùng pandas đọc CSV (chỉ các cột cần, usecols). Không mở cả file bằng pandas.read_excel khi file lớn.
 - HỎI LẠI KHI HAI NGHĨA: câu có thể hiểu hai cách mà làm sai sẽ mất công (vd "kiểm tra giống ngày 28" là làm theo mẫu ngày 28 hay so với ngày 28; không rõ sheet/cột nào) thì hỏi lại MỘT câu ngắn kèm 2 lựa chọn trước khi làm. Ý đã rõ thì làm luôn, không hỏi.`;
 function convFileRows(owner, convFiles, name, sheet) {
@@ -2596,7 +2596,9 @@ ${remindTools.length ? `- NHẮC VIỆC: người dùng nhờ nhắc việc (g�
   // Bổ sung / dừng trong lúc AI đang làm (chỉ khi trả lời dạng stream có runId)
   const run = body.runId ? RUNS.get(String(body.runId)) : null;
   const userMsg = conv.msgs[conv.msgs.length - 1];
-  const textOf = (x) => (x.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''); // các đoạn có trích dẫn nối liền nhau
+  // các đoạn có trích dẫn nối liền nhau; đoạn viết trước và sau một bước công cụ/chạy mã thì cách một dòng trống (0.55.1)
+  // bỏ đoạn chỉ có một dòng "# …" ngay trước một bước chạy mã (AI chép nhầm dòng chú thích tiến độ vào câu trả lời)
+  const textOf = (x) => { let out = '', prevText = false; const cs = x.content || []; cs.forEach((b, i) => { if (b.type === 'text') { if (/^\s*#\s[^\n]{1,100}\s*$/.test(b.text) && cs[i + 1] && cs[i + 1].type !== 'text') { prevText = false; return; } if (out && !prevText && !/\n\s*$/.test(out)) out += '\n\n'; out += b.text; prevText = true; } else prevText = false; }); return out; };
   const applyAdds = () => {
     const adds = run ? run.adds.splice(0).map((t) => String(t).trim()).filter(Boolean) : [];
     if (!adds.length) return;
@@ -3790,6 +3792,9 @@ async function route(req, res) {
     const emit = (ev, data) => {
       if (!started) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+        // 0.55.1: Caddy nén gzip chỉ bắt đầu gửi khi đủ ~512 byte → các dòng trạng thái ngắn bị giữ lại nhiều phút (điện thoại chỉ thấy
+        // "Đang suy nghĩ…" tới khi xong). Gửi trước một dòng chú thích 2 KB để vượt ngưỡng đó, từ đó mỗi dòng đi ngay.
+        try { res.write(':' + ' '.repeat(2048) + '\n\n'); } catch {}
         started = true; ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 15000);
       }
       try { res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); } catch {}

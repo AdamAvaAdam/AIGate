@@ -129,6 +129,7 @@ Quản trị cao nhất chấm công ngay trên AIGate, mỗi nhân viên trong 
 - **File Excel/CSV lớn:** khi bật "Chạy mã trên file", file Excel/CSV được gửi tới 200 MB (Quản trị → Cài đặt, 15–500 MB). File trên 15 MB không đọc trên máy chủ AIGate (tránh hết bộ nhớ VPS), chỉ gửi cho máy chạy mã; AI tự chuyển sang CSV một lần rồi tính bằng pandas. File lớn không vào bản sao lưu và tự xóa sau 7 ngày (`BIG_KEEP_DAYS`). Tắt chạy mã thì giới hạn vẫn 15 MB.
 - **Sửa nút tải file kết quả:** 0.53 dặn AI lưu file ở `/tmp/outputs` nên có lúc file không về. Nay AI lưu vào `$OUTPUT_DIR` ngay trong cùng lệnh.
 - Tải file lớn trên mạng chậm: máy chủ chờ nhận tới 20 phút (`REQUEST_TIMEOUT_MS`).
+- **0.55.1:** luồng trả lời mở đầu bằng một dòng đệm 2 KB để các dòng trạng thái ngắn tới điện thoại ngay, không bị giữ lại. Bộ cài mới: Caddy không nén luồng trả lời, nhận file tới 520 MB (trước là 64 MB), chờ máy chủ tới 30 phút. Phần Caddy cần bấm "Cài lại hạ tầng cổng AI" ở Quản trị → Hệ thống một lần. Đoạn "# …" AI chép nhầm vào đầu câu trả lời được bỏ.
 
 ## Làm việc với file như Claude/ChatGPT (0.53.0)
 - Câu trong cuộc trò chuyện có file Excel/CSV (và bật chạy mã) tự dùng mô hình kỹ, trừ khi ngân sách tháng trên 90% hoặc người hỏi đã dùng trên 80% hạn mức.

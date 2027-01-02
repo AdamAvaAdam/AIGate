@@ -91,6 +91,10 @@ try {
   let st = await call('/api/state');
   assert.equal(st.j.maxUploadMB, 200);
 
+  // 0) luồng trả lời mở đầu bằng dòng chú thích 2 KB (để Caddy/trình duyệt không giữ các dòng trạng thái ngắn)
+  { mode = ''; const rr = await fetch('http://127.0.0.1:5752/api/chat', { method: 'POST', headers: { 'x-aig': '1', cookie, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'chào', stream: true }) });
+    const txt = await rr.text(); assert.ok(txt.startsWith(':' + ' '.repeat(2048)), 'có dòng đệm'); }
+
   // 1) AI im lặng quá lâu một lần → tự chạy lại, người dùng nhận câu trả lời bình thường
   hangsLeft = 1;
   let a = await ask('hang', 'tổng hợp giúp em');

@@ -198,9 +198,22 @@ SSLIP="${IP//./-}.sslip.io"
 if [ -n "${DOMAIN:-}" ]; then SITE="$DOMAIN, $SSLIP"; MAIN="$DOMAIN"; else SITE="$SSLIP"; MAIN="$SSLIP"; fi
 cat >/etc/caddy/Caddyfile <<EOF
 $SITE {
-	encode gzip
+	# 0.55.1: không nén luồng trả lời dạng stream (text/event-stream), để dòng trạng thái tới điện thoại ngay
+	encode {
+		gzip
+		match {
+			header Content-Type text/html*
+			header Content-Type text/css*
+			header Content-Type text/plain*
+			header Content-Type text/csv*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type image/svg+xml*
+		}
+	}
+	# file Excel/CSV lớn tới 200 MB (Quản trị → Cài đặt, tối đa 500 MB)
 	request_body {
-		max_size 64MB
+		max_size 520MB
 	}
 	# Bản trực Zalo AI (dịch vụ riêng, cổng 5300)
 	handle_path /zalo/* {
@@ -213,9 +226,10 @@ $SITE {
 	}
 	handle {
 		reverse_proxy 127.0.0.1:$PORT {
+			flush_interval -1
 			transport http {
-				read_timeout 5m
-				write_timeout 5m
+				read_timeout 30m
+				write_timeout 30m
 			}
 		}
 	}
