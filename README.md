@@ -114,7 +114,7 @@ Sonnet 5.5 (và Opus 5.5) không cho ép gọi một công cụ (`tool_choice` "
 ## Chấm công (0.54.0)
 Quản trị cao nhất chấm công ngay trên AIGate, mỗi nhân viên trong danh sách xem dòng của mình.
 - **Chọn người:** Quản trị → Người dùng → Chấm công → "Người được chấm công và cài đặt": tick người mình chấm, bấm Lưu danh sách. Người không tick không thấy mục Chấm công. Có ô "Nghỉ phép (P) được tính công" (mặc định tắt).
-- **Chấm mỗi ngày:** chọn ngày, mỗi người bấm X (đủ), ½ (nửa ngày), P (nghỉ phép) hoặc 0 (nghỉ không phép); bấm lại nút đang chọn để bỏ. Ô Đi muộn, Về sớm ghi số phút (tối đa 600), ô Ghi chú ghi lý do. Bấm hoặc rời ô là lưu ngay. Nút "Cả nhóm đi làm" điền X cho người chưa chấm.
+- **Chấm mỗi ngày:** chọn ngày, mỗi người bấm V (đủ), ½ (nửa ngày), P (nghỉ phép) hoặc 0 (nghỉ không phép); bấm lại nút đang chọn để bỏ. Ô Đi muộn, Về sớm ghi số phút (tối đa 600), ô Ghi chú ghi lý do. Bấm hoặc rời ô là lưu ngay. Nút "Cả nhóm đi làm" điền V cho người chưa chấm. Từ 0.54.1 ngày đủ hiện là V thay cho X (máy vẫn lưu mã X, số đã chấm giữ nguyên).
 - **Bảng tháng:** công, đủ, ½, P, 0, suất ăn, số lần và tổng phút đi muộn, về sớm. Suất ăn tính theo công: ngày đủ là 1 suất, nửa ngày và nghỉ không có suất. Đi muộn, về sớm chỉ cộng để xem, không tự trừ công. Bấm một ô để mở ngày đó.
 - **Nhân viên:** khung Công cụ → Chấm công: lịch cả tháng (hiện ngay khi quản trị chấm), tổng công, ngày nghỉ, đi muộn, về sớm, ghi chú. Không thấy suất ăn và không thấy người khác. Bấm một ngày → Báo sai, phải ghi lý do ít nhất 10 chữ; mỗi ngày một báo đang chờ.
 - **Báo sai:** hiện số trên mục Chấm công của quản trị. "Mở ngày này" để sửa, rồi "Đã sửa" hoặc "Giữ nguyên" kèm lời nhắn; nhân viên thấy kết quả.

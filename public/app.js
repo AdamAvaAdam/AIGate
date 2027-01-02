@@ -3975,7 +3975,8 @@ $('#sl-save').onclick = async () => {
 // ---------- Chấm công (0.54.0) ----------
 // Nhân viên: xem dòng của mình cả tháng, bấm một ngày để xem chi tiết và báo sai (phải ghi lý do).
 // Quản trị cao nhất: chấm từng ngày (bấm là lưu), bảng tháng có suất ăn, xem lại báo sai, chọn người được chấm.
-const CC_SHORT = { X: 'X', H: '½', P: 'P', 0: '0' };
+// 0.54.1: ngày đủ hiện là V (anh chọn cho đẹp); dữ liệu vẫn lưu mã X nên số đã chấm hiện và tính như cũ
+const CC_SHORT = { X: 'V', H: '½', P: 'P', 0: '0' };
 const CC_WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const ccWd = (k) => CC_WD[new Date(k + 'T00:00:00Z').getUTCDay()];
 const ccDmy = (k) => k.split('-').reverse().join('/');
@@ -3995,7 +3996,7 @@ async function loadCc() {
   const card = (lab, val, sub = '') => `<div><small>${esc(lab)}</small><b>${val}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
   $('#cc-sum').innerHTML = card('Tổng công', ccNum(t.cong)) + card('Đi làm đủ', t.full) + card('Nửa ngày', t.half) + card('Nghỉ phép', t.leave) + card('Nghỉ không phép', t.off)
     + card('Đi muộn', t.late + ' lần', t.lateMin ? t.lateMin + ' phút' : '') + card('Về sớm', t.early + ' lần', t.earlyMin ? t.earlyMin + ' phút' : '');
-  $('#cc-legend').textContent = `X đi làm đủ · ½ nửa ngày · P nghỉ phép${r.pPaid ? ' (có tính công)' : ' (không tính công)'} · 0 nghỉ không phép. Chấm cam là có đi muộn hoặc về sớm.`;
+  $('#cc-legend').textContent = `V đi làm đủ · ½ nửa ngày · P nghỉ phép${r.pPaid ? ' (có tính công)' : ' (không tính công)'} · 0 nghỉ không phép. Chấm cam là có đi muộn hoặc về sớm.`;
   const open = new Set(r.reports.filter((x) => x.status === 'open').map((x) => x.day));
   const days = ccDaysOf(r.month);
   const lead = (new Date(days[0] + 'T00:00:00Z').getUTCDay() + 6) % 7; // tuần bắt đầu thứ Hai
