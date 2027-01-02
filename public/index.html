@@ -398,7 +398,7 @@
         <form id="f-set" class="grid">
           <label>Mô hình thường (mặc định cho mọi câu)<input name="modelFast"></label>
           <label>Mô hình kỹ (câu khó, và nút "Phân tích kỹ")<input name="modelDeep"></label>
-          <label>Mô hình rất kỹ cho câu rất khó (vd claude-opus-5-5, đắt gấp 2 mô hình kỹ; để trống = tắt)<input name="modelMax" placeholder="để trống = tắt"></label>
+          <label>Mô hình rất kỹ cho câu rất khó (vd claude-opus-5-6, đắt gấp 2 mô hình kỹ; để trống = tắt)<input name="modelMax" placeholder="để trống = tắt"></label>
           <label>Tự lên mô hình kỹ khi câu khó (ngân sách tháng trên 90% hoặc người hỏi đã dùng trên 80% hạn mức thì giữ mô hình thường)<select name="autoRoute"><option value="on">Bật</option><option value="off">Tắt (chỉ mô hình thường, trừ người được bật Phân tích kỹ)</option></select></label>
           <label>Hạn mức mặc định / người / chu kỳ (đ, 0 = không giới hạn; nhân viên chỉ thấy %)<input name="defaultDailyVnd" type="number" min="0" step="1000"></label>
           <label>Chu kỳ hạn mức mặc định (giờ, 1–168; tính lùi từ lúc hỏi — vd 5 = tiền dùng trong 5 giờ gần nhất)<input name="limitHours" type="number" min="1" max="168"></label>
@@ -410,7 +410,7 @@
           <label>Số lượt tìm tối đa mỗi câu hỏi<input name="webSearchMax" type="number" min="1" max="10"></label>
           <label>Chạy mã trên file Excel/CSV: AI viết Python đọc trọn file, ghép nhiều sheet/nhiều file như khi gửi file cho Claude/ChatGPT (file được gửi lên kho file của máy chủ AI, tự xóa sau 7 ngày; thêm vài chục giây mỗi câu, tiền tính như đọc chữ)<select name="codeExec"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
           <label>Tự chuyển sang mô hình mạnh hơn khi AI làm không nổi (lỗi mã 3 lần liền, tự kiểm thấy lệch, bí, trả lời rỗng, hoặc câu trước bị 👎 / nhắn "sai"); trần tiền một câu vẫn giữ<select name="escalate"><option value="on">Bật</option><option value="off">Tắt</option></select></label>
-          <label>Mô hình mạnh hơn dùng khi chuyển<input name="escalateModel" placeholder="claude-opus-5-5"></label>
+          <label>Mô hình mạnh hơn dùng khi chuyển<input name="escalateModel" placeholder="claude-opus-5-6"></label>
           <label>Cỡ file Excel/CSV lớn nhất được gửi khi bật chạy mã (15–500 MB; file trên 15 MB chỉ máy chạy mã đọc, tự xóa sau 7 ngày, không vào bản sao lưu)<input name="maxUploadMB" type="number" min="15" max="500"></label>
           <label>Số bước tính/tra tối đa mỗi câu có file đính kèm (8–140; AI tự dừng sớm khi xong việc)<input name="toolStepsFiles" type="number" min="8" max="140"></label>
           <label>Số bước tính/tra tối đa mỗi câu không có file (4–140)<input name="toolSteps" type="number" min="4" max="140"></label>

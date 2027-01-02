@@ -123,7 +123,7 @@ Quản trị cao nhất chấm công ngay trên AIGate, mỗi nhân viên trong 
 
 ## Tự chuyển sang mô hình mạnh hơn khi làm không nổi (0.56.0)
 
-- Câu đang làm bằng mô hình kỹ (Sonnet) chuyển sang mô hình mạnh hơn (mặc định `claude-opus-5-5`) khi: lệnh chạy mã lỗi 3 lần liền; AI tự xin qua công cụ `nho_mo_hinh_manh` (tự kiểm thấy số lệch chưa tìm ra vì sao, thử 2 cách vẫn lỗi, không chắc đúng ý); AI trả lời rỗng; câu trước trong cuộc bị 👎 hoặc người dùng nhắn "sai", "chưa đúng", "nhầm"… (chỉ câu ngay sau).
+- Câu đang làm bằng mô hình kỹ (Sonnet) chuyển sang mô hình mạnh hơn (mặc định `claude-opus-5-6`, Opus mới nhất, cùng giá Opus 5.5: 4/20 USD mỗi triệu token vào/ra) khi: lệnh chạy mã lỗi 3 lần liền; AI tự xin qua công cụ `nho_mo_hinh_manh` (tự kiểm thấy số lệch chưa tìm ra vì sao, thử 2 cách vẫn lỗi, không chắc đúng ý); AI trả lời rỗng; câu trước trong cuộc bị 👎 hoặc người dùng nhắn "sai", "chưa đúng", "nhầm"… (chỉ câu ngay sau).
 - Chuyển giữa chừng: máy chạy mã và file trung gian trong `/tmp` giữ nguyên, không làm lại từ đầu. Trần tiền một câu vẫn giữ; không chuyển khi đang giữ ngân sách (trên 80% hạn mức / 90% ngân sách tháng) hay khi Tìm hiểu sâu.
 - Quản trị → Cài đặt: bật/tắt, đổi tên mô hình. Nhật ký lỗi ghi dòng `chuyen_opus` kèm lý do; câu trả lời lưu `esc`.
 

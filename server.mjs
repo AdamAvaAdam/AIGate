@@ -188,6 +188,8 @@ const DEFAULT_SETTINGS = {
     'claude-haiku-5-5': { in: 0.10, out: 0.50, inLong: 0.50, outLong: 2.50, longFrom: 100000 },
     'claude-sonnet-5-5': { in: 2, out: 10, cacheRead: 0.10 },
     'claude-opus-5-5': { in: 4, out: 20, cacheRead: 0.20 },
+    'claude-sonnet-5-6': { in: 2, out: 10, cacheRead: 0.10 },
+    'claude-opus-5-6': { in: 4, out: 20, cacheRead: 0.20 },
   },
   usdVnd: 26500,
   defaultDailyVnd: 20000, // hạn mức tiền mỗi chu kỳ
@@ -200,7 +202,7 @@ const DEFAULT_SETTINGS = {
   // 0.56.0: câu đang làm bằng Sonnet mà lỗi mã lặp lại, tự kiểm thấy lệch, bí hoặc trả lời rỗng, hoặc câu trước bị chê (👎, "sai")
   // → chuyển sang mô hình mạnh hơn làm tiếp (máy chạy mã và file trung gian giữ nguyên); trần tiền một câu vẫn giữ
   escalate: 'on',
-  escalateModel: 'claude-opus-5-5',
+  escalateModel: 'claude-opus-5-6', // Opus mới nhất (cùng giá Opus 5.5)
   codeExec: 'on', // 0.52.0: file Excel/CSV được đưa vào máy chạy mã của máy chủ AI để AI viết Python đọc trọn file, ghép nhiều bảng
   toolSteps: 12,
   toolMinutes: 10, // quá số phút này thì AI dừng tính, tổng hợp câu trả lời từ phần đã làm

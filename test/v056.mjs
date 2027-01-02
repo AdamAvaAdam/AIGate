@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aigate-v056-'));
-const OPUS = 'claude-opus-5-5', SON = 'claude-sonnet-5-5';
+const OPUS = 'claude-opus-5-6', SON = 'claude-sonnet-5-5';
 let mode = '';
 const bodies = [];
 const sse = (res, blocks, stop) => {
